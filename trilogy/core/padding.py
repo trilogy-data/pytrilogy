@@ -51,7 +51,6 @@ from trilogy.core.models.author.lineage import (
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildConceptArgs,
-    BuildParamaterizedConceptReference,
 )
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import (
@@ -277,19 +276,7 @@ def computed_constant(concept: BuildConcept) -> bool:
     if concept.derivation != Derivation.BASIC or concept.lineage is None:
         return False
     arguments = concept.lineage.concept_arguments
-    return _names_constant(concept) or (
-        bool(arguments) and all(computed_constant(a) for a in arguments)
-    )
-
-
-def _names_constant(concept: BuildConcept) -> bool:
-    """`one as c`: the constant's value, held with no concept argument."""
-    lineage = concept.lineage
-    return (
-        isinstance(lineage, BuildFunction)
-        and lineage.operator == FunctionType.ALIAS
-        and isinstance(lineage.arguments[0], BuildParamaterizedConceptReference)
-    )
+    return bool(arguments) and all(computed_constant(a) for a in arguments)
 
 
 def _visible(final: CTE) -> list[BuildConcept]:
