@@ -4826,9 +4826,15 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   totals, stored scalars and constants are the spine, its rows LEFT JOIN onto
   it, and each side is searched under the WHERE, which so runs beneath every
   aggregate. A value over both sides, and the HAVING, are computed above the
-  join. A total whose WHERE tests a one-row value, or whose argument is one, is
-  aggregated from its population, stated: the planner hosts such a condition
-  above the aggregate, where it would drop the total's row.
+  join. A total whose WHERE compares a one-row value with its rows, or whose
+  argument is one, is aggregated from its population, stated: the planner
+  hosts such a condition above the aggregate, where it would drop the total's
+  row.
+- **A value is on the row its grain names** (0.3.607; `Expr.isTotal`).
+  `(count(x) by *) + x` kept a total's row when a select wrote it and not when
+  the model named it. It reads a key, so it is that key's row's, however it is
+  written: only a `<*>` column stands a row over none. A select that wants the
+  row shows the total beside it.
 - **A kept row with none of the select's keys** (0.3.607, issue 1382;
   `Population.keyless_kept_reads_the_city`). `where pop > 15 select tree, 1`
   over a kept city with no trees returned no row, and `count(1) by *` beside
