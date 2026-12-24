@@ -400,15 +400,12 @@ auto z <- (x + y) ? x > 0;
 
 
 def test_selective_import_parse_round_trip(tmp_path):
-    """Selective-import statements parse; render emits the standard import
-    form because the renderer doesn't yet have a dedicated selective branch."""
     (tmp_path / "lib.preql").write_text("key id int;\nkey name string;")
     env = Environment(working_path=tmp_path)
     env.parse("from lib import id, name;")
-    # We only assert the parse succeeded; selective import has no dedicated
-    # render path today, so re-emission goes through standard import render.
     assert "id" in env.concepts
     assert "name" in env.concepts
+    assert "from lib import id, name;" in Renderer().to_string(env)
 
 
 # ---------------------------------------------------------------------------
