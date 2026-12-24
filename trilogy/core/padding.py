@@ -2359,13 +2359,27 @@ def _padding_sides(cte: CTE) -> list[CTE]:
     ]
 
 
+def _gating_scalars(cte: CTE) -> list[CTE]:
+    """The one-row sides whose row `cte` keeps where a WHERE keeps no row
+    beside them (`_gate_on_scalar`)."""
+    return [
+        j.right
+        for j in cte.joins
+        if isinstance(j, Join)
+        and j.join_type == JoinType.RIGHT_OUTER
+        and scalar_side(replace(j, condition=None))
+        and isinstance(j.right, CTE)
+    ]
+
+
 def tested_sources(
     cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
 ) -> set[str]:
     """The CTEs a WHERE or a join of `cte` tests a value of."""
     tests = [where, *(j.condition for j in joins if isinstance(j, Join))]
+    tables = {cte.resolve_render_alias(p.name): p.name for p in cte.inlined_parents}
     return {
-        name
+        tables.get(name, name)
         for test in tests
         if test is not None
         for c in test.concept_arguments
@@ -3061,13 +3075,6 @@ def _constant_side(cte: CTE | UnionCTE) -> bool:
     )
 
 
-def _select_from(cte: CTE, base: CTE | UnionCTE) -> None:
-    """`base` is the FROM of `cte`: its table, where it is inlined."""
-    inlined = cte.inlined_parent_for_source(base.name)
-    cte.base_name_override = inlined.datasource.address if inlined else base.name
-    cte.base_alias_override = cte.resolve_render_alias(base.name)
-
-
 def _drop_constant_side(cte: CTE, side: CTE) -> bool:
     """`cte` computes `side`'s constants itself, reading from its rows."""
     joins = [j for j in cte.joins if isinstance(j, Join)]
@@ -3090,7 +3097,7 @@ def _drop_constant_side(cte: CTE, side: CTE) -> bool:
         if not _on_nothing(base):
             return False
         others.remove(base)
-        _select_from(cte, base.right)
+        cte.base_name_override = cte.base_alias_override = base.right.name
     cte.joins = [replace(j, left=None) if j.left is side else j for j in others]
     cte.parent_ctes = assume_unique([p for p in cte.parent_ctes if p is not side])
     for column in side.output_columns:
@@ -3371,7 +3378,9 @@ def mark_padding(
     for cte in ctes:
         if isinstance(cte, CTE) and cte.joins and cte.grain.components:
             _one_row_sides_last(cte)
-            _values_beside_total(cte, _padding_sides(cte) + _padded_base(cte))
+            _values_beside_total(
+                cte, _padding_sides(cte) + _gating_scalars(cte) + _padded_base(cte)
+            )
             _pad_onto_kept_row(cte)
     for cte in ctes:
         if not isinstance(cte, CTE) or cte.grain.components or not _visible(cte):

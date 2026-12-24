@@ -1,6 +1,8 @@
 """A select beside a `by *` total whose WHERE keeps nothing is one row, every
 value of it over no rows, in the select and in a rowset body alike."""
 
+import re
+
 import pytest
 
 from trilogy import Dialects
@@ -67,21 +69,28 @@ CASES = [
 ]
 
 
-def _rows(model: str, query: str) -> list[tuple]:
+def _rows(model: str, query: str, stored: bool = False) -> list[tuple]:
     executor = Dialects.DUCK_DB.default_executor()
+    if stored:
+        for n, body in enumerate(re.findall(r"query '''(.*?)'''", model, re.DOTALL)):
+            executor.execute_raw_sql(f"create table stored_{n} as {body}")
+            model = model.replace(f"query '''{body}'''", f"address stored_{n}")
     executor.parse_text(model)
     return [tuple(row) for row in executor.execute_text(query)[-1].fetchall()]
 
 
+@pytest.mark.parametrize("stored", [False, True], ids=["query", "table"])
 @pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
 @pytest.mark.parametrize("model,where,key,values,expected", CASES)
-def test_every_value_is_on_the_padded_row(model, where, key, values, expected, body):
+def test_every_value_is_on_the_padded_row(
+    model, where, key, values, expected, body, stored
+):
     columns = ", ".join(f"{v} as v{i}" for i, v in enumerate(values))
     query = f"where {where} select {key}, {columns};"
     if body:
         read = ", ".join(f"r.v{i}" for i in range(len(values)))
         query = f"rowset r <- {query} select r.{key}, {read};"
-    assert _rows(model, query) == [(None, *expected)]
+    assert _rows(model, query, stored) == [(None, *expected)]
 
 
 def test_a_value_beside_a_total_of_kept_rows():
@@ -99,3 +108,16 @@ def test_a_renamed_constant_in_a_rowset():
 def test_a_failed_gate_lets_no_row_through():
     query = "where fs < gs select pop, avg(pop) by * as p, one as c;"
     assert _rows(POPULATED, query) == [(None, None, 1)]
+
+
+@pytest.mark.parametrize(
+    "where,rows",
+    [
+        ("fs > 40", [(1, 505, 47), (2, 505, 47), (3, 505, 47)]),
+        ("fs > 50", [(None, None, 47)]),
+        ("fs < gs", [(None, None, 47)]),
+    ],
+)
+def test_a_stored_table_gates_a_total(where: str, rows: list[tuple]):
+    query = f"where {where} select city, sum(x) by * as total, fs;"
+    assert sorted(_rows(POPULATED, query, stored=True)) == rows

@@ -49,6 +49,7 @@ from trilogy.core.statements.execute import (
     ProcessedCopyStatement,
     ProcessedQuery,
 )
+from trilogy.core.table_folds import unfold_tables
 from trilogy.hooks.base_hook import BaseHook
 from trilogy.utility import gc_paused, unique
 
@@ -488,7 +489,9 @@ def _process_query(
         authored = {c.address for c in statement.output_components} - set(
             statement.hidden_components
         )
+        folds = unfold_tables(final_ctes)
         mark_padding(final_ctes, build_lineage_sink[-1], environment, authored)
+        folds.refold(final_ctes)
     derived_value_scopes = _derived_value_scopes(
         build_lineage_sink, environment, join_clauses
     )
