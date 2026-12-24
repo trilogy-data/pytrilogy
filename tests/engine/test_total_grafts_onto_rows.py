@@ -76,3 +76,44 @@ def test_a_total_a_summary_answers_reads_it():
     sql, rows = run("select tall, count(tree_id) by * as n;", MODEL + SUMMARY)
     assert rows == [(False, 4), (True, 4)]
     assert "tree_counts" in sql, sql
+
+
+TOWNS = """
+key city int;
+property city.pop int;
+key tree int;
+property tree.x int;
+
+datasource cities (city: city, pop: ?pop)
+grain (city)
+query '''select 1 as city, 10 as pop union all select 2, 3 union all select 3, 20''';
+
+datasource trees (tree: tree, city: ~city, x: ?x)
+grain (tree)
+query '''select 1 as tree, 1 as city, 5 as x union all select 2, 1, 200
+union all select 3, 2, 300''';
+"""
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("select tree, count(city) by * as n;", [(1, 3), (2, 3), (3, 3)]),
+        (
+            "where pop > 5 select tree, count(city) by * as n;",
+            [(1, 2), (2, 2)],
+        ),
+        (
+            "where pop > 5 select tree, count(tree) by * as m, count(city) by * as n;",
+            [(1, 2, 2), (2, 2, 2)],
+        ),
+        ("where pop > 5 select tree, max(pop) by * as n;", [(1, 20), (2, 20)]),
+        ("where pop > 15 select tree, count(city) by * as n;", [(None, 1)]),
+        (
+            "where pop > 5 select tree, pop, count(city) by * as n;",
+            [(1, 10, 2), (2, 10, 2), (None, 20, 2)],
+        ),
+    ],
+)
+def test_a_total_counts_what_the_rows_do_not_show(query: str, expected: list[tuple]):
+    assert run(query, TOWNS)[1] == expected
