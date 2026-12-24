@@ -71,7 +71,11 @@ from trilogy.core.processing.nodes import GroupNode, MergeNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import NodeJoin
 from trilogy.core.processing.nodes.merge_node_records import _SourceKeys
 from trilogy.core.processing.v4_helper import BuildInfo, V4History
-from trilogy.utility import unique
+from trilogy.core.processing.v4_helper.strategy_common import (
+    _leaf_datasources,
+    _strategy_nodes,
+)
+from trilogy.utility import assume_unique, unique
 
 WINDOW_COUNTS = (WindowType.COUNT, WindowType.COUNT_DISTINCT)
 ROW_VALUES = (Derivation.AGGREGATE, Derivation.WINDOW)
@@ -350,6 +354,8 @@ class _Totals:
 
     heads: list[StrategyNode] = field(default_factory=list)
     gated: list[StrategyNode] = field(default_factory=list)
+    # one is aggregated from a stated population
+    stated: bool = False
 
 
 @dataclass
@@ -403,6 +409,7 @@ class _Search:
             if info.strategy_node is None:
                 return info
             found.heads.append(self._aggregate(group, info.strategy_node))
+            found.stated = True
         return found
 
     def _records(self, population: list[BuildConcept]) -> BuildInfo:
@@ -549,6 +556,87 @@ def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
     return held == {c.address for c in outputs}
 
 
+def _total_heads(
+    planned: StrategyNode, totals: list[BuildConcept]
+) -> list[StrategyNode] | None:
+    """The nodes of a plan that compute `totals` over all they read, each one
+    row whatever that is, or None where one is computed any other way."""
+    wanted = {t.address for t in totals}
+    heads: list[StrategyNode] = []
+    for node in _strategy_nodes(planned):
+        held = {c.address for c in node.usable_outputs}
+        if (
+            isinstance(node, GroupNode)
+            and node.conditions is None
+            and held & wanted
+            and all(_single(c) for c in node.usable_outputs)
+        ):
+            heads.append(node)
+            wanted -= held
+    return None if wanted else heads
+
+
+def _without_heads(
+    planned: StrategyNode, heads: list[StrategyNode], totals: list[BuildConcept]
+) -> StrategyNode:
+    """The rows of a plan that joins `heads` to them, deduplicated where it is:
+    a one-row value beside them splits no group."""
+    addresses = {t.address for t in totals}
+    rows = planned.copy()
+    if planned.resolve().group_required:
+        rows.force_group, rows.grain = True, None
+    if not rows.conditions or not addresses & {
+        c.address for c in rows.conditions.row_arguments
+    }:
+        rows.parents = [p for p in rows.parents if not any(p is h for h in heads)]
+        rows.input_concepts = assume_unique(
+            [c for c in rows.input_concepts if c.address not in addresses]
+        )
+    rows.set_output_concepts(
+        assume_unique([c for c in rows.output_concepts if c.address not in addresses])
+    )
+    return rows
+
+
+def _reads(nodes: list[StrategyNode]) -> set[str]:
+    return {source for node in nodes for source in _leaf_datasources(node)}
+
+
+def _keyed_joins(nodes: list[StrategyNode]) -> int:
+    """The joins on a key in the plans, one both hold counted once."""
+    pending: list[QueryDatasource] = [n.resolve() for n in nodes]
+    seen: dict[str, int] = {}
+    while pending:
+        source = pending.pop()
+        if source.identifier in seen:
+            continue
+        seen[source.identifier] = sum(
+            isinstance(j, Join) and bool(j.concepts or j.pairs) for j in source.joins
+        )
+        pending += [d for d in source.datasources if isinstance(d, QueryDatasource)]
+    return sum(seen.values())
+
+
+def _graft(
+    search: _Search, spine: Spine, heads: list[StrategyNode], rows: StrategyNode
+) -> tuple[list[StrategyNode], StrategyNode]:
+    """The totals and the rows read off one plan, so what both need is built
+    once. Apart, a total may read a summary: it does where that joins no more."""
+    apart = [*heads, rows]
+    totals = unique(spine.totals, "address")
+    planned = _search_rows(search, [*spine.rows, *totals]).strategy_node
+    if planned is None or not _reads([planned]) <= _reads(apart):
+        return heads, rows
+    shared = _total_heads(planned, totals)
+    if shared is None:
+        return heads, rows
+    grafted = _without_heads(planned, shared, totals)
+    saved = _keyed_joins(apart) - _keyed_joins([*shared, grafted])
+    if saved < 0 or (saved == 0 and not _reads(heads) <= _reads([rows])):
+        return heads, rows
+    return shared, grafted
+
+
 def _search_sides(
     search: _Search, spine: Spine, outputs: list[BuildConcept]
 ) -> BuildInfo:
@@ -564,6 +652,9 @@ def _search_sides(
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
+        if totals.heads and not totals.gated and not totals.stated:
+            totals.heads, grafted = _graft(search, spine, totals.heads, rows[0])
+            rows = [grafted]
     if beside and not spine.totals and spine.kept is None:
         # neither side surely has a row
         return BuildInfo(
