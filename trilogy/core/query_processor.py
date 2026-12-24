@@ -23,7 +23,6 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.optimization import optimize_ctes
-from trilogy.core.padding import mark_padding
 from trilogy.core.processing import plan_trace
 from trilogy.core.query_ctes import datasource_to_cte
 from trilogy.core.query_node import LOGGER_PREFIX, get_query_datasources
@@ -49,7 +48,6 @@ from trilogy.core.statements.execute import (
     ProcessedCopyStatement,
     ProcessedQuery,
 )
-from trilogy.core.table_folds import unfold_tables
 from trilogy.hooks.base_hook import BaseHook
 from trilogy.utility import gc_paused, unique
 
@@ -485,13 +483,6 @@ def _process_query(
         domain_graph,
         supports_full_join,
     )
-    if final_ctes and build_lineage_sink:
-        authored = {c.address for c in statement.output_components} - set(
-            statement.hidden_components
-        )
-        folds = unfold_tables(final_ctes)
-        mark_padding(final_ctes, build_lineage_sink[-1], environment, authored)
-        folds.refold(final_ctes)
     derived_value_scopes = _derived_value_scopes(
         build_lineage_sink, environment, join_clauses
     )

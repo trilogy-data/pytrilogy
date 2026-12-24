@@ -7,8 +7,6 @@ INTERNAL_NAMESPACE = "__preql_internal"
 ALL_ROWS_ADDRESS = f"{INTERNAL_NAMESPACE}.{ALL_ROWS_CONCEPT}"
 PERSISTED_CONCEPT_PREFIX = "__pre_persist"
 UNNEST_NAME = "_unnest_alias"
-# a constant column marking the rows a CTE holds, NULL on a row padded beside it
-ROW_MARK = "_row"
 # Name prefix of the virtual position key an unnest output is keyed by beside
 # its parent row's keys. It is never sourced or rendered: it only keeps the
 # parent's keys from reading as determining a many-valued output.
@@ -32,12 +30,6 @@ WORKING_PATH_CONCEPT = "_env_working_path"
 SUBQUERY_NAMESPACE_PREFIX = "_subquery_"
 # rowset a top-level `by rollup|cube|grouping sets` select is read through
 ROLLUP_NAMESPACE_PREFIX = "_rollup_"
-# one-row rowset that is a row where a WHERE kept one (`trilogy.core.kept_rows`)
-KEPT_ROW_PREFIX = "_kept_row_"
-
-
-def is_kept_row(address: str) -> bool:
-    return address.startswith(KEPT_ROW_PREFIX)
 
 
 def rowset_alias_prefix(rowset_name: str) -> str:

@@ -507,7 +507,7 @@ def check_grain_keys(
     address: Address,
     key_rows: SelectStatement | None,
 ) -> None:
-    """A build whose select could pad a row (`trilogy.core.padding`) must not
+    """A build whose select could pad a row (`trilogy.core.processing.spine`) must not
     write one: a padded row has NULL keys, which the datasource's grain cannot
     hold. A padded row is NULL on every key at once; a key that is NULL on its
     own is a value the model may hold (a tree with no planting year), and so is

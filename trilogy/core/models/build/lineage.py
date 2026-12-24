@@ -215,8 +215,6 @@ class BuildSelectLineage:
     # join key canonicalization rewrites `where_clause` endpoints to their group
     # representative, so reporting authored row filters needs the original.
     authored_where_clause: WhereClause | None = field(default=None)
-    # see `SelectLineage.row_gate`
-    row_gate: BuildWhereClause | None = field(default=None)
 
     @property
     def output_components(self) -> list[BuildConcept]:

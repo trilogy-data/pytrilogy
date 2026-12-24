@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.constants import CONSTANT_DATASET
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
@@ -220,6 +220,31 @@ class CTE(CTEGrouping):
         return self
 
     @property
+    def aggregates_all_rows(self) -> bool:
+        """A total: it aggregates whatever rows it reads to one, shows no
+        column of theirs, and so is one row over none of them."""
+        return (
+            not self.grain.components
+            and self.grouping_sets is None
+            and (self.render_from_clause or self.condition is not None)
+            and all(
+                c.granularity == Granularity.SINGLE_ROW
+                for c in self.output_columns
+                if c.address not in self.hidden_concepts
+            )
+            and any(self._aggregates_here(c) for c in self.output_columns)
+        )
+
+    def _aggregates_here(self, c: BuildConcept) -> bool:
+        if any(c.address == r.address for r in self.rollup_concepts):
+            return True
+        if self.source_map.get(c.address) or c.lineage is None:
+            return False
+        return isinstance(c.lineage, BuildAggregateWrapper) or any(
+            self._aggregates_here(a) for a in c.lineage.concept_arguments
+        )
+
+    @property
     def render_from_clause(self) -> bool:
         if (
             all(c.derivation == Derivation.CONSTANT for c in self.output_columns)
@@ -241,7 +266,9 @@ class CTE(CTEGrouping):
         has, even when every column renders inline (a constant rowset under a
         HAVING that keeps nothing). So does one that holds a row at most: it
         may hold none, once pushdown moved its WHERE below it or a gate it
-        joins keeps nothing."""
+        joins keeps nothing. A join decides it whatever its columns are."""
+        if any(isinstance(j, Join) for j in self.joins):
+            return True
         if len(self.parent_ctes) != 1:
             return False
         parent = self.parent_ctes[0]

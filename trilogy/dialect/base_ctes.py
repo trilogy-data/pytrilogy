@@ -13,28 +13,18 @@ from trilogy.core.address_inputs import (
     cte_datasource,
     provider_cte,
 )
-from trilogy.core.constants import ROW_MARK, UNNEST_NAME
-from trilogy.core.enums import AddressType, Derivation, JoinType, UnnestMode
+from trilogy.core.constants import UNNEST_NAME
+from trilogy.core.enums import AddressType, Derivation, UnnestMode
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.condition_atoms import decompose_condition
-from trilogy.core.models.build.condition_utility import combine_condition_atoms
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
-from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.build.rowsets import body_column
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.cte import CTE, CompiledCTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.recursive_cte import RecursiveCTE
 from trilogy.core.models.execute.sources import SemiJoinFilter, UnnestJoin
-from trilogy.core.padding import (
-    one_row_side,
-    past_total,
-    scalar_side,
-    tested_sources,
-    totals_by_all,
-)
 from trilogy.core.processing.utility import sort_select_output_processed
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.core.utility import safe_quote
@@ -71,50 +61,8 @@ def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
     rollup/cube) of a keyed select is no row, not one NULL (or 0) row: its keys
     render as constants or drop from the GROUP BY."""
     spec = cte.grouping_sets
-    return _aggregates_rows(cte) and (
+    return (_aggregates_rows(cte) and not cte.aggregates_all_rows) and (
         not group_by or (spec is not None and spec.has_empty_set)
-    )
-
-
-def _keeps_its_total(cte: CTE) -> bool:
-    """The CTE is a total whose guard keeps its row over no rows, with no
-    HAVING that could drop that row (a WHERE runs before the aggregate)."""
-    if (
-        cte.condition_placement.having is not None
-        or not cte.keeps_empty_total
-        or cte.group_concepts
-        or cte.grouping_sets is not None
-    ):
-        return False
-    return (
-        _aggregates_rows(cte)
-        or (cte.total_over_kept and _computes_an_aggregate(cte))
-        or _joins_kept_totals(cte)
-    )
-
-
-def _computes_an_aggregate(cte: CTE) -> bool:
-    return any(
-        isinstance(c.lineage, BuildAggregateWrapper)
-        and not cte.source_map.get(c.address)
-        for c in cte.output_columns
-        if c.address not in cte.hidden_concepts
-    )
-
-
-def _joins_kept_totals(cte: CTE) -> bool:
-    """Totals that each keep their one row, joined on nothing: one row."""
-    return (
-        cte.condition is None
-        and bool(cte.parent_ctes)
-        and all(isinstance(p, CTE) and _keeps_its_total(p) for p in cte.parent_ctes)
-        and all(
-            isinstance(j, Join)
-            and not j.pairs
-            and not j.concepts
-            and j.condition is None
-            for j in cte.joins
-        )
     )
 
 
@@ -333,35 +281,26 @@ class CTERenderer(GroupByRenderer):
 
     def _render_select_cte(self, cte: CTE, auto_sort: bool) -> CompiledCTE:
         select_columns = self._cte_select_columns(cte)
-        render_columns = self._cte_render_columns(cte, select_columns, auto_sort)
+        render_columns = self._cte_render_columns(select_columns, auto_sort)
         lookups = {v: i for i, v in enumerate(render_columns)}
         select_concept_index = {k: lookups[v] + 1 for k, v in select_columns.items()}
         source = self._cte_source(cte)
         final_joins = (cte.joins or []) if cte.render_from_clause else []
         placement = cte.condition_placement
-        held, completed = _split_completed(cte, placement.where)
-        final_joins, where = _where_beside_total(cte, final_joins, held)
-        if completed is not None:
-            rest = decompose_condition(where) if where is not None else []
-            where = combine_condition_atoms([*rest, completed])
         if placement.qualify is not None and not self.SUPPORTS_QUALIFY:
             raise InvalidSyntaxException(
                 "Window functions are not allowed in a `having` clause for this "
                 "dialect. Project the window as a column "
                 "(`--rank() over (...) as r`) and filter on it instead."
             )
-        rendered_where = self._cte_where(cte, where)
+        rendered_where = self._cte_where(cte, placement.where)
         qualify = placement.qualify
         rendered_qualify = self.render_expr(qualify, cte) if qualify else None
         rendered_having = self._cte_having(cte, placement.having, select_columns)
         group_by = self.render_cte_group_by(cte, select_concept_index)
-        if _drops_empty_groups(cte, group_by) or (
-            cte.total_of_constants and not group_by and cte.render_from_clause
-        ):
-            # a keyless select's own total is one row over no rows too
-            guard = "count(*) >= 0" if cte.keeps_empty_total else "count(*) > 0"
+        if _drops_empty_groups(cte, group_by):
             rendered_having = " and ".join(
-                ([f"({rendered_having})"] if rendered_having else []) + [guard]
+                ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
             )
         logger.debug(f"{LOGGER_PREFIX} {len(final_joins)} joins for cte {cte.name}")
         return CompiledCTE(
@@ -419,24 +358,13 @@ class CTERenderer(GroupByRenderer):
         )
         return columns
 
-    def _row_mark(self, cte: CTE) -> str:
-        mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
-        marks = [] if cte.marks_result else cte.row_marks
-        read = [f"{safe_quote(n, self.QUOTE_CHARACTER)}.{mark}" for n in marks]
-        value = f"coalesce({', '.join(read)})" if len(read) > 1 else (read or ["1"])[0]
-        if read and cte.group_to_grain:
-            value = f"max({value})"
-        return f"{value} as {mark}"
-
     def _cte_render_columns(
-        self, cte: CTE, select_columns: dict[str, str], auto_sort: bool
+        self, select_columns: dict[str, str], auto_sort: bool
     ) -> list[str]:
         if auto_sort:
             render_columns = sorted(select_columns.values(), key=self.stable_key)
         else:
             render_columns = list(select_columns.values())
-        if cte.marks_rows:
-            render_columns.append(self._row_mark(cte))
         # a sourceless constant grouping node (e.g. `count(1) by *`) has no
         # output columns; emit a placeholder so the CTE is valid SQL.
         return render_columns or ["1 as __constant"]
@@ -456,13 +384,6 @@ class CTERenderer(GroupByRenderer):
             source = addr
         if cte.base_name != cte.base_alias:
             source = f"{source} as {self.QUOTE_CHARACTER}{cte.base_alias}{self.QUOTE_CHARACTER}"
-        if cte.marks_base:
-            mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
-            alias = safe_quote(cte.base_alias, self.QUOTE_CHARACTER)
-            source = f"(SELECT *, 1 as {mark} FROM {source}) as {alias}"
-        if cte.pad_rows:
-            pad = safe_quote("_pad", self.QUOTE_CHARACTER)
-            source = f"(SELECT 1 as {pad}) as {pad} LEFT OUTER JOIN {source} on 1=1"
         return source
 
     def _unnest_source(self, cte: CTE) -> str | None:
@@ -523,21 +444,13 @@ class CTERenderer(GroupByRenderer):
     ) -> list[CompiledCTE]:
         self._name_ctes(query.ctes)
         compiled = [
-            c
-            for cte in _read_ctes(query.ctes)[:-1]
-            for c in (
-                self._pad_total(cte, cte.name)
-                if isinstance(cte, CTE) and _needs_pad(cte)
-                else [self.render_cte(self._expose_inline_unnests(cte))]
-            )
+            self.render_cte(self._expose_inline_unnests(cte)) for cte in query.ctes[:-1]
         ]
         # last CTE needs to respect the user output order
         final = sort_select_output_processed(query.ctes[-1], query)
         if self._hidden_inline_unnests(final):
             assert isinstance(final, CTE)
             return compiled + self._project_over_hidden_unnest(final)
-        if isinstance(final, CTE) and _needs_pad(final):
-            return compiled + self._pad_total(final)
         return compiled + [self.render_cte(final, auto_sort=False)]
 
     def _hidden_inline_unnests(self, cte: CTE | UnionCTE) -> set[str]:
@@ -553,76 +466,6 @@ class CTERenderer(GroupByRenderer):
             return cte
         assert isinstance(cte, CTE)
         return replace(cte, hidden_concepts=cte.hidden_concepts - hidden)
-
-    def _pad_total(self, cte: CTE, reads_as: str = "") -> list[CompiledCTE]:
-        """Select the CTE's rows off one row: where it has none, that row holds
-        its aggregates over no rows (a count 0). A CTE other CTEs read keeps
-        its name for them (`reads_as`)."""
-        q = self.QUOTE_CHARACTER
-        if reads_as:
-            cte = replace(cte, name=f"{cte.name}_kept")
-        name = f'"{cte.name}"' if self.QUOTE_CTE_NAMES else cte.name
-        pad = safe_quote("_pad", q)
-        shown = {
-            c.address: c
-            for c in cte.output_columns
-            if c.address not in cte.hidden_concepts
-        }
-        columns = []
-        for address, c in shown.items():
-            column = f"{name}.{q}{c.safe_address}{q}"
-            if address in cte.padded_row:
-                mark = f"{name}.{safe_quote(ROW_MARK, q)}"
-                padded = self._render_on_padded_row(cte, cte.padded_row[address])
-                value = f"CASE WHEN {mark} is null THEN {padded} ELSE {column} END"
-            else:
-                value = f"coalesce({column}, 0)" if c.zero_on_empty else column
-            columns.append(f"{value} as {q}{c.safe_address}{q}")
-        order_by = [
-            self.render_ordering(
-                f"{name}.{q}{shown[i.expr.address].safe_address}{q}", i.order
-            )
-            for i in (cte.order_by.items if cte.order_by else [])
-            if isinstance(i.expr, BuildConcept) and i.expr.address in shown
-        ]
-        outer = self.render_sql_template(
-            select_columns=columns,
-            base=f"(SELECT 1 as {pad}) as {pad}",
-            joins=[
-                f"LEFT OUTER JOIN {side} on 1=1"
-                for side in [name, *self._scalar_names(cte)]
-            ],
-            order_by=order_by or None,
-            limit=None,
-        )
-        marked = cte
-        if cte.padded_row:
-            marked = replace(cte, marks_rows=True, marks_result=True)
-        return [
-            self.render_cte(marked, auto_sort=False),
-            CompiledCTE(name=reads_as, statement=outer),
-        ]
-
-    def _scalar_names(self, cte: CTE) -> list[str]:
-        return [safe_quote(s.name, self.QUOTE_CHARACTER) for s in cte.padded_scalars]
-
-    def _render_on_padded_row(self, cte: CTE, value: Any) -> str:
-        """`value` over the one-row CTEs joined beside the padded row."""
-        scalars: list[CTE | UnionCTE] = [
-            s for s in cte.padded_scalars if isinstance(s, CTE)
-        ]
-        beside = replace(
-            cte,
-            parent_ctes=assume_unique(scalars),
-            source_map={
-                c.address: [s.name]
-                for s in scalars
-                for c in s.output_columns
-                if c.address not in s.hidden_concepts
-            },
-            padded_values={},
-        )
-        return self.render_expr(value, beside)
 
     def _project_over_hidden_unnest(self, cte: CTE) -> list[CompiledCTE]:
         """Render the final CTE with its hidden unnest projected, then select
@@ -663,157 +506,3 @@ class CTERenderer(GroupByRenderer):
             self.render_cte(inner, auto_sort=False),
             CompiledCTE(name="", statement=outer),
         ]
-
-
-def _read_ctes(ctes: list[CTE | UnionCTE]) -> list[CTE | UnionCTE]:
-    """`ctes` less a stored scalar added for a padded row that is not needed."""
-    joins = [c for c in ctes if isinstance(c, CTE)]
-    unused = {s.name for c in joins if not _needs_pad(c) for s in c.padded_scalars}
-    read = {s.name for c in joins if _needs_pad(c) for s in c.padded_scalars}
-    read |= {p.name for c in ctes for p in c.parent_ctes} | {ctes[-1].name}
-    return [c for c in ctes if c.name not in unused or c.name in read]
-
-
-def _needs_pad(cte: CTE) -> bool:
-    """The CTE is to be one row at least, and its own joins may keep none."""
-    return cte.pad_total and not _keeps_a_row(cte)
-
-
-def _pads_total(join: Join | UnnestJoin) -> bool:
-    return (
-        isinstance(join, Join)
-        and join.join_type == JoinType.FULL
-        and not join.pairs
-        and not join.concepts
-        and not join.guard
-        and join.condition is None
-        and isinstance(join.right, CTE)
-        and _one_total_row(join.right)
-    )
-
-
-def _one_total_row(cte: CTE) -> bool:
-    """Totals alone, each `by *`: one row over any rows, none included."""
-    return (
-        totals_by_all(cte)
-        and cte.condition_placement.having is None
-        and cte.limit is None
-    )
-
-
-def _split_completed(
-    cte: CTE, where: BoolExpr | None
-) -> tuple[BoolExpr | None, BoolExpr | None]:
-    """The WHERE less its HAVING atoms, and those: a HAVING filters the
-    completed rows, a padded total's own included."""
-    if where is None or not cte.completed_atoms:
-        return where, None
-    atoms = decompose_condition(where)
-    return (
-        combine_condition_atoms([a for a in atoms if a not in cte.completed_atoms]),
-        combine_condition_atoms([a for a in atoms if a in cte.completed_atoms]),
-    )
-
-
-def _never_empty(source: object) -> bool:
-    return isinstance(source, CTE) and (
-        source.pad_total or _keeps_a_row(source) or _reads_a_scalar(source)
-    )
-
-
-def _reads_a_scalar(cte: CTE) -> bool:
-    """A stored scalar's one row, with no filter on it."""
-    return (
-        cte.condition is None
-        and scalar_side(Join(right=cte, join_type=JoinType.INNER))
-        and all(map(_never_empty, cte.parent_ctes))
-    )
-
-
-def _keeps_a_row(cte: CTE) -> bool:
-    """The CTE is one row at least, whatever its WHERE keeps: it is a total,
-    or its joins keep the row of one (`A RIGHT JOIN t on w`)."""
-    if _keeps_its_total(cte):
-        return True
-    if (
-        cte.condition_placement.having is not None
-        or cte.completed_atoms
-        or cte.semi_join_filters
-        or not cte.parent_ctes
-    ):
-        return False
-    joins, where = _where_beside_total(cte, cte.joins, cte.condition_placement.where)
-    if where is not None:
-        return False
-    kept = _never_empty(
-        next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
-    )
-    for join in joins:
-        if not isinstance(join, Join):
-            return False
-        right = _never_empty(join.right)
-        if join.join_type == JoinType.FULL:
-            kept = kept or right
-        elif join.join_type == JoinType.RIGHT_OUTER:
-            kept = right
-        elif join.join_type != JoinType.LEFT_OUTER:
-            tested = join.pairs or join.concepts or join.guard or join.condition
-            kept = kept and right and not tested
-    return kept
-
-
-def _joined_to(join: Join, joins: list[Join | UnnestJoin]) -> bool:
-    """Another join reads `join`'s right side as its left."""
-    return any(
-        other.left is join.right or any(p.node is join.right for p in other.pairs)
-        for other in joins
-        if other is not join and isinstance(other, Join)
-    )
-
-
-def _where_beside_total(
-    cte: CTE, joins: list[Join | UnnestJoin], where: BoolExpr | None
-) -> tuple[list[Join | UnnestJoin], BoolExpr | None]:
-    """A WHERE, or a join, filters the rows beside a padded total, never the
-    total's own row (`Population.padded_survives_beside_total`): `A FULL JOIN
-    t on 1=1 WHERE w` loses t's row once w passes none of A's. With t one row,
-    `A RIGHT JOIN t on w` is A's rows w passes beside t, or t's row alone; t
-    joins last, so A's other joins filter A alone. Another total joins after t,
-    which has to have its row: a constant's side may not."""
-    if cte.semi_join_filters or cte.where_filters_total:
-        return joins, where
-    pads = [j for j in joins if isinstance(j, Join) and _pads_total(j)]
-    for join in sorted(pads, key=lambda j: not _never_empty(j.right)):
-        name = join.right.name
-        if _joined_to(join, joins):
-            continue
-        tested = tested_sources(cte, joins, where)
-        after = [
-            j
-            for j in joins[joins.index(join) + 1 :]
-            if past_total(j) and isinstance(j, Join) and j.right.name not in tested
-        ]
-        totals = [
-            j
-            for j in joins
-            if isinstance(j, Join)
-            and j is not join
-            and _never_empty(join.right)
-            and j.join_type in (JoinType.FULL, JoinType.RIGHT_OUTER)
-            and one_row_side(j) is not None
-            and j.right.name not in tested
-            and not _joined_to(j, joins)
-        ]
-        rest = [j for j in joins if j is not join and j not in after + totals]
-        after += [
-            replace(j, join_type=JoinType.LEFT_OUTER) for j in totals if j not in after
-        ]
-        if where is None or any(
-            name in cte.source_map.get(a, [])
-            for c in where.concept_arguments
-            for a in (c.address, body_column(c).address)
-        ):
-            return rest + [join] + after, where
-        moved = replace(join, join_type=JoinType.RIGHT_OUTER, condition=where)
-        return rest + [moved] + after, None
-    return joins, where

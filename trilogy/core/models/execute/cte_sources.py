@@ -84,44 +84,6 @@ class CTEFields(NamedSource):
     collapsed_filters: frozenset[str] | None = None
     order_by: BuildOrderBy | None = None
     limit: int | None = None
-    # The statement's final CTE whose select pairs constants with rows: its
-    # FROM is joined onto one row, so an empty source still returns the
-    # constants (`select tree_id, 1` is `(NULL, 1)` over no trees).
-    pad_rows: bool = False
-    # A select's or rowset body's last CTE that may be no row where the select
-    # still is one: its result is joined onto one row, which holds the
-    # aggregates over no rows.
-    pad_total: bool = False
-    # What that row holds, for a value that is not NULL, and the unfiltered
-    # one-row CTEs its stored scalars are read off.
-    padded_row: dict[str, Any] = field(default_factory=dict)
-    padded_scalars: list[NamedSource] = field(default_factory=list)
-    # A CTE of a keyless select's aggregates alone over a one-row input that
-    # may be none: it aggregates, so no input row is one row over no rows,
-    # where a collapse to the row's own values is none.
-    total_over_kept: bool = False
-    # A CTE with no keys holding a keyless select's own total: it is one row
-    # over no input rows, never the empty group a keyed select drops.
-    keeps_empty_total: bool = False
-    # A keyless rowset body's constants, its aggregates unread: still one row.
-    total_of_constants: bool = False
-    # The final CTE of a select that pads nothing under its own WHERE: that
-    # WHERE filters a body's padded row like any other row.
-    where_filters_total: bool = False
-    # The final CTE's HAVING atoms folded into its condition: they filter the
-    # completed rows, a padded total's own included.
-    completed_atoms: list[BoolExpr] = field(default_factory=list)
-    # The values read off the CTEs in `row_marks`, as the row padded beside a
-    # total holds them; it is the row none of those CTEs marks.
-    padded_values: dict[str, Any] = field(default_factory=dict)
-    row_marks: list[str] = field(default_factory=list)
-    # Its FROM marks its own base's rows: the base is a table, or padded there.
-    marks_base: bool = False
-    # Selects a `ROW_MARK` column for a reader's `row_marks`: a constant, or
-    # the mark this CTE reads off its own.
-    marks_rows: bool = False
-    # Its `ROW_MARK` is on every row it returns, one it padded itself too.
-    marks_result: bool = False
     base_name_override: Address | str | None = None
     base_alias_override: str | None = None
     # Datasource leaves folded into this consumer by inline-datasource.

@@ -9,7 +9,6 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 
-from trilogy.core.constants import ALL_ROWS_ADDRESS, is_kept_row
 from trilogy.core.enums import (
     JoinType,
     SourceType,
@@ -25,7 +24,6 @@ from trilogy.core.models.build.lineage import get_grouped_aggregate_wrapper
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.padding import pads_allowed
 
 from .join_facts import (
     OUTER_JOIN_TYPES,
@@ -188,54 +186,12 @@ def scan_precedence(
     )
 
 
-def _joins_on_nothing(join: SourceJoin | UnnestJoin) -> bool:
-    return (
-        isinstance(join, Join)
-        and not join.pairs
-        and not join.concepts
-        and join.condition is None
-    )
-
-
-def scalar_scan(ds: DataSource) -> bool:
-    """An unfiltered read of a `<*>` source."""
-    if isinstance(ds, QueryDatasource):
-        return (
-            ds.condition is None
-            and ds.limit is None
-            and not ds.joins
-            and len(ds.datasources) == 1
-            and scalar_scan(ds.datasources[0])
-        )
-    return isinstance(ds, BuildDatasource) and not ds.grain.components
-
-
-def _aggregates_scalars(ds: QueryDatasource) -> bool:
-    """`count(1)`, `sum(fun)`: aggregates computed inline over constants or a
-    `<*>` source's one row."""
-    outputs = [c for c in ds.output_concepts if c.address != ALL_ROWS_ADDRESS]
-    return (
-        bool(outputs)
-        and all(
-            get_grouped_aggregate_wrapper(c) is not None
-            and not ds.source_map.get(c.address)
-            for c in outputs
-        )
-        and all(scalar_scan(d) for d in ds.datasources)
-    )
-
-
-def _kept_row_source(ds: DataSource) -> bool:
-    """The one row a WHERE kept, or none; a total beside it is still its row."""
-    return all(is_kept_row(c.address) for c in ds.output_concepts)
-
-
 def single_row_source(ds: DataSource) -> bool:
     """True when ``ds`` provably emits exactly one row: an ungrouped
     aggregate computing every output here (a passed-through column would be
     a group key), with no LIMIT, no ROLLUP and at most a scalar WHERE (which
     filters the aggregate's input, never its single output row), or an
-    unfiltered projection over such sources joined on nothing. A HAVING can
+    unfiltered, unjoined projection over one such source. A HAVING can
     delete that row, so a non-scalar condition disqualifies."""
     if not isinstance(ds, QueryDatasource):
         return False
@@ -250,18 +206,10 @@ def single_row_source(ds: DataSource) -> bool:
         return False
     if not ds.group_required:
         return (
-            ds.condition is None
-            and all(_joins_on_nothing(j) for j in ds.joins)
-            and (
-                _aggregates_scalars(ds)
-                or (
-                    any(single_row_source(d) for d in ds.datasources)
-                    and all(
-                        single_row_source(d) or _kept_row_source(d)
-                        for d in ds.datasources
-                    )
-                )
-            )
+            not ds.joins
+            and ds.condition is None
+            and len(ds.datasources) == 1
+            and single_row_source(ds.datasources[0])
         )
     outputs = ds.output_concepts
     if any(
@@ -281,12 +229,8 @@ def single_row_source(ds: DataSource) -> bool:
 def _gate_total(source: DataSource, gates: Collection[str], single: bool) -> bool:
     """A total only the WHERE reads holds a row wherever its atom can keep one:
     on no rows the atom reads NULL and keeps none, so it pairs as one row,
-    however it was computed (a re-sum of stored partials included). A
-    selected total pads beside empty rows unless the statement's filters
-    reject the padded row (`trilogy.core.padding`)."""
-    return (single and not pads_allowed()) or (
-        source.identifier in gates and not source.grain.components
-    )
+    however it was computed (a re-sum of stored partials included)."""
+    return single or (source.identifier in gates and not source.grain.components)
 
 
 def narrow_keyless_joins(

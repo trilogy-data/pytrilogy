@@ -44,7 +44,7 @@ from trilogy.core.models.datasource.freshness import UpdateKeys
 from trilogy.core.models.datasource.template import DatasourceTemplate
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.cte import CTE
-from trilogy.core.padding import may_pad
+from trilogy.core.processing.spine import may_pad
 from trilogy.core.statements.author import (
     STATEMENT_TYPES,
     CallStatement,

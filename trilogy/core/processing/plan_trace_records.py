@@ -275,8 +275,6 @@ class CteTrace:
     zero_filled: list[str] | None = None
     distinct_counts: list[str] | None = None
     at_grain_aggregates: list[str] | None = None
-    # the padding and empty-total flags `trilogy.core.padding` set
-    padding: list[str] | None = None
     partial_sources: dict[str, str] | None = None
     grouping_sets: Json = None
     collapsed_filters: list[str] | None = None

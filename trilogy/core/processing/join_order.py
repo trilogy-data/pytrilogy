@@ -9,7 +9,6 @@ from dataclasses import replace
 from functools import partial
 
 from trilogy.core.enums import JoinType
-from trilogy.core.padding import pads_allowed
 from trilogy.core.processing.utility import PADS_LEFT_JOIN_TYPES, PADS_RIGHT_JOIN_TYPES
 
 from .join_facts import OUTER_JOIN_TYPES, JoinFacts, JoinOrderOutput
@@ -347,15 +346,12 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
 
 
 def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
-    """A one-row side is a selected value, which an empty side beside it
-    keeps: FULL pads it onto one row with the other side NULL
-    (`trilogy.core.padding`). Where the statement's filters reject that row,
-    it cross-joins, never pads: empty, its input was. Not then under a
-    `union` or `subset` join, whose stream holds rows a total of one side
+    """A one-row side cross-joins, never pads: empty, its input was. Not under
+    a `union` or `subset` join, whose stream holds rows a total of one side
     never read (a row of `r` alone beside `avg(t.w0) by *`; 138254): there it
     is a lookup, NULL on those rows; `narrow_keyless_joins` makes a WHERE
     gate's INNER again."""
-    if not one_row or pads_allowed():
+    if not one_row:
         return JoinType.FULL
     if facts.padded_join and facts.side(total).one_row:
         return JoinType.LEFT_OUTER

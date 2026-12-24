@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from trilogy.constants import logger
-from trilogy.core.constants import ALL_ROWS_ADDRESS, ROW_MARK
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import FunctionType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildComparison
@@ -118,19 +118,19 @@ def _own_aggregate_definition(cte: "CTE | UnionCTE", c: BuildConcept) -> BuildCo
     return c
 
 
-def _filters_total(cte: "CTE | UnionCTE") -> bool:
-    return isinstance(cte, CTE) and cte.total_over_kept
+def _is_total(cte: "CTE | UnionCTE") -> bool:
+    return isinstance(cte, CTE) and cte.aggregates_all_rows
 
 
 def _aggregate_collapses(cte: "CTE | UnionCTE", lineage: BuildAggregateWrapper) -> bool:
     """The aggregate renders as its single-row formula over its bare
     arguments, not as an aggregation."""
     if not cte.group_to_grain:
-        return _aggregate_collapse_safe(cte, lineage) and not _filters_total(cte)
+        return _aggregate_collapse_safe(cte, lineage) and not _is_total(cte)
     return (
         _aggregate_over_collapsed_filter(cte, lineage)
         or _aggregate_over_rollup(cte, lineage)
-        or _aggregates_a_constant(lineage.function)
+        or (_aggregates_a_constant(lineage.function) and not _is_total(cte))
     )
 
 
@@ -334,8 +334,6 @@ class ConceptRenderer(ExpressionRenderer):
             c, cte, raise_invalid, frozenset(self._existence_ref_overrides)
         )
         result = self._render_concept_sql(chosen, cte, raise_invalid=strict)
-        if isinstance(cte, CTE) and c.address in cte.padded_values:
-            result = self._render_padded(c, cte, result)
         if (
             result is not None
             and BASE_INVALID not in result
@@ -348,15 +346,6 @@ class ConceptRenderer(ExpressionRenderer):
         if alias:
             return f"{result} as {self.QUOTE_CHARACTER}{c.safe_address}{self.QUOTE_CHARACTER}"
         return result
-
-    def _render_padded(self, c: BuildConcept, cte: CTE, kept: str) -> str:
-        mark = safe_quote(ROW_MARK, self.QUOTE_CHARACTER)
-        absent = " and ".join(
-            f"{safe_quote(name, self.QUOTE_CHARACTER)}.{mark} is null"
-            for name in cte.row_marks
-        )
-        padded = self.render_expr(cte.padded_values[c.address], cte)
-        return f"CASE WHEN {absent} THEN {padded} ELSE {kept} END"
 
     def _render_concept_sql(
         self,
@@ -539,7 +528,7 @@ class ConceptRenderer(ExpressionRenderer):
             # at (or beyond) the aggregate's grain: agg(x) == x (the
             # single-row collapse formula per operator).
             return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
-        if not cte.group_to_grain and not _filters_total(cte):
+        if not cte.group_to_grain and not _is_total(cte):
             # A global (`by *`) aggregate in a keyed, non-grouping CTE:
             # the collapse would silently turn it into each row's own
             # value. Fail loudly instead.

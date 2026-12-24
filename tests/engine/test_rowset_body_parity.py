@@ -6,7 +6,6 @@ from itertools import product
 import pytest
 
 from trilogy import Dialects
-from trilogy.core.exceptions import UnresolvableQueryException
 
 MODEL = """
 key id int;
@@ -175,13 +174,20 @@ def test_rowset_body_pads_its_constants(query: str, expected: list[tuple]) -> No
     assert _rows(EMPTY, query) == expected
 
 
-@pytest.mark.parametrize("beside", ["count(1)", "sum(1)"])
-@pytest.mark.parametrize("where", ["x > fun", "fun > 50 or x > 15"])
-def test_condition_hosted_by_one_total_is_not_seen_by_another(
-    beside: str, where: str
+@pytest.mark.parametrize(
+    "where,beside,expected",
+    [
+        ("x > fun", "count(1)", (0, 0)),
+        ("x > fun", "sum(1)", (0, None)),
+        ("fun > 50 or x > 15", "count(1)", (2, 1)),
+        ("fun > 50 or x > 15", "sum(1)", (2, 1)),
+    ],
+)
+def test_totals_of_a_column_and_of_a_literal_read_one_where(
+    where: str, beside: str, expected: tuple
 ) -> None:
-    with pytest.raises(UnresolvableQueryException, match="local.n"):
-        _rows(FULL, f"where {where} select count(id) as n, {beside} as m;")
+    query = f"where {where} select count(id) as n, {beside} as m;"
+    assert _rows(FULL, query) == [expected]
 
 
 def test_grain_says_what_reads_a_total() -> None:

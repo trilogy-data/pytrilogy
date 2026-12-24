@@ -31,7 +31,6 @@ from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.padding import padding_scope, pads_allowed
 from trilogy.core.processing.aggregate_rollup import pending_rollups
 from trilogy.utility import UniqueList, append_new, assume_unique, unique
 
@@ -445,9 +444,6 @@ class StrategyNode:
         self.environment = environment
         self.parents = parents or []
         self.resolution_cache: QueryDatasource | None = None
-        # the padding verdict of the select this node was planned in: a body
-        # resolved later, under its reader, still pads as its own select does
-        self.pads = pads_allowed()
 
         self.nullable_concepts = nullable_concepts or get_all_parent_nullable(
             self.output_concepts, self.parents
@@ -787,8 +783,7 @@ class StrategyNode:
     def resolve(self) -> QueryDatasource:
         if self.resolution_cache:
             return self.resolution_cache
-        with padding_scope(self.pads):
-            qds = self._resolve()
+        qds = self._resolve()
         qds.region_spans = region_reads(self)
         self.resolution_cache = qds
         # Resolve-time nullability (outer-join null extension, ROLLUP padding) is
@@ -824,7 +819,6 @@ class StrategyNode:
         """Carry the state a copy keeps that a subclass constructor may not
         take, or that the planner set after construction."""
         node.limit = self.limit
-        node.pads = self.pads
         node.grain = self.grain
         node.ordering = self.ordering
         node.hidden_concepts = set(self.hidden_concepts)

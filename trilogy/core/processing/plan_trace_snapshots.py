@@ -572,26 +572,6 @@ def cte(c: CTE | UnionCTE) -> CteTrace:
         zero_filled=sorted(c.zero_filled),
         distinct_counts=sorted(c.distinct_counts),
         at_grain_aggregates=sorted(c.at_grain_aggregates),
-        padding=[
-            name
-            for name, on in (
-                ("pad_rows", c.pad_rows),
-                ("pad_total", c.pad_total),
-                ("total_over_kept", c.total_over_kept),
-                ("keeps_empty_total", c.keeps_empty_total),
-                ("total_of_constants", c.total_of_constants),
-                ("where_filters_total", c.where_filters_total),
-                ("completed_atoms", bool(c.completed_atoms)),
-                ("padded_values", bool(c.padded_values)),
-                ("padded_row", bool(c.padded_row)),
-                ("padded_scalars", bool(c.padded_scalars)),
-                ("row_marks", c.row_marks),
-                ("marks_base", c.marks_base),
-                ("marks_rows", c.marks_rows),
-                ("marks_result", c.marks_result),
-            )
-            if on
-        ],
         partial_sources=_partial_sources(c.partial_sources),
         grouping_sets=jsonable(c.grouping_sets),
         collapsed_filters=(

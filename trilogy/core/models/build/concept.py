@@ -377,6 +377,9 @@ def get_concept_row_arguments(expr) -> list[BuildConcept]:
 
     elif isinstance(expr, BuildConceptArgs):
         output += expr.row_arguments
+    elif isinstance(expr, (tuple, list)):
+        # a list may name columns: `g in (fun, 9)`
+        output += [c for item in expr for c in get_concept_row_arguments(item)]
     return output
 
 
@@ -390,6 +393,9 @@ def get_concept_arguments(expr) -> list[BuildConcept]:
         BuildConceptArgs,
     ):
         output += expr.concept_arguments
+    elif isinstance(expr, (tuple, list)):
+        # a list may name columns: `g in (fun, 9)`
+        output += [c for item in expr for c in get_concept_arguments(item)]
     return output
 
 

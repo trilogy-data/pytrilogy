@@ -3,8 +3,8 @@ row-stream hosts."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation, Granularity
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.padding import computed_constant
 
 from .constants import NESTED_DEPTHS
 from .edges import feeds_only_sets
@@ -201,6 +201,16 @@ def _hosts_carrying_condition_grain(
         if all(grain <= group_own_keys.get(gid, set()) for grain in grains)
     ]
     return carrying or restricted
+
+
+def computed_constant(concept: BuildConcept) -> bool:
+    """A constant, or an expression over constants alone."""
+    if concept.derivation == Derivation.CONSTANT:
+        return True
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return False
+    arguments = concept.lineage.concept_arguments
+    return bool(arguments) and all(computed_constant(a) for a in arguments)
 
 
 def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]:

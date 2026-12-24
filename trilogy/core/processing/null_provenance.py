@@ -14,7 +14,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from weakref import ReferenceType, ref
 
-from trilogy.core.enums import JoinType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_null_proofs import propagates_argument_nulls
 from trilogy.core.models.build.datasource import BuildDatasource
@@ -55,8 +54,6 @@ class NullProvenance:
         self._extent: frozenset[str] | None = None
         self._guest: frozenset[str] | None = None
         self._rollup: frozenset[str] | None = None
-        self._beside_total: frozenset[str] | None = None
-        self._otherwise: frozenset[str] | None = None
         self._spans: dict[frozenset[str], frozenset[str]] = {}
         self._values: dict[str, bool] = {}
         self._driven: dict[int, bool] = {}
@@ -111,34 +108,6 @@ class NullProvenance:
         if self._rollup is None:
             self._rollup = frozenset(rollup_padded_addresses(self.source))
         return self._rollup
-
-    @property
-    def beside_total(self) -> frozenset[str]:
-        """Addresses NULL here on the row a total keeps over no rows
-        (`trilogy.core.padding`), and on no other. The select's last join
-        brings that row, so no join before it keeps one for it."""
-        if self._beside_total is None:
-            self._beside_total = frozenset()
-            self._beside_total = _padded_addresses(
-                self.source,
-                _no_leaf_addresses,
-                _pads_a_total,
-                lambda p: p.beside_total,
-            )
-            self._beside_total -= self._padded_otherwise
-        return self._beside_total
-
-    @property
-    def _padded_otherwise(self) -> frozenset[str]:
-        if self._otherwise is None:
-            self._otherwise = frozenset()
-            self._otherwise = _padded_addresses(
-                self.source,
-                _optional_leaf_addresses,
-                lambda join: not _pads_a_total(join),
-                lambda p: p._padded_otherwise,
-            )
-        return self._otherwise
 
     def padded_by(self, spans: frozenset[str]) -> frozenset[str]:
         """Addresses this source only emits NULL for on the rows that carry
@@ -199,10 +168,6 @@ def _optional_leaf_addresses(datasource: BuildDatasource) -> set[str]:
 
 def _no_leaf_addresses(datasource: BuildDatasource) -> set[str]:
     return set()
-
-
-def _pads_a_total(join: SourceJoin) -> bool:
-    return join.join_type == JoinType.FULL and not join.pairs and not join.concepts
 
 
 def _span_keyed(join: SourceJoin, spans: frozenset[str]) -> bool:

@@ -95,7 +95,6 @@ class FactoryLineage(FactoryExpressions):
             where_clause=where_clause,
             where_clauses=staged_where_clauses,
             authored_where_clause=base.where_clause,
-            row_gate=factory.build(base.row_gate) if base.row_gate else None,
         )
 
     def _normalized_select(

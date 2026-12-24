@@ -5,15 +5,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from trilogy.constants import logger
-from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Purpose
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.padding import pads_allowed
 from trilogy.core.processing.discovery_utility import LOGGER_PREFIX
 from trilogy.core.processing.grain_utility import (
     _grain_coverage_addresses,
@@ -145,33 +142,12 @@ class _GroupCheck:
         )
 
 
-def _total_over_filtered(check: _GroupCheck) -> bool:
-    """A `by *` total beside rows that pad is one row over no rows: a filtered
-    input that may hold none is aggregated, even at the total's grain."""
-    return (
-        pads_allowed()
-        and not check.target_grain.components
-        and any(
-            isinstance(p, QueryDatasource) and p.condition is not None
-            for p in check.parents
-        )
-        and any(
-            isinstance(c.lineage, BuildAggregateWrapper)
-            and any(b.address == ALL_ROWS_ADDRESS for b in c.lineage.by)
-            for c in check.downstream_concepts
-        )
-    )
-
-
 def _decided_by_grain(check: _GroupCheck) -> GroupRequiredResponse | None:
     target_grain, comp_grain = check.target_grain, check.comp_grain
     if comp_grain.abstract and not target_grain.abstract:
         check.log(
             "Group requirement check: upstream grain is abstract, cannot determine grouping requirement, assuming group required"
         )
-        return GroupRequiredResponse(target_grain, comp_grain, True)
-    if _total_over_filtered(check):
-        check.log("Group requirement check: a total over a filtered input")
         return GroupRequiredResponse(target_grain, comp_grain, True)
     if comp_grain.issubset(target_grain):
         check.log(

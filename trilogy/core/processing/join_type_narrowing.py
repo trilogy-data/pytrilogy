@@ -16,7 +16,6 @@ from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.grain_utility import GrainSource
 from trilogy.core.processing.join_filter_narrowing import (
     narrow_subset_full_join,
-    pads_beside_total,
     tighten_join_for_filtered_branch,
 )
 from trilogy.core.processing.join_proofs import (
@@ -48,9 +47,6 @@ def narrow_join_types(
     padded: set[str] = set()
     for index, join in enumerate(joins):
         stream = streams.get(id(join), frozenset())
-        if isinstance(join, Join) and pads_beside_total(join):
-            padded |= padded_by(join, stream)
-            continue
         narrow_subset_full_join(
             join,
             preserved_sources(list(final_datasets), joins[:index]),
@@ -143,16 +139,12 @@ def narrow_joins_read_by_inner(joins: list[SourceJoin | UnnestJoin]) -> None:
     padded row: the NULL key matches nothing there. Narrowing one join to
     INNER can prove an earlier one, so this runs to a fixpoint. It may leave
     a FULL preserving only its right side: the merge orders its sources by
-    padding after every narrowing, so no key is read off the side it pads. A
-    padded total keeps its FULL: it renders last."""
+    padding after every narrowing, so no key is read off the side it pads."""
     changed = True
     while changed:
         changed = False
         rejected: set[str] = set()
         for join, stream in reversed(left_deep_joins(joins)):
-            if isinstance(join, Join) and pads_beside_total(join):
-                # its row joins last, after what the later joins filter
-                continue
             new = unpadded_join_type(
                 join.join_type,
                 bool(stream & rejected),

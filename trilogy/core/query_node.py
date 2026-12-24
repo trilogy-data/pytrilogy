@@ -45,20 +45,12 @@ from trilogy.core.models.build.lineage import (
 from trilogy.core.models.core import arg_to_datatype
 from trilogy.core.models.environment.environment import Environment
 from trilogy.core.models.execute.datasource import QueryDatasource
-from trilogy.core.padding import (
-    padding_scope,
-    pads_allowed,
-    statement_pads,
-)
-from trilogy.core.populations import scope_totals
+from trilogy.core.populations import settle_where
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.aggregate_rollup import elect_partials
 from trilogy.core.processing.concept_strategies_v4 import (
     V4History,
     append_existence_check,
-)
-from trilogy.core.processing.concept_strategies_v4 import (
-    search_concepts as search_concepts_v4,
 )
 from trilogy.core.processing.consumer_proofs import narrow_for_consumers
 from trilogy.core.processing.disconnected_components import connectivity_map
@@ -75,6 +67,7 @@ from trilogy.core.processing.node_generators.select_helpers.datasource_injection
     describe_incomplete_partitions,
 )
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
+from trilogy.core.processing.spine import search_select
 from trilogy.core.processing.statement_scope import generate_scope_graph
 from trilogy.core.query_build_caches import (
     _baseline_factory,
@@ -564,8 +557,9 @@ def _plan_query_node(
     # The WHERE path needs no such step: its condition args already enter the
     # concept graph.
     having_probes = having_presence_probes(build_statement, build_environment)
-    info = search_concepts_v4(
-        mandatory_list=list(build_statement.output_components) + having_probes,
+    info = search_select(
+        build_statement,
+        list(build_statement.output_components) + having_probes,
         history=v4_history,
         environment=build_environment,
         depth=0,
@@ -604,7 +598,7 @@ def get_query_node(
         f"{LOGGER_PREFIX} building query node for {statement.output_components} grain {statement.grain}"
     )
     if isinstance(statement, SelectLineage):
-        statement = scope_totals(statement, environment)
+        statement = settle_where(statement, environment)
     caches = history.build_caches
     base_factory = _baseline_factory(environment, caches, scoped_joins)
     build_statement: BuildSelectLineage | BuildMultiSelectLineage = base_factory.build(
@@ -644,16 +638,15 @@ def get_query_node(
         else None
     )
 
-    with padding_scope(statement_pads(build_statement)):
-        return _plan_query_node(
-            build_statement=build_statement,
-            build_environment=build_environment,
-            graph=graph,
-            conditions=build_statement.where_clause,
-            history=history,
-            carried=carried,
-            staged_conditions=staged_conditions,
-        )
+    return _plan_query_node(
+        build_statement=build_statement,
+        build_environment=build_environment,
+        graph=graph,
+        conditions=build_statement.where_clause,
+        history=history,
+        carried=carried,
+        staged_conditions=staged_conditions,
+    )
 
 
 def get_query_datasources(
@@ -670,17 +663,14 @@ def get_query_datasources(
     scoped_joins = [
         (j.source_address, j.target_address, j.join_type) for j in join_clauses
     ]
-    sink: list[BuildSelectLineage | BuildMultiSelectLineage] = (
-        build_lineage_sink if build_lineage_sink is not None else []
-    )
     ds = get_query_node(
         environment,
         statement.as_lineage(environment),
         scoped_joins=scoped_joins,
-        build_lineage_sink=sink,
+        build_lineage_sink=build_lineage_sink,
     )
-    with padding_scope(statement_pads(sink[-1]) if sink else pads_allowed()):
-        final_qds = ds.resolve()
+
+    final_qds = ds.resolve()
     if plan_trace.active():
         plan_trace.record(
             "root strategy node resolved",

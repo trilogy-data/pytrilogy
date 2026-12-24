@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from trilogy.core.enums import Derivation, JoinType
+from trilogy.core.enums import JoinType
 from trilogy.core.models.build.concept import BuildConceptArgs
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
@@ -17,13 +17,12 @@ from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.pairs import ConceptPair
 from trilogy.core.models.execute.sources import UnnestJoin
-from trilogy.core.padding import pads_allowed
 from trilogy.core.processing.grain_utility import GrainSource, _partial_addresses
 from trilogy.core.processing.join_proofs import (
     _joins_a_coalescing_relation,
     _nullable_addresses,
 )
-from trilogy.core.processing.join_resolution import scalar_scan, single_row_source
+from trilogy.core.processing.join_resolution import single_row_source
 from trilogy.core.processing.join_rows import complete_key_domain
 from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.utility import (
@@ -236,11 +235,8 @@ def tighten_join_for_filtered_branch(
         filtered_regions=left.filtered_regions | held.filtered_regions,
     )
     right = join.right
-    # the left's padded total row has no partner, and survives the WHERE
     right_filtered = _is_filter_population(
         right.identifier, by_id, filtered_ids, join_addresses, left
-    ) and not any(
-        pads_within(s) and not _returned_by_body(s) for s in join_left_sources(join)
     )
     right_facts = _partner_facts([right], filtered_ids)
     left_filtered = any(
@@ -259,38 +255,6 @@ def _keyless_total_lookup(join: Join) -> bool:
         and not join.concepts
         and single_row_source(join.right)
     )
-
-
-def pads_beside_total(join: Join) -> bool:
-    """A FULL join on nothing beside a one-row total, in a select that pads:
-    the WHERE filtered the population, not the total's row, which survives it
-    NULL-keyed (`Population.padded_survives_beside_total`)."""
-    return (
-        pads_allowed()
-        and join.join_type == JoinType.FULL
-        and not join.pairs
-        and not join.concepts
-        and any(
-            single_row_source(s) or scalar_scan(s)
-            for s in (join.right, *join_left_sources(join))
-        )
-    )
-
-
-def pads_within(source: GrainSource) -> bool:
-    """`source` holds a row padded beside a total below it, whose keys are
-    NULL: no partner on the other side has them."""
-    if not isinstance(source, QueryDatasource) or not pads_allowed():
-        return False
-    return any(
-        isinstance(j, Join) and pads_beside_total(j) for j in source.joins
-    ) or any(pads_within(d) for d in source.datasources)
-
-
-def _returned_by_body(source: GrainSource) -> bool:
-    """A rowset body's rows, its padded one included, are what the reader's
-    WHERE filters."""
-    return any(c.derivation == Derivation.ROWSET for c in source.output_concepts)
 
 
 def _binds_subset(source: GrainSource, address: str) -> bool:
@@ -335,7 +299,6 @@ def narrow_subset_full_join(
     elif all(
         _binds_subset(pair.node, pair.left.address)
         and pair.node.identifier not in padded
-        and not pads_within(pair.node)
         and complete_key_domain(join.right, pair.right.address)
         for pair in join.pairs
     ):

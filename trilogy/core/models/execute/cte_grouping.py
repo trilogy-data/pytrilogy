@@ -28,7 +28,10 @@ from trilogy.core.models.build.condition_utility import (
     references_any_concept,
 )
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
+from trilogy.core.models.build.functions import (
+    BuildFilterItem,
+    BuildFunction,
+)
 from trilogy.core.models.build.lineage import BuildMultiSelectLineage, BuildRowsetItem
 from trilogy.core.models.execute.cte_reads import CTEReads
 from trilogy.core.models.execute.cte_sources import CTEFields
