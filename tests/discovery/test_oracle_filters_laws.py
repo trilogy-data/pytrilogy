@@ -49,6 +49,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     same_rows,
 )
 from tests.discovery.test_oracle_windows_laws import (
+    _window_of_none,
     scoped_eval,
     target_eval,
     target_text,
@@ -172,7 +173,9 @@ def having_holds(h, values: list) -> bool:
 def _padded_value(t, kept: list[dict]):
     """A target on the row padded beside a total: an aggregate over nothing,
     NULL where it reads the row."""
-    if t[0] in ("fcol", "fagg", "win"):
+    if t[0] == "win":
+        return _window_of_none(t)
+    if t[0] in ("fcol", "fagg"):
         return None
     return target_eval(t, [], kept, {})
 

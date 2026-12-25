@@ -447,6 +447,7 @@ class FactoryPins:
         return (
             not self._in_grain_pin
             and is_null_absorbing(expr)
+            and not (is_null_test(expr) and self._holds(expr.left))
             and bool(self._pin_keys(expr, None))
         )
 

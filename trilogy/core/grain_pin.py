@@ -37,6 +37,7 @@ from trilogy.core.models.author.concept import Concept, ConceptRef, UndefinedCon
 from trilogy.core.models.author.conditions import (
     Comparison,
     Conditional,
+    NegatedCondition,
     Parenthetical,
     WhereClause,
 )
@@ -388,11 +389,20 @@ def _and_atoms(condition: Any) -> list[Any]:
     return [condition]
 
 
+def _unwrapped(expr: Any) -> Any:
+    while True:
+        if isinstance(expr, Parenthetical):
+            expr = expr.content
+        elif isinstance(expr, Function) and expr.operator == FunctionType.PARENTHETICAL:
+            expr = expr.arguments[0]
+        else:
+            return expr
+
+
 def _tested(expr: Any, holds: bool, environment: Environment) -> str | None:
     """The column a null test, or a flag naming one, finds present where it
     is true (`holds`) or false."""
-    while isinstance(expr, Parenthetical):
-        expr = expr.content
+    expr = _unwrapped(expr)
     if isinstance(expr, ConceptRef):
         flag = _lookup(expr.address, {}, environment)
         if flag is None or flag.derivation != Derivation.BASIC:
@@ -404,22 +414,28 @@ def _tested(expr: Any, holds: bool, environment: Environment) -> str | None:
     return expr.left.address if present else None
 
 
+def _present_in(atom: Any, environment: Environment) -> str | None:
+    if not isinstance(atom, Comparison):
+        return _tested(atom, True, environment)
+    if isinstance(atom, NegatedCondition):
+        # a test written out is never NULL, as a flag naming one may be
+        operand = _unwrapped(atom.operand)
+        return _tested(operand, False, environment) if is_null_test(operand) else None
+    if isinstance(atom.right, bool) and atom.operator in (
+        ComparisonOperator.EQ,
+        ComparisonOperator.IS,
+    ):
+        return _tested(atom.left, atom.right, environment)
+    return _tested(atom, True, environment)
+
+
 def present_under(where: WhereClause | None, environment: Environment) -> set[str]:
     """The columns a null test in `where` finds present on every row it
     keeps: a test of one there answers alike on any row, so needs no pin. A
     `not flag` keeps a NULL flag, so only a pinned one drops the row."""
     if where is None:
         return set()
-    found = {
-        (
-            _tested(a.left, a.right, environment)
-            if isinstance(a, Comparison)
-            and isinstance(a.right, bool)
-            and a.operator in (ComparisonOperator.EQ, ComparisonOperator.IS)
-            else _tested(a, True, environment)
-        )
-        for a in _and_atoms(where.conditional)
-    }
+    found = {_present_in(a, environment) for a in _and_atoms(where.conditional)}
     return {address for address in found if address is not None}
 
 

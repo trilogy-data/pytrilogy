@@ -72,6 +72,80 @@ def test_a_filter_join_is_built_once(query: str, expected: list[tuple]):
     assert keyed_joins(sql) == 1, sql
 
 
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        (
+            (
+                "where max(height) by * - count(tree_id) by species = 6 "
+                "select tall, max(height) as h, count(tree_id) by * as n;"
+            ),
+            [(False, 3, 3), (True, 9, 3)],
+        ),
+        (
+            (
+                "where max(height) by * - count(tree_id) by species = 6 "
+                "select count(tree_id) by * as n;"
+            ),
+            [(3,)],
+        ),
+        (
+            (
+                "where max(height) by * - count(tree_id) by species = 60 "
+                "select tall, max(height) as h, count(tree_id) by * as n;"
+            ),
+            [(None, None, 0)],
+        ),
+    ],
+)
+def test_a_where_comparing_a_total_with_rows_is_built_once(
+    query: str, expected: list[tuple]
+):
+    sql, rows = run(query)
+    assert rows == expected
+    assert keyed_joins(sql) == 1, sql
+
+
+def test_a_gate_beside_that_where_still_gates_the_total():
+    _, rows = run(
+        "where max(height) by * - count(tree_id) by species = 6 "
+        "and count(tree_id) by * >= 5 "
+        "select species, max(height) as h, min(height) by * as m;"
+    )
+    assert rows == [(None, None, None)]
+
+
+@pytest.mark.parametrize(
+    "value,expected,padded",
+    [
+        ("height * sum(height) by species", [171, 57, 133, 64], None),
+        ("6 * count(tree_id) / count(tree_id) by species", [2, 2, 2, 6], None),
+        ("count(tree_id) * count(tree_id) by species", [3, 3, 3, 1], 0),
+    ],
+)
+def test_a_value_over_two_aggregates_beside_a_total(
+    value: str, expected: list[int], padded: int | None
+):
+    select = f"select tree_id, {value} as v, max(height) by * as m;"
+    sql, rows = run(select)
+    assert rows == [(i, v, 9) for i, v in enumerate(expected, 1)]
+    assert keyed_joins(sql) == 1, sql
+    assert run(f"where height > 100 {select}")[1] == [(None, padded, None)]
+
+
+def test_a_negated_null_test_costs_what_the_plain_one_does():
+    query = """
+with r as select form, species, sum(height) as v where tall;
+rowset t <- select form, count(tree_id) as w where height > 5;
+select r.v, t.w, min(r.v) by r.v as p union join r.form = t.form where {};"""
+    negated, plain = (
+        run(query.format(test))
+        for test in ("not (t.form is null)", "t.form is not null")
+    )
+    assert negated[1] == plain[1] == [(16, 2, 16), (8, 1, 8)]
+    assert keyed_joins(negated[0]) == keyed_joins(plain[0])
+
+
 def test_a_total_a_summary_answers_reads_it():
     sql, rows = run("select tall, count(tree_id) by * as n;", MODEL + SUMMARY)
     assert rows == [(False, 4), (True, 4)]
@@ -117,3 +191,14 @@ union all select 3, 2, 300''';
 )
 def test_a_total_counts_what_the_rows_do_not_show(query: str, expected: list[tuple]):
     assert run(query, TOWNS)[1] == expected
+
+
+def test_totals_read_off_one_grouping_join_once():
+    _, rows = run(
+        "select min(height) by * * count_distinct(tall) as a, "
+        "min(height) by * + max(count(tree_id) by species, form) as b, "
+        "count_distinct(tall) as c "
+        "where min(height) by species, tall <= count(tree_id) by * "
+        "or species in (species ? coalesce(form, 'none') = 'none');"
+    )
+    assert rows == [(3, 4, 1)]

@@ -25,6 +25,7 @@ from dataclasses import dataclass, field, replace
 
 from trilogy.core.constants import INTERNAL_NAMESPACE
 from trilogy.core.enums import (
+    ZERO_DIVISOR_FUNCTIONS,
     BooleanOperator,
     Derivation,
     FunctionType,
@@ -146,6 +147,47 @@ def _over_row_value(concept: BuildConcept) -> bool:
     )
 
 
+def _zero_unmatched(concept: object) -> bool:
+    """0 on the row its side leaves unmatched and never NULL on another: a
+    count, or a product of them."""
+    if not isinstance(concept, BuildConcept):
+        return False
+    lineage = concept.lineage
+    if concept.derivation == Derivation.BASIC:
+        return (
+            isinstance(lineage, BuildFunction)
+            and lineage.operator == FunctionType.MULTIPLY
+            and all(_zero_unmatched(a) for a in lineage.arguments)
+        )
+    return concept.zero_on_empty or _counts_window(concept)
+
+
+def _over_unmatched_count(lineage: object) -> bool:
+    if (
+        not isinstance(lineage, BuildFunction)
+        or lineage.operator not in ZERO_DIVISOR_FUNCTIONS
+    ):
+        return False
+    divisor = lineage.arguments[1]
+    return (
+        isinstance(divisor, BuildConcept)
+        and not _single(divisor)
+        and _zero_unmatched(divisor)
+    )
+
+
+def _null_unmatched(concept: BuildConcept) -> bool:
+    """NULL on the padded row by what it reads there: a NULL, or a divisor
+    that counts the rows, 0 there (`guard_divisor`)."""
+    if concept.derivation != Derivation.BASIC:
+        return not (_single(concept) or _zero_unmatched(concept))
+    if _over_unmatched_count(concept.lineage):
+        return True
+    return propagates_argument_nulls(concept) and any(
+        _null_unmatched(a) for a in _arguments(concept)
+    )
+
+
 def _over_spine(concept: BuildConcept) -> bool:
     return any(
         (_single(a) and a.derivation != Derivation.CONSTANT)
@@ -156,14 +198,18 @@ def _over_spine(concept: BuildConcept) -> bool:
 
 def _computed_above(concept: BuildConcept, shown: set[str], grain: set[str]) -> bool:
     """A row's value the padded row evaluates: over a one-row value, over an
-    aggregate or a window, over a column shown beside it, or of the select's
-    keys. Any other is a key, NULL there whatever it computes."""
+    aggregate or a window that leaves it a value, over a column shown beside
+    it, or of the select's keys. Any other is NULL there whatever it computes."""
     return (
         concept.derivation == Derivation.BASIC
         and bool(_arguments(concept))
         and (
             _over_spine(concept)
-            or _over_row_value(concept)
+            or (
+                _over_row_value(concept)
+                and not _null_unmatched(concept)
+                and not _zero_unmatched(concept)
+            )
             or (
                 not propagates_argument_nulls(concept)
                 and (concept.address not in grain or _reads_any(concept, shown))
@@ -290,10 +336,7 @@ def _having_rejects_padding(built: BuildSelectLineage, spine: Spine) -> bool:
     if built.having_clause is None:
         return False
     proven = gather_non_null_proofs(built.having_clause.conditional)
-    return any(
-        r.address in proven and not (r.zero_on_empty or _counts_window(r))
-        for r in spine.rows
-    )
+    return any(r.address in proven and not _zero_unmatched(r) for r in spine.rows)
 
 
 def _merged_constant(concept: BuildConcept, environment: BuildEnvironment) -> bool:
@@ -356,6 +399,8 @@ class _Totals:
     gated: list[StrategyNode] = field(default_factory=list)
     # one is aggregated from a stated population
     stated: bool = False
+    # one is over a one-row value: a record of the condition set, not of rows
+    over_one_row: bool = False
 
 
 @dataclass
@@ -396,7 +441,7 @@ class _Search:
             info = self.run(group)
             if info.strategy_node is None:
                 return info
-            nodes = found.heads if group is sure and not self._gated() else found.gated
+            nodes = found.heads if group is sure and not self.gated() else found.gated
             nodes.append(info.strategy_node)
         # one relation per population: the columns of every total over its rows
         inputs: dict[tuple[str, ...], list[BuildConcept]] = {}
@@ -410,6 +455,9 @@ class _Search:
                 return info
             found.heads.append(self._aggregate(group, info.strategy_node))
             found.stated = True
+            found.over_one_row |= any(
+                all(_single(a) for a in _total_arguments(t)) for t in group
+            )
         return found
 
     def _records(self, population: list[BuildConcept]) -> BuildInfo:
@@ -442,7 +490,7 @@ class _Search:
             for atom in decompose_condition(clause.conditional)
         ]
 
-    def _gated(self) -> bool:
+    def gated(self) -> bool:
         """A condition of one-row values alone keeps every row or none."""
         return any(all(_single(r) for r in reads) for reads in self._atom_reads())
 
@@ -618,11 +666,11 @@ def _keyed_joins(nodes: list[StrategyNode]) -> int:
 
 
 def _graft(
-    search: _Search, spine: Spine, heads: list[StrategyNode], rows: StrategyNode
-) -> tuple[list[StrategyNode], StrategyNode]:
+    search: _Search, spine: Spine, heads: list[StrategyNode], rows: list[StrategyNode]
+) -> tuple[list[StrategyNode], list[StrategyNode]]:
     """The totals and the rows read off one plan, so what both need is built
     once. Apart, a total may read a summary: it does where that joins no more."""
-    apart = [*heads, rows]
+    apart = [*heads, *rows]
     totals = unique(spine.totals, "address")
     planned = _search_rows(search, [*spine.rows, *totals]).strategy_node
     if planned is None or not _reads([planned]) <= _reads(apart):
@@ -630,9 +678,10 @@ def _graft(
     shared = _total_heads(planned, totals)
     if shared is None:
         return heads, rows
-    grafted = _without_heads(planned, shared, totals)
-    saved = _keyed_joins(apart) - _keyed_joins([*shared, grafted])
-    if saved < 0 or (saved == 0 and not _reads(heads) <= _reads([rows])):
+    grafted = [_without_heads(planned, shared, totals)] if rows else []
+    saved = _keyed_joins(apart) - _keyed_joins([*shared, *grafted])
+    one_input = _reads(heads) <= _reads(rows) or _reads(heads) <= _reads([planned])
+    if saved < 0 or (saved == 0 and not one_input):
         return heads, rows
     return shared, grafted
 
@@ -652,9 +701,15 @@ def _search_sides(
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
-        if totals.heads and not totals.gated and not totals.stated:
-            totals.heads, grafted = _graft(search, spine, totals.heads, rows[0])
-            rows = [grafted]
+    if (
+        totals.heads
+        and (rows or totals.stated)
+        and not totals.gated
+        and not totals.over_one_row
+        # a gate of one-row values may test the rows above what a total reads
+        and not search.gated()
+    ):
+        totals.heads, rows = _graft(search, spine, totals.heads, rows)
     if beside and not spine.totals and spine.kept is None:
         # neither side surely has a row
         return BuildInfo(
@@ -720,8 +775,15 @@ class SpineNode(MergeNode):
             c.address
             for p in self.parents
             for c in p.usable_outputs
-            if c.zero_on_empty or _counts_window(c)
+            if _zero_unmatched(c)
         )
+
+
+def _apart(base: StrategyNode, beside: list[StrategyNode]) -> list[StrategyNode]:
+    """The nodes that resolve to a source of their own: one read off another's
+    rows, by the same grouping, is merged into it."""
+    by_source = {n.resolve().identifier: n for n in [*reversed(beside), base]}
+    return [n for n in beside if by_source[n.resolve().identifier] is n]
 
 
 def _joined(
@@ -738,6 +800,7 @@ def _joined(
     left = [(p, JoinType.LEFT_OUTER) for p in beside]
     joined = [*padded, *left] if full else [*left, *padded]
     parents = [base, *(p for p, _ in joined)]
+    own = _apart(base, parents[1:])
     return SpineNode(
         input_concepts=unique(
             [c for p in parents for c in p.usable_outputs], "address"
@@ -748,6 +811,7 @@ def _joined(
         node_joins=[
             NodeJoin(left=base, right=p, join_type=how, concepts=[])
             for p, how in joined
+            if any(p is n for n in own)
         ],
         partial_concepts=unique(
             [c for p in parents for c in p.partial_concepts], "address"
