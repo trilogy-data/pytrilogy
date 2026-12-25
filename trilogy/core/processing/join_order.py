@@ -307,7 +307,7 @@ def _join_unpaired(
                 JoinOrderOutput(
                     left=min(eligible_left, key=facts.rank),
                     right=ds,
-                    type=_keyless_type(ds, one_row, facts),
+                    type=_keyless_type(ds, eligible_left, one_row, facts),
                     keys={},
                     matched_left=_total_beside_its_rows(ds, eligible_left, facts),
                 )
@@ -345,14 +345,27 @@ def _walk(facts: JoinFacts, seed: str | None = None) -> list[JoinOrderOutput]:
     return output
 
 
-def _keyless_type(total: str, one_row: bool, facts: JoinFacts) -> JoinType:
+def _at_most_a_row(side: str, facts: JoinFacts) -> bool:
+    return facts.side(side).scalar or facts.side(side).one_row
+
+
+def _keyless_type(
+    total: str, walked: Collection[str], one_row: bool, facts: JoinFacts
+) -> JoinType:
     """A one-row side cross-joins, never pads: empty, its input was. Not under
     a `union` or `subset` join, whose stream holds rows a total of one side
     never read (a row of `r` alone beside `avg(t.w0) by *`; 138254): there it
     is a lookup, NULL on those rows; `narrow_keyless_joins` makes a WHERE
-    gate's INNER again."""
+    gate's INNER again. A stored scalar may have no row, and is read off the
+    rows it stands beside: one shown keeps its own (`spine`). Filtered, it is a
+    gate."""
     if not one_row:
-        return JoinType.FULL
+        single = _at_most_a_row(total, facts)
+        if single == all(_at_most_a_row(x, facts) for x in walked):
+            return JoinType.FULL
+        if any(facts.side(x).filters for x in ([total] if single else walked)):
+            return JoinType.INNER
+        return JoinType.LEFT_OUTER if single else JoinType.RIGHT_OUTER
     if facts.padded_join and facts.side(total).one_row:
         return JoinType.LEFT_OUTER
     return JoinType.INNER

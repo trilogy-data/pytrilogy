@@ -1,5 +1,5 @@
-"""A stored `<*>` scalar in a WHERE beside a total, against rows computed here:
-the oracle sweeps declare no stored scalar."""
+"""A stored `<*>` scalar in a WHERE beside a total, against rows computed here
+(`tests/discovery/test_oracle_scalars_laws.py` sweeps random selects of them)."""
 
 from itertools import product
 
@@ -301,3 +301,106 @@ def test_a_body_filtered_by_a_list_naming_a_scalar():
     assert sorted((tuple(r) for r in rows), key=_key) == sorted(
         [(x, FUN, COUNT) for x in XS], key=_key
     )
+
+
+XS = [10, 20, 30, None, 50]
+NONE = "from (values (1, 10), (2, 20), (3, 30), (4, null), (5, 50))\n    as t(id, x)"
+EMPTY = MODEL.replace(NONE, NONE + " where false")
+
+
+@pytest.mark.parametrize(
+    "model,query,expected",
+    [
+        # beside a scalar, a padded row stands exactly where the WHERE keeps one
+        (EMPTY, "where fun > 40 select x, 1 as c;", [(None, 1)]),
+        (EMPTY, "where fun > 50 select x, 1 as c;", []),
+        (EMPTY, "where fun > 40 select x, fun;", [(None, FUN)]),
+        (EMPTY, "where fun > x select x, fun;", []),
+        (EMPTY, "where count(x) by * < fun select x, 1 as c;", [(None, 1)]),
+        (MODEL, "where x > 99 select x, fun;", []),
+        # a value read off a scalar stands no row
+        (EMPTY, "select x, count(id) + fun as v;", []),
+        (EMPTY, "select id, x + fun as v;", []),
+        (MODEL, "where x > 20 select x, x + fun as v;", [(30, 77), (50, 97)]),
+        # a scalar beside a row filters what an aggregate reads
+        (MODEL, "where fun > x select count(id) as n;", [(3,)]),
+        (
+            MODEL,
+            "where fun > x select x, count(id) by * as n;",
+            [(10, 3), (20, 3), (30, 3)],
+        ),
+        (MODEL, "where fun > x or id = 5 select sum(x) as s;", [(110,)]),
+        (MODEL, "where fun < x select x;", [(50,)]),
+        # a total of a scalar reads the one row the WHERE keeps
+        (MODEL, "where x > 20 select x, sum(fun) by * as s;", [(30, FUN), (50, FUN)]),
+        (
+            MODEL,
+            "where count(id) by x > 1 select x, sum(fun) by * as s;",
+            [(None, None)],
+        ),
+        (MODEL, "where count(id) by x > 0 select sum(fun) by * as s;", [(FUN,)]),
+        # a constant's total reads one record, whatever is beside it
+        (
+            MODEL,
+            "select x, sum(1) by * as s, min(id) by * as m;",
+            [(x, 1, 1) for x in XS],
+        ),
+        # a gate by a key nothing shows, beside a scalar
+        (
+            MODEL,
+            "where (count(id) by x > 1 or fun > 40) and id < 4 select id;",
+            [(1,), (2,), (3,)],
+        ),
+        (MODEL, "where count(id) by x > 1 or fun > 50 select id;", []),
+        # a scalar's gate filters the outputs that do not read the scalar
+        (
+            MODEL,
+            "where fun = 9 select x, count(id ? id > 1) as a, count(id) + fun as b;",
+            [],
+        ),
+        # a condition of the rows is unknown over no record
+        (
+            EMPTY,
+            "where x is null or fun < 40 select x, count(fun) by * as n;",
+            [(None, 0)],
+        ),
+        # a constant under a gate and a row, which it holds no column of
+        (MODEL, "where max(id) by x > 9 or x > 20 select 1 as c;", [(1,)]),
+        (MODEL, "where max(id) by x > 9 or x > 99 select 1 as c;", []),
+        # a total the WHERE names reads the rows before it, a constant's too
+        (MODEL, "select x, max(1) by * as n where n = 3;", [(None, None)]),
+        (MODEL, "select x, count(id) by * as n where n > 9;", [(None, 0)]),
+        (
+            MODEL,
+            "select x, sum(fun) by * as n where n > 3 and x > 20;",
+            [(30, FUN), (50, FUN)],
+        ),
+        # a scalar beside a total of it: one relation reads the row, one folds it
+        (MODEL, "where sum(fun) by * < 60 and fun > 4 select fun;", [(FUN,)]),
+        (
+            MODEL,
+            "where fun is null or count(fun) by * < 6 select x, fun;",
+            [(x, FUN) for x in XS],
+        ),
+        (
+            MODEL,
+            "where max(id) by x > 1 and max(fun) by * > 1 and fun > 40 select x, fun + 1 as v, min(id) as m;",
+            [(20, 48, 2), (30, 48, 3), (50, 48, 5)],
+        ),
+        (
+            MODEL,
+            "where x > 20 and count(fun) by * > 0 and fun > 40 and max(fun) by * > 9 select x, max(id) as m;",
+            [(30, 3), (50, 5)],
+        ),
+    ],
+)
+def test_a_scalar_beside_rows(model: str, query: str, expected: list[tuple]):
+    built = Dialects.DUCK_DB.default_executor()
+    built.parse_text(model)
+    failure = _check(built, query, expected)
+    assert failure is None, failure
+
+
+def test_a_scalar_beside_a_row_reads_the_rows_once(executor: Executor):
+    sql = executor.generate_sql("where fun > x select id, fun as shown;")[-1]
+    assert sql.count("values (1, 10)") == 1, sql

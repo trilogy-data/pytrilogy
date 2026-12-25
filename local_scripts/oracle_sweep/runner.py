@@ -39,6 +39,7 @@ FAMILIES = {
     "rowsets": ("tests.discovery.test_oracle_rowsets_laws", "shape7"),
     "nested": ("tests.discovery.test_oracle_nested_laws", "shape8"),
     "joins": ("tests.discovery.test_oracle_joins_laws", "shape9"),
+    "scalars": ("tests.discovery.test_oracle_scalars_laws", "shape10"),
 }
 GENERATOR_FILES = [
     "tests/discovery/test_rollup_resolution_laws.py",
@@ -81,6 +82,7 @@ FAMILY_FILES = {
         "tests/discovery/test_oracle_nested_laws.py",
         "tests/discovery/test_oracle_joins_laws.py",
     ],
+    "scalars": ["tests/discovery/test_oracle_scalars_laws.py"],
 }
 # Bump when a record's fields or meaning change: cached records are keyed on it.
 RECORD_VERSION = 1
@@ -117,17 +119,24 @@ def _init_worker(root: str | None) -> None:
         raise RuntimeError(f"trilogy imported from {trilogy.__file__}, not {root}")
 
 
-def _executor(model: str) -> tuple[Any, Any]:
-    if model not in _STATE:
+def _declared(family: str) -> str:
+    """What a family declares beside the shared model (its module's `EXTRA`)."""
+    return vars(importlib.import_module(FAMILIES[family][0])).get("EXTRA", "")
+
+
+def _executor(family: str, model: str) -> tuple[Any, Any]:
+    key = f"{family}:{model}"
+    if key not in _STATE:
         from copy import deepcopy
 
         from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
         from trilogy import Dialects
 
         executor = Dialects.DUCK_DB.default_executor()
-        executor.parse_text(BASE + (SUMMARY if model == "summary" else ""))
-        _STATE[model] = (executor, deepcopy(executor.environment))
-    return _STATE[model]
+        summary = SUMMARY if model == "summary" else ""
+        executor.parse_text(BASE + summary + _declared(family))
+        _STATE[key] = (executor, deepcopy(executor.environment))
+    return _STATE[key]
 
 
 def sql_facts(sql: str) -> Record:
@@ -144,6 +153,7 @@ def run_one(
     query: str,
     expected: list[tuple],
     model: str,
+    family: str = "first",
     fresh: bool = True,
     proven: str | None = None,
 ) -> tuple[Record, str | None, list[tuple] | None]:
@@ -154,7 +164,7 @@ def run_one(
 
     from tests.discovery.test_oracle_sweep_laws import REJECTED, same_rows
 
-    executor, pristine = _executor(model)
+    executor, pristine = _executor(family, model)
     if fresh:
         # A select defines its outputs and CTE names in the environment; a copy
         # of the parsed model plans as a fresh executor does, at 1ms.
@@ -229,12 +239,12 @@ def _run_chunk(task: Task) -> list[Record]:
     shape = shape_fn(family)
     out: list[Record] = []
     for model in models:
-        if carry and model in _STATE:
-            del _STATE[model]
+        if carry:
+            _STATE.pop(f"{family}:{model}", None)
         for seed in seeds:
             query, expected = shape(seed)
             record, _, _ = run_one(
-                query, expected, model, not carry, proven.get((seed, model))
+                query, expected, model, family, not carry, proven.get((seed, model))
             )
             out.append({"seed": seed, "model": model, **record})
     return out
@@ -756,7 +766,7 @@ def show_seed(family: str, seed: int, models: Iterable[str], ref: str | None) ->
     print(query)
     print("expected:", normalize(expected))
     for model in models:
-        record, sql, rows = run_one(query, expected, model)
+        record, sql, rows = run_one(query, expected, model, family)
         print(f"\n-- {model}: {record}")
         if rows is not None:
             print("rows:    ", normalize(rows))

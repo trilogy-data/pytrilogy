@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG, RECURSIVE_GATING_CONCEPT, logger
-from trilogy.core.enums import Purpose, SetOperator, SourceType
+from trilogy.core.enums import Derivation, Purpose, SetOperator, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_null_proofs import (
     condition_proves_non_null,
@@ -432,11 +432,19 @@ class QueryDatasource(ResolvedSource):
 
     def _group_suffix(self) -> str:
         if not self.group_required:
-            return ""
+            # a total over a one-row source has that source's grain, and no
+            # GROUP BY: beside its columns it is still another relation
+            return "_totalled" if self._computes_total() else ""
         keys = sorted(
             x.address for x in self.output_concepts if x.purpose != Purpose.METRIC
         )
         return "_grouped_by_" + "_".join(keys)
+
+    def _computes_total(self) -> bool:
+        return not self.grain.components and any(
+            c.derivation == Derivation.AGGREGATE and not self.source_map.get(c.address)
+            for c in self.output_concepts
+        )
 
     def _limit_suffix(self) -> str:
         # A row LIMIT is identity: a limited source is a proper row subset of

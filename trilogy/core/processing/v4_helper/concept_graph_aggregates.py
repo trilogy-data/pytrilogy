@@ -2,8 +2,10 @@
 aggregates, and aggregates constrained by root conditions."""
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import AggregateGroupingMode, Derivation
+from trilogy.core.enums import AggregateGroupingMode, Derivation, Granularity
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 
 from .concept_graph_alternatives import _lineage_ancestors
@@ -154,6 +156,48 @@ def _constrain_aggregates_by_root_conditions(
                 continue
             add_edge(graph, edges, src, dst, EdgeKind.LINEAGE)
     _constrain_aggregates_by_merged_expansions(graph, edges, attrs, row_arg_addresses)
+
+
+def _feed_scalars_beside_rows(
+    mandatory_list: list[BuildConcept],
+    walk: _Walk,
+    conditions: list[BuildWhereClause],
+) -> None:
+    """A stored scalar a WHERE tests beside a row (`fun > height`) picks the
+    rows an aggregate reads, and its one-row root is scanned apart from them.
+    Beside a keyed gate it picks the shown rows too, with the gate."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    aggregates = [
+        n
+        for n, node in attrs.items()
+        if node.label == ""
+        and node.derivation == Derivation.AGGREGATE
+        and node.depth_label == DepthLabel.D0
+    ]
+    shown = [
+        n
+        for c in mandatory_list
+        if c.granularity != Granularity.SINGLE_ROW
+        and (n := node_id("", c.address)) in graph
+    ]
+    for clause in conditions:
+        for atom in decompose_condition(clause.conditional):
+            rows = [
+                c for c in atom.row_arguments if c.granularity != Granularity.SINGLE_ROW
+            ]
+            gated = any(c.derivation == Derivation.AGGREGATE for c in rows)
+            for arg in atom.row_arguments:
+                src = node_id(_effective_label(arg, "", walk.root_like), arg.address)
+                if (
+                    not rows
+                    or src not in graph
+                    or arg.granularity != Granularity.SINGLE_ROW
+                    or arg.derivation != Derivation.ROOT
+                ):
+                    continue
+                for dst in aggregates or (shown if gated else []):
+                    if not graph.has_edge(src, dst):
+                        add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
 
 
 def _constrain_aggregates_by_merged_expansions(

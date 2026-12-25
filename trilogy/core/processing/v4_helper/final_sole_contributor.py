@@ -387,12 +387,15 @@ def _deduped_sole(
     cover: "_FinalCover",
     mandatory_list: list[BuildConcept],
     final_contract: FinalAssemblyContract,
+    filter_only_addrs: set[str],
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
 ) -> StrategyNode:
     """The contributor deduped to the output grain, then under the WHERE
-    deferred onto FINAL unless it already applies it."""
+    deferred onto FINAL unless it already applies it. A WHERE that reads a
+    column the dedup drops (`fun > height`, or the key a gate joins on) comes
+    first."""
     # The contributing group's outputs include grain keys it exposed
     # for sibling JOINs (see `_concept_sets`). At the user-
     # facing FINAL projection those keys aren't part of mandatory and
@@ -410,9 +413,14 @@ def _deduped_sole(
     _hide_final_only_grain_keys(
         group_graph, attrs, gid, sole_node, {c.address for c in mandatory_list}
     )
-    final_node, holds = _final_dedup(
-        sole_node, cover.holds(gid), mandatory_list, final_contract, environment
+    final_node, holds = sole_node, cover.holds(gid)
+    read = filter_only_addrs | _gate_grain_keys(
+        _concepts_at(environment, filter_only_addrs)
     )
+    if applied or not holds & read - {c.address for c in mandatory_list}:
+        final_node, holds = _final_dedup(
+            sole_node, holds, mandatory_list, final_contract, environment
+        )
     # The multi-contributor path projects `per_group` directly; the
     # single-contributor path returns the node's raw output, which can name a
     # merged key under a sibling alias the user didn't write. Bridge last, so
@@ -489,6 +497,7 @@ def _assemble_sole_contributor(
         cover,
         facts.mandatory_list,
         facts.contract,
+        facts.filter_only_addrs,
         facts.group_graph,
         facts.attrs,
         facts.environment,

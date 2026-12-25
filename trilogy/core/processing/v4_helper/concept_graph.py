@@ -30,6 +30,7 @@ from trilogy.core.models.build.functional_dependency import strict_fd_determines
 
 from .concept_graph_aggregates import (
     _constrain_aggregates_by_root_conditions,
+    _feed_scalars_beside_rows,
     _host_outputs_on_row_preserving_aggregates,
 )
 from .concept_graph_alternatives import resolve_alternatives
@@ -165,6 +166,7 @@ def build_concept_graph(
             attrs[n].coarse_rolled = True
     nodes_by_scope_phase = _add_constraint_edges(uses.row_args, walk)
     _constrain_aggregates_by_root_conditions(walk, uses.row_args)
+    _feed_scalars_beside_rows(mandatory_list, walk, conditions)
     _add_existence_edges(uses.existence_pairs, staged_labels, walk)
     _backfill_condition_edges(
         mandatory_list, nodes_by_scope_phase.get(("", True), []), uses, walk

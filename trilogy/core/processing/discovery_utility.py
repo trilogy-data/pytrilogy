@@ -97,6 +97,12 @@ def _scalar_rooted(concept: BuildConcept, _seen: set[str] | None = None) -> bool
     )
 
 
+def reads_one_row(concept: BuildConcept) -> bool:
+    """A stored one-row value or one computed off it; an `unnest` of a constant
+    reads no table either, and is many rows."""
+    return concept.granularity == Granularity.SINGLE_ROW and _scalar_rooted(concept)
+
+
 def _output_is_rootless(outputs: list[BuildConcept]) -> bool:
     """Every output has no datasource dependency: a constant, a single-row scalar,
     or a value generated purely from literals (lineage but no concept arguments,

@@ -229,6 +229,8 @@ def _stored_keys(concept: BuildConcept) -> set[str] | None:
     more than the columns of its own row (an aggregate, a window)."""
     if concept.derivation == Derivation.CONSTANT or _stored_scalar(concept):
         return set()
+    if concept.derivation == Derivation.AGGREGATE and concept.grain.total:
+        return set()
     if concept.derivation == Derivation.ROOT:
         return set(concept.keys or ()) or {concept.address}
     if concept.derivation != Derivation.BASIC:
@@ -464,19 +466,27 @@ class _Search:
     def totals(self, totals: list[BuildConcept]) -> _Totals | BuildInfo:
         """The totals' nodes. One whose population the WHERE decides by more
         than its rows is aggregated from that population, stated."""
-        found = _Totals()
         detached = [t for t in totals if self._detached(t)]
         rest = [t for t in totals if t not in detached]
         # `(count(id) by *) ? c` is no row where the total fails `c`
         sure = [t for t in rest if isinstance(t.lineage, BuildAggregateWrapper)]
-        for group in (sure, [t for t in rest if t not in sure]):
+        # one of a stored scalar or a constant reads that value's row, not the rows
+        scalar = [t for t in sure if _over_scalar(t)]
+        constant = [t for t in sure if not _total_arguments(t)]
+        over_rows = [t for t in sure if t not in (*scalar, *constant)]
+        found = _Totals(over_one_row=bool(scalar or constant))
+        gated = [t for t in rest if t not in sure]
+        for group in (over_rows, scalar, constant, gated):
             if not group:
                 continue
             info = self.run(group)
-            if info.strategy_node is None:
+            node = info.strategy_node
+            if node is None:
                 return info
-            nodes = found.heads if group is sure and not self.gated() else found.gated
-            nodes.append(info.strategy_node)
+            # a one-row value it read to test is not its to show
+            node.set_output_concepts(unique(group, "address"))
+            surely = group[0] in sure and not self.gated()
+            (found.heads if surely else found.gated).append(node)
         # one relation per population: the columns of every total over its rows
         inputs: dict[tuple[str, ...], list[BuildConcept]] = {}
         for total in detached:
@@ -497,14 +507,29 @@ class _Search:
     def _records(self, population: list[BuildConcept]) -> BuildInfo:
         """The rows a stated total aggregates. A one-row argument has the
         condition set's record, a row kept with none of the keys included."""
-        if self.kept is None or not all(_single(c) for c in population):
+        scalars = [c for c in population if c.address != ONE.address]
+        if not all(_single(c) for c in population):
             return self.run(population)
-        spine = Spine(
-            scalars=[c for c in population if c.address != ONE.address],
-            rows=[self.one()],
-            kept=self.kept,
+        rows = [self.one()]
+        if self.kept is not None:
+            spine = Spine(scalars=scalars, rows=rows, kept=self.kept)
+            return _search_sides(self, spine, population)
+        if not scalars:
+            return self.run(rows)
+        record = self.run(rows)
+        beside = self.run(scalars, filtered=False)
+        if record.strategy_node is None or beside.strategy_node is None:
+            return record if record.strategy_node is None else beside
+        return BuildInfo(
+            strategy_node=_joined(
+                record.strategy_node,
+                [],
+                [beside.strategy_node],
+                population,
+                self,
+                full=False,
+            )
         )
-        return _search_sides(self, spine, population)
 
     def _detached(self, total: BuildConcept) -> bool:
         """The WHERE compares a one-row value with the total's rows, or the
@@ -570,6 +595,11 @@ class _Search:
 def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
     assert isinstance(total.lineage, BuildAggregateWrapper)
     return total.lineage.function.concept_arguments
+
+
+def _over_scalar(total: BuildConcept) -> bool:
+    arguments = _total_arguments(total)
+    return bool(arguments) and all(_stored_scalar(a) for a in arguments)
 
 
 def _row_reads(atom: BoolExpr) -> list[BuildConcept]:

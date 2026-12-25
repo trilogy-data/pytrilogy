@@ -26,7 +26,7 @@ from trilogy.core.models.build.functional_dependency import (
 )
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.discovery_utility import _scalar_rooted
+from trilogy.core.processing.discovery_utility import _scalar_rooted, reads_one_row
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
 )
@@ -228,12 +228,13 @@ def _atom_decided_for(
 ) -> bool:
     """A row atom tested after `aggregates` keeps exactly the rows it would
     have kept before them: each aggregate's grain determines every row value it
-    reads. An aggregate it reads is computed apart from theirs, but a row value
-    beside one (`count(x) by * > pop`) still picks their input rows."""
+    reads. An aggregate it reads is computed apart from theirs and a stored
+    scalar is the same on every row, but a row value beside one
+    (`count(x) by * > pop`) still picks their input rows."""
     return all(
         decided_at_output_grain(c.address, aggregates, environment)
         for c in atom.row_arguments
-        if not _crosses_outer_aggregate(c)
+        if not (_crosses_outer_aggregate(c) or reads_one_row(c))
     )
 
 
