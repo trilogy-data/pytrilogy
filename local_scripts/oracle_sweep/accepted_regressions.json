@@ -148,7 +148,7 @@
     "284": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "298": "open (#1369): reads the summary in place of the trees (-1 scan) at the price of a keyed join main lacks",
     "303": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "420": "open (#1369): in a keyless select an aggregate of a grouped value joins the groups back to the rows to test the one-row gate its input already passed",
+    "420": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "1083": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5121": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
   },
@@ -156,7 +156,7 @@
     "371": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "435": "open (#1369): a one-row condition beside a grouped one empties what the total reads too, so the total and the rows each join the condition's rows; main tested it above both and lost the total's row",
     "1409": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "1434": "open (#1369): in a keyless select an aggregate of a grouped value joins the groups back to the rows to test the one-row gate its input already passed",
+    "1434": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "1724": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2047": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2232": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",

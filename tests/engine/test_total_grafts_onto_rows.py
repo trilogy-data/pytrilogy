@@ -202,3 +202,15 @@ def test_totals_read_off_one_grouping_join_once():
         "or species in (species ? coalesce(form, 'none') = 'none');"
     )
     assert rows == [(3, 4, 1)]
+
+
+@pytest.mark.parametrize("gate,expected", [("> 1", [(1,)]), ("> 99", [(None,)])])
+def test_an_aggregate_of_gated_groups_tests_the_gate_once(
+    gate: str, expected: list[tuple]
+):
+    sql, rows = run(
+        "select max(count(tree_id) by species, tall) as v "
+        f"where sum(height) by * {gate} and height between 2 and 8;"
+    )
+    assert rows == expected
+    assert keyed_joins(sql) == 0, sql

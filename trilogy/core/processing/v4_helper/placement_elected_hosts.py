@@ -2,6 +2,7 @@
 row-stream hosts."""
 
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
@@ -213,6 +214,18 @@ def computed_constant(concept: BuildConcept) -> bool:
     return bool(arguments) and all(computed_constant(a) for a in arguments)
 
 
+def _reads_only(gid: str, addresses: set[str], scope: _PlacementScope) -> bool:
+    """Every aggregate of `gid` is over one of `addresses`."""
+    arguments = {
+        a.address
+        for m in scope.buckets[gid].primary_members
+        if (concept := scope.environment.concepts.get(m)) and concept.lineage
+        for a in concept.lineage.concept_arguments
+        if a.address != ALL_ROWS_ADDRESS
+    }
+    return bool(arguments) and arguments <= addresses
+
+
 def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]:
     """A gate beside a select with no keys filters the rows its outputs
     aggregate, not the one row they make: tested after them, a gate that
@@ -247,7 +260,15 @@ def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]
         for c in scope.mandatory_list
     ):
         return ()
-    return hosts
+    # one over values another host made reads rows already gated
+    held = {gid: set(scope.buckets[gid].primary_members) for gid in hosts}
+    return tuple(
+        gid
+        for gid in hosts
+        if not _reads_only(
+            gid, set().union(*(m for g, m in held.items() if g != gid)), scope
+        )
+    )
 
 
 def _post_aggregation_hosts(
