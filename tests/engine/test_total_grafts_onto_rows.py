@@ -214,3 +214,41 @@ def test_an_aggregate_of_gated_groups_tests_the_gate_once(
     )
     assert rows == expected
     assert keyed_joins(sql) == 0, sql
+
+
+PARTIAL_KEY = """
+key city int;
+property city.pop int;
+key tree int;
+property tree.x int;
+datasource cities (city: city, pop: pop) grain (city)
+query '''select * from (values (1, 10), (2, 1), (3, 20)) as t(city, pop)''';
+datasource trees (tree: tree, x: x, city: {binding}city) grain (tree)
+query '''select * from (values (1, 200, 1), (2, 5, 1), (3, 300, 2)) as t(tree, x, city)''';
+"""
+
+
+@pytest.mark.parametrize("binding", ["~", ""])
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("where n > pop select city, count(tree) by * as n;", [(2, 1)]),
+        (
+            "where (count(tree) by *) > pop select city, count(tree) by * as n;",
+            [(2, 1)],
+        ),
+        (
+            "where (max(x) by *) > pop * 100 select city, sum(x) by * as s;",
+            [(2, 300)],
+        ),
+        (
+            "where (count(tree) by *) > pop select city, count(tree) by * as n, sum(x) by * as s;",
+            [(2, 1, 300)],
+        ),
+    ],
+)
+def test_a_total_reads_the_rows_a_mixed_condition_keeps(
+    binding: str, query: str, expected: list[tuple]
+):
+    _, rows = run(query, PARTIAL_KEY.format(binding=binding))
+    assert rows == expected

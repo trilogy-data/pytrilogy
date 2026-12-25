@@ -227,11 +227,13 @@ def _atom_decided_for(
     atom: BoolExpr, aggregates: list[BuildConcept], environment: BuildEnvironment
 ) -> bool:
     """A row atom tested after `aggregates` keeps exactly the rows it would
-    have kept before them: it reads an aggregate itself, or each aggregate's
-    grain determines every value it reads."""
-    args = atom.row_arguments
-    return any(_crosses_outer_aggregate(c) for c in args) or all(
-        decided_at_output_grain(c.address, aggregates, environment) for c in args
+    have kept before them: each aggregate's grain determines every row value it
+    reads. An aggregate it reads is computed apart from theirs, but a row value
+    beside one (`count(x) by * > pop`) still picks their input rows."""
+    return all(
+        decided_at_output_grain(c.address, aggregates, environment)
+        for c in atom.row_arguments
+        if not _crosses_outer_aggregate(c)
     )
 
 
