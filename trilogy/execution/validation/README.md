@@ -9,6 +9,8 @@ Runs all checks.
 
 Runs checks by comma separated list of datasource names
 
+Checks read the rows a datasource serves: its `where` applies, as it does in a query.
+
 ### Checks
 
 - Column type bindings

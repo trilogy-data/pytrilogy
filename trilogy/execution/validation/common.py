@@ -70,7 +70,7 @@ def easy_query(
     name: str | None = None,
 ):
     """
-    Build basic datasource specific queries.
+    Build basic datasource specific queries, over the rows its `where` serves.
     """
     prefix = name or f"datasource_{datasource.name}"
     datasource_outputs = {c.address: c for c in datasource.concepts}
@@ -106,6 +106,7 @@ def easy_query(
         },
         grain=query_grain,
         group_to_grain=True,
+        condition=datasource.where.conditional if datasource.where else None,
         base_alias_override=datasource.safe_identifier,
     )
     filter_cte = CTE(

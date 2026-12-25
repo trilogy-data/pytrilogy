@@ -65,6 +65,16 @@ def _node_nullable(node: CTE | UnionCTE) -> list[BuildConcept]:
     return node.nullable_concepts
 
 
+def _raw_nullable(datasource: BuildDatasource) -> list[BuildConcept]:
+    """Columns the table can hold NULL in before its own `where` runs: one that
+    `where` tests with `is not null` is non-null only because of that test."""
+    where = datasource.where
+    tested = (
+        [not_null_concept(a) for a in and_atoms(where.conditional)] if where else []
+    )
+    return datasource.nullable_concepts + [c for c in tested if c is not None]
+
+
 def _nullable_before_own_filter(cte: CTE) -> set[str]:
     """Addresses `cte` could hold NULL before its own WHERE runs: what its
     parents hand it, its raw tables' nullable columns, and every column its
@@ -74,12 +84,12 @@ def _nullable_before_own_filter(cte: CTE) -> set[str]:
     base = cte.source.base_datasource
     nullable = [c for c in cte.output_columns if c.is_nullable]
     if isinstance(base, BuildDatasource):
-        nullable += base.nullable_concepts
+        nullable += _raw_nullable(base)
     for node in cte.dependency_nodes():
         nullable += _node_nullable(node)
     # an inlined parent's WHERE may now be this CTE's own: read its table
     for inlined in cte.inlined_parents:
-        nullable += inlined.datasource.nullable_concepts
+        nullable += _raw_nullable(inlined.datasource)
     for node in null_padded_nodes(cte):
         nullable += node.output_columns
     return equivalent_addresses(nullable)
