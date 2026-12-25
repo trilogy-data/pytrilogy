@@ -137,6 +137,9 @@ class Join(Generic[NodeT]):
     # a `sup` partner on the keys this join pairs them on
     # (`join_rows.narrow_covered_joins`)
     covers: frozenset[tuple[str, str]] = frozenset()
+    # planning only: a keyless outer join stated for the row it keeps where the
+    # other side has none (a total beside no rows, `spine._joined`)
+    keeps_row: bool = False
 
     def __post_init__(self):
         key = _node_key(self.right)
@@ -180,6 +183,7 @@ class Join(Generic[NodeT]):
             own_type=self.own_type,
             matched_left=self.matched_left,
             matched_right=self.matched_right,
+            keeps_row=self.keeps_row,
         )
 
     def repoint(self, node_for: Callable[[NodeT], NodeT]) -> None:

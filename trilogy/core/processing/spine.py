@@ -33,7 +33,6 @@ from trilogy.core.enums import (
     JoinType,
     Modifier,
     Purpose,
-    WindowType,
 )
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
@@ -41,6 +40,7 @@ from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
     propagates_argument_nulls,
+    zero_unmatched,
 )
 from trilogy.core.models.build.conditions import (
     BoolExpr,
@@ -54,7 +54,6 @@ from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFunction,
-    BuildNavigationWindowItem,
 )
 from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
@@ -63,14 +62,11 @@ from trilogy.core.models.build.lineage import (
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, UnionCTE
-from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
+from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
-from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
-from trilogy.core.processing.join_proofs import JoinProofs
 from trilogy.core.processing.nodes import GroupNode, MergeNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import NodeJoin
-from trilogy.core.processing.nodes.merge_node_records import _SourceKeys
 from trilogy.core.processing.v4_helper import BuildInfo, V4History
 from trilogy.core.processing.v4_helper.strategy_common import (
     _leaf_datasources,
@@ -78,7 +74,6 @@ from trilogy.core.processing.v4_helper.strategy_common import (
 )
 from trilogy.utility import assume_unique, unique
 
-WINDOW_COUNTS = (WindowType.COUNT, WindowType.COUNT_DISTINCT)
 ROW_VALUES = (Derivation.AGGREGATE, Derivation.WINDOW)
 
 
@@ -147,21 +142,6 @@ def _over_row_value(concept: BuildConcept) -> bool:
     )
 
 
-def _zero_unmatched(concept: object) -> bool:
-    """0 on the row its side leaves unmatched and never NULL on another: a
-    count, or a product of them."""
-    if not isinstance(concept, BuildConcept):
-        return False
-    lineage = concept.lineage
-    if concept.derivation == Derivation.BASIC:
-        return (
-            isinstance(lineage, BuildFunction)
-            and lineage.operator == FunctionType.MULTIPLY
-            and all(_zero_unmatched(a) for a in lineage.arguments)
-        )
-    return concept.zero_on_empty or _counts_window(concept)
-
-
 def _over_unmatched_count(lineage: object) -> bool:
     if (
         not isinstance(lineage, BuildFunction)
@@ -172,7 +152,7 @@ def _over_unmatched_count(lineage: object) -> bool:
     return (
         isinstance(divisor, BuildConcept)
         and not _single(divisor)
-        and _zero_unmatched(divisor)
+        and zero_unmatched(divisor)
     )
 
 
@@ -180,7 +160,7 @@ def _null_unmatched(concept: BuildConcept) -> bool:
     """NULL on the padded row by what it reads there: a NULL, or a divisor
     that counts the rows, 0 there (`guard_divisor`)."""
     if concept.derivation != Derivation.BASIC:
-        return not (_single(concept) or _zero_unmatched(concept))
+        return not (_single(concept) or zero_unmatched(concept))
     if _over_unmatched_count(concept.lineage):
         return True
     return propagates_argument_nulls(concept) and any(
@@ -208,7 +188,7 @@ def _computed_above(concept: BuildConcept, shown: set[str], grain: set[str]) -> 
             or (
                 _over_row_value(concept)
                 and not _null_unmatched(concept)
-                and not _zero_unmatched(concept)
+                and not zero_unmatched(concept)
             )
             or (
                 not propagates_argument_nulls(concept)
@@ -336,7 +316,7 @@ def _having_rejects_padding(built: BuildSelectLineage, spine: Spine) -> bool:
     if built.having_clause is None:
         return False
     proven = gather_non_null_proofs(built.having_clause.conditional)
-    return any(r.address in proven and not _zero_unmatched(r) for r in spine.rows)
+    return any(r.address in proven and not zero_unmatched(r) for r in spine.rows)
 
 
 def _merged_constant(concept: BuildConcept, environment: BuildEnvironment) -> bool:
@@ -749,36 +729,6 @@ def may_pad(ctes: list[CTE | UnionCTE]) -> bool:
     )
 
 
-def _counts_window(concept: BuildConcept) -> bool:
-    return (
-        isinstance(concept.lineage, BuildNavigationWindowItem)
-        and concept.lineage.type in WINDOW_COUNTS
-    )
-
-
-class SpineNode(MergeNode):
-    """One-row heads and the rows LEFT joined onto them. The joins are stated:
-    nothing a WHERE or a consumer proves of the rows drops the heads' row."""
-
-    def _settle_join_types(
-        self,
-        joins: list[SourceJoin | UnnestJoin],
-        keys: _SourceKeys,
-        join_proofs: JoinProofs,
-        final_datasets: list[QueryDatasource],
-    ) -> None:
-        return
-
-    def _zero_filled_counts(self) -> frozenset[str]:
-        """A count of the rows side is of an empty group on the padded row."""
-        return frozenset(
-            c.address
-            for p in self.parents
-            for c in p.usable_outputs
-            if _zero_unmatched(c)
-        )
-
-
 def _apart(base: StrategyNode, beside: list[StrategyNode]) -> list[StrategyNode]:
     """The nodes that resolve to a source of their own: one read off another's
     rows, by the same grouping, is merged into it."""
@@ -801,7 +751,7 @@ def _joined(
     joined = [*padded, *left] if full else [*left, *padded]
     parents = [base, *(p for p, _ in joined)]
     own = _apart(base, parents[1:])
-    return SpineNode(
+    return MergeNode(
         input_concepts=unique(
             [c for p in parents for c in p.usable_outputs], "address"
         ),
@@ -809,7 +759,7 @@ def _joined(
         environment=search.environment,
         parents=parents,
         node_joins=[
-            NodeJoin(left=base, right=p, join_type=how, concepts=[])
+            NodeJoin(left=base, right=p, join_type=how, concepts=[], keeps_row=True)
             for p, how in joined
             if any(p is n for n in own)
         ],

@@ -12,6 +12,7 @@ from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
     FunctionType,
+    WindowType,
 )
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import (
@@ -33,6 +34,7 @@ from trilogy.core.models.build.conditions import (
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFunction,
+    BuildNavigationWindowItem,
     is_grain_pinned,
 )
 from trilogy.core.models.core import ListWrapper, TupleWrapper
@@ -516,3 +518,24 @@ def propagates_argument_nulls(concept: BuildConcept) -> bool:
     if not isinstance(lineage, BuildFunction):
         return False
     return lineage.operator not in NULL_SUPPRESSING_FUNCTIONS
+
+
+def _counts_window(concept: BuildConcept) -> bool:
+    return isinstance(
+        concept.lineage, BuildNavigationWindowItem
+    ) and concept.lineage.type in (WindowType.COUNT, WindowType.COUNT_DISTINCT)
+
+
+def zero_unmatched(concept: object) -> bool:
+    """0 on the row its side leaves unmatched and never NULL on another: a
+    count, or a product of them."""
+    if not isinstance(concept, BuildConcept):
+        return False
+    lineage = concept.lineage
+    if concept.derivation == Derivation.BASIC:
+        return (
+            isinstance(lineage, BuildFunction)
+            and lineage.operator == FunctionType.MULTIPLY
+            and all(zero_unmatched(a) for a in lineage.arguments)
+        )
+    return concept.zero_on_empty or _counts_window(concept)
