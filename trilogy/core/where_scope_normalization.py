@@ -25,6 +25,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import replace as dc_replace
 from typing import Any
 
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     BooleanOperator,
     ComparisonOperator,
@@ -129,6 +130,14 @@ def _covered_by_grain(
     return all(_covered_by_grain(k, cover, local, environment, seen) for k in keys)
 
 
+def _is_total(part: Any) -> bool:
+    return (
+        isinstance(part, AggregateWrapper)
+        and bool(part.by)
+        and all(by.address == ALL_ROWS_ADDRESS for by in part.by)
+    )
+
+
 def _where_is_group_atomic(
     target_address: str,
     aggregate: AggregateWrapper,
@@ -140,8 +149,11 @@ def _where_is_group_atomic(
     grain for a bare aggregate), so row admission keeps or drops whole groups
     and the population and select-scope values coincide. Used to skip the twin
     and keep the single-instance plan (q30/q81 gate whole customers on a state
-    average — a twin would just scan the fact table twice)."""
+    average — a twin would just scan the fact table twice). A total has no
+    group to drop: it keeps its row where the WHERE keeps nothing."""
     assert base.where_clause is not None
+    if _is_total(aggregate):
+        return False
     if aggregate.by:
         cover = {c.address for c in aggregate.by}
     else:
@@ -486,7 +498,9 @@ def _conflicting_where_target(
         return None
     if _where_scopes_coincide(address, target, parts, base, environment):
         return None
-    if _constant_universe(target.lineage, base.local_concepts, environment):
+    if not all(map(_is_total, parts)) and _constant_universe(
+        target.lineage, base.local_concepts, environment
+    ):
         return None
     return target
 
