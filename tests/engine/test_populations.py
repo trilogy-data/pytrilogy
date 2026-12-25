@@ -297,3 +297,67 @@ def test_a_rowset_body_pads_on_its_own(query, expected):
 )
 def test_a_count_beside_its_bodys_total_counts_nothing(query, expected):
     assert _run(TOWNS, query) == expected
+
+
+NO_TOWNS = TOWNS.replace("as t(city, pop)", "as t(city, pop) where 1 = 0").replace(
+    "as t(tree, x, height, city)", "as t(tree, x, height, city) where 1 = 0"
+)
+
+
+@pytest.mark.parametrize(
+    "truth",
+    [
+        "1 = 1",
+        "1 in (1, 2)",
+        "2 between 1 and 3",
+        "one = 1",
+        "upper('a') = 'A'",
+        "1 + 1 = 2",
+        "1 is not null",
+        "not (1 = 2)",
+        "case when 1 = 1 then true else false end",
+    ],
+)
+@pytest.mark.parametrize(
+    "select,expected",
+    [("1 as c", [(1,)]), ("fun", [(47,)]), ("x, 1 as c", [(None, 1)])],
+)
+def test_a_truth_of_no_record_is_the_engines_to_tell(truth, select, expected):
+    assert _run(EMPTY, f"where {truth} or x > 100 select {select};") == expected
+    assert _run(EMPTY, f"where not ({truth}) or x > 100 select {select};") == []
+    assert _run(EMPTY, f"where {truth} and x > 100 select {select};") == []
+
+
+@pytest.mark.parametrize(
+    "where,expected",
+    [
+        ("coalesce(1, x) = 1", [(1,)]),
+        ("coalesce(null, 1, x) = 1", [(1,)]),
+        ("not (coalesce(1, x) = 2)", [(1,)]),
+        ("coalesce(null, x) = 1", []),
+        ("coalesce(x, 1) = 1", []),
+        ("not (coalesce(null, x) = 2)", []),
+        ("not (x > 1)", []),
+        ("fun > 40 or x > 100", [(1,)]),
+        ("true then where 1 = 1 or x > 1", [(1,)]),
+    ],
+)
+def test_a_part_unknown_of_no_record_is_no_answer(where, expected):
+    assert _run(EMPTY, f"where {where} select 1 as c;") == expected
+
+
+def test_a_truth_beside_a_rowset_column():
+    query = "with r as select x, id; where 1 = 1 or r.x > 1 select 1 as c;"
+    assert _run(EMPTY, query) == [(1,)]
+
+
+def test_a_truth_beside_an_empty_parent():
+    query = "where 1 in (1, 2) or pop > 15 select tree, 1 as c;"
+    assert _run(NO_TOWNS, query) == [(None, 1)]
+
+
+def test_a_condition_on_a_record_plans_no_anchor():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(EMPTY)
+    sql = executor.generate_sql("where x > 100 select 1 as c;")[-1]
+    assert "FULL JOIN" not in sql

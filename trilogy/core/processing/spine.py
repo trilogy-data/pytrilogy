@@ -22,6 +22,7 @@ padded row evaluates it like any other.
 """
 
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from trilogy.core.constants import INTERNAL_NAMESPACE
 from trilogy.core.enums import (
@@ -35,7 +36,11 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.graph_models import ReferenceGraph
-from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildGrain,
+    get_concept_arguments,
+)
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
@@ -54,6 +59,7 @@ from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFunction,
+    is_grain_pinned,
 )
 from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
@@ -271,9 +277,41 @@ def _listed(key: str, environment: BuildEnvironment) -> bool:
     )
 
 
-def _without_keys(condition: object, keys: set[str]) -> BoolExpr | None:
-    """What decides `condition` on a row holding none of `keys`: a part that
-    reads one is unknown there. None where nothing does."""
+def _known_without(expr: Any, keys: set[str] | None) -> Any:
+    """`expr` as far as a row holding none of `keys` (None: no key at all)
+    knows it, or None. A `coalesce` is known up to the first argument that
+    reads one: NULL there leaves it unknown, not at its next argument."""
+    read = _keys_read(get_concept_arguments(expr))
+    if read is not None and not (read if keys is None else read & keys):
+        return expr
+    if isinstance(expr, BuildParenthetical):
+        return _known_without(expr.content, keys)
+    if isinstance(expr, BuildComparison):
+        left = _known_without(expr.left, keys)
+        right = _known_without(expr.right, keys)
+        if left is None or right is None:
+            return None
+        return replace(expr, left=left, right=right)
+    if (
+        not isinstance(expr, BuildFunction)
+        or expr.operator not in (FunctionType.COALESCE, FunctionType.PARENTHETICAL)
+        or is_grain_pinned(expr)
+    ):
+        return None
+    known: list = []
+    for argument in expr.arguments:
+        part = _known_without(argument, keys)
+        if part is not None:
+            known.append(part)
+        if part is not argument:
+            break
+    return replace(expr, arguments=known) if known else None
+
+
+def _without_keys(condition: object, keys: set[str] | None = None) -> BoolExpr | None:
+    """What decides `condition` on a row holding none of `keys`, or no key at
+    all: a part that reads one is unknown there, a null test too. None where
+    nothing does."""
     if isinstance(condition, BuildParenthetical):
         inner = _without_keys(condition.content, keys)
         return None if inner is None else BuildParenthetical(content=inner)
@@ -287,8 +325,10 @@ def _without_keys(condition: object, keys: set[str]) -> BoolExpr | None:
         return left if left is not None else right
     if not isinstance(condition, (BuildComparison, BuildBetween)):
         return None
-    read = _keys_read(list(condition.row_arguments))
-    return None if read is None or read & keys else condition
+    if any(condition.existence_arguments):
+        return None
+    known = _known_without(condition, keys)
+    return known if isinstance(known, (BuildComparison, BuildBetween)) else None
 
 
 def _keyless_condition(
@@ -308,6 +348,14 @@ def _keyless_condition(
     ):
         return None
     return BuildWhereClause(conditional=reduced)
+
+
+def _without_records(where: BuildWhereClause) -> BuildWhereClause | None:
+    """The WHERE as a row holding no record reads it, where a part of it could
+    be true there: `where 1 = 1 or x > 100` keeps one over no `x`. The engine
+    evaluates that part, so a literal is told true or false nowhere here."""
+    reduced = _without_keys(where.conditional)
+    return None if reduced is None else BuildWhereClause(conditional=reduced)
 
 
 def _having_rejects_padding(built: BuildSelectLineage, spine: Spine) -> bool:
@@ -353,13 +401,19 @@ def select_spine(
         # by it
         spine.rows += [t for t in spine.totals if not t.grain.total]
         spine.totals = [t for t in spine.totals if t.grain.total]
-    elif all(t.derivation == Derivation.FILTER for t in spine.totals):
+    elif spine.totals and all(t.derivation == Derivation.FILTER for t in spine.totals):
         # `(count(id) by *) ? c` alone is the rows `c` keeps
         return None
     if where is not None:
-        spine.kept = _keyless_condition(spine, where, environment)
+        spine.kept = _keyless_condition(spine, where, environment) or _without_records(
+            where
+        )
     if spine.totals:
         return spine
+    if not spine.rows:
+        # a condition that reads no record is a filter like any other
+        filters = where is None or _keys_read(list(where.row_arguments)) == set()
+        return None if filters or spine.kept is None else spine
     if not (spine.scalars or spine.constants) or all(
         _merged_constant(r, environment) for r in spine.rows
     ):
@@ -575,8 +629,12 @@ def _search_base(
         return BuildInfo(strategy_node=totals[0])
     if spine.kept is None or spine.totals:
         return search.run([search.one()], filtered=False)
-    keyless = replace(search, conditions=[spine.kept], staged=None)
-    return keyless.run([search.one()])
+    unrecorded = _without_records(spine.kept)
+    keyless = replace(search, conditions=[spine.kept], staged=None, kept=unrecorded)
+    one = [search.one()]
+    if unrecorded is None or unrecorded == spine.kept:
+        return keyless.run(one)
+    return _search_sides(keyless, Spine(rows=one, kept=unrecorded), one)
 
 
 def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
@@ -676,8 +734,12 @@ def _search_sides(
     if isinstance(beside, BuildInfo):
         return beside
     rows: list[StrategyNode] = []
-    if spine.rows:
-        info = _search_rows(search, spine.rows)
+    shown = spine.rows
+    if spine.kept and not (spine.rows or spine.totals):
+        # nothing keyed is shown: the rows the WHERE keeps are its one record
+        shown = [search.one()]
+    if shown:
+        info = _search_rows(search, shown)
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
