@@ -487,7 +487,7 @@ class _Search:
             sides = kept_sides(node, rows=False)
             if aggregate and not self.gated():
                 found.heads.append(node)
-            elif aggregate and sides and not self._tests_totals():
+            elif aggregate and sides:
                 found.heads += sides[0]
             else:
                 found.gated.append(node)
@@ -525,14 +525,6 @@ class _Search:
             for clause in self.conditions
             for atom in decompose_condition(clause.conditional)
         ]
-
-    def _tests_totals(self) -> bool:
-        """The WHERE tests totals and no row (`where g > 5000 select g`): the
-        optimizer reads the one tested for the one shown, HAVING and all."""
-        reads = self._atom_reads()
-        return all(_single(r) for atom in reads for r in atom) and any(
-            not stored_scalar(r) for atom in reads for r in atom
-        )
 
     def gated(self) -> bool:
         """A condition of one-row values alone keeps every row or none."""

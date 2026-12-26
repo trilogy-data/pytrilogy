@@ -84,3 +84,14 @@ def test_projection_joined_to_its_source_is_dropped(monkeypatch):
     joined, expected = _run(query)
     assert rows == expected
     assert (_keyed_joins(sql), _keyed_joins(joined)) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("where sum(height) by * > 1000 select sum(height) by * as v;", [(None,)]),
+        ("where sum(height) by * > 1000 select count(height) by * as v;", [(0,)]),
+    ],
+)
+def test_a_failed_gate_keeps_the_keyless_row(query: str, expected):
+    assert _run(query)[1] == expected

@@ -14,7 +14,8 @@ the WHERE kept) that are equal exactly when the plan has this shape.
 
 ``C`` may join other relations unique on their keys, off ``K`` or ``G``. It may
 read ``X`` through its aggregates and ``K`` alone: a test of another column of
-``X`` splits a group.
+``X`` splits a group. With no ``K``, ``C`` is one row even over none, so nothing
+it reads may drop the row of ``G``.
 """
 
 from __future__ import annotations
@@ -161,6 +162,17 @@ def _keeps_one_row(join: Join, rows: CTE | UnionCTE, keys: set[str]) -> bool:
     )
 
 
+def _drops_a_row(cte: CTE, joins: list[Join], grouping: CTE) -> bool:
+    return (
+        cte.condition is not None
+        or grouping.condition is not None
+        or any(
+            j.join_type != JoinType.LEFT_OUTER and j.right.name != grouping.name
+            for j in joins
+        )
+    )
+
+
 def _ancestors(cte: CTE) -> list[CTE]:
     """The CTEs `cte` reads, however far up, nearest first."""
     found: dict[str, CTE] = {}
@@ -188,6 +200,8 @@ class ReuseGrouping(OptimizationRule):
             return False, None
         for grouping in _ancestors(cte):
             if not (_groups_whole(grouping, rows) and _group_keys(grouping) == keys):
+                continue
+            if not keys and _drops_a_row(cte, joins, grouping):
                 continue
             own = next((j for j in joins if j.right.name == grouping.name), None)
             if own is None:
