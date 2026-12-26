@@ -224,10 +224,8 @@ def test_eleven(engine):
     query = run_query(engine, 11, sql_override=True)
     assert "CASE WHEN" not in query
     assert query.count('"memory"."partsupp"') == 1
-    # Staged (`then where`) form: the gate's per-part sum is a distinct
-    # computation from the SELECT's, so it groups in its own CTE off the shared
-    # Germany-filtered scan — 2 GROUP BYs, still one partsupp scan.
-    assert query.count("GROUP BY") == 2
+    # The gate's per-part sum and the SELECT's are one grouping of one scan.
+    assert query.count("GROUP BY") == 1
 
 
 def test_twelve(engine):

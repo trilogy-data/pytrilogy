@@ -505,6 +505,8 @@ class _FinalAssembly:
     # a survivor holds its absorbed sibling's rows, and pairs as it did (the
     # trees folded into a class step still pair with a flag by city, species)
     also_holds: dict[int, frozenset[str]] = field(default_factory=dict)
+    # the totals joined onto the merge, not in it, by their group
+    apart: Mapping[str, list[BuildConcept]] = field(default_factory=dict)
 
     @property
     def mandatory_addresses(self) -> set[str]:

@@ -7,10 +7,13 @@ without can share a bug; the oracle cannot.
 
 Semantics the oracle follows: a WHERE aggregate reads every row, a select or
 HAVING aggregate the rows the WHERE kept; `not` is two-valued; a membership
-matches by identity; GROUP BY never emits an empty group, a total included."""
+matches by identity; GROUP BY never emits an empty group, but a select with no
+keys is one row, its aggregates over nothing when the WHERE keeps nothing,
+and a total beside no kept rows is one row of NULL keys."""
 
 import math
 import random
+import re
 from collections import defaultdict
 from fractions import Fraction
 from functools import cache
@@ -115,6 +118,27 @@ def group_values(rows: list[dict], agg: str, grain: list[str]) -> dict:
     return {k: aggregate(agg, v) for k, v in groups.items()}
 
 
+def by_value(kept: list[dict], agg: str, grain: list[str], row: dict):
+    """A `by` aggregate read off a row; a total over no rows is still one."""
+    key = tuple(row.get(x) for x in grain)
+    return group_values(kept, agg, grain).get(key, aggregate(agg, []))
+
+
+def grouped(kept: list[dict], keys: list[str]) -> dict[tuple, list[dict]]:
+    """The select's groups: a select with no keys is one, over no rows too."""
+    groups: dict[tuple, list[dict]] = defaultdict(list)
+    for r in kept:
+        groups[tuple(r[k] for k in keys)].append(r)
+    if not keys and not kept:
+        groups[()] = []
+    return groups
+
+
+def first(group: list[dict]) -> dict:
+    """A row of the group; a padded row's columns are all NULL."""
+    return group[0] if group else defaultdict(lambda: None)
+
+
 def compare(op: str, a, b):
     if a is None or b is None:
         return None
@@ -162,7 +186,7 @@ def cond_eval(c, row: dict, scope: list[dict]):
     if kind == "in":
         return None if row[c[1]] is None else row[c[1]] in c[2]
     if kind in ("gate", "gate_in"):
-        value = group_values(scope, c[1], c[2]).get(tuple(row[x] for x in c[2]))
+        value = by_value(scope, c[1], c[2], row)
         if kind == "gate":
             return compare(c[3], value, c[4])
         return value in c[3]
@@ -184,10 +208,12 @@ def target_text(t) -> str:
 
 def target_eval(t, group: list[dict], kept: list[dict], row: dict):
     kind, agg = t[0], t[1]
+    if not group:
+        return aggregate(agg, [])
     if kind == "agg":
         return aggregate(agg, [r[ARG[agg]] for r in group])
     if kind == "by":
-        return group_values(kept, agg, t[2])[tuple(row[x] for x in t[2])]
+        return by_value(kept, agg, t[2], row)
     if kind == "nested":
         return aggregate(agg, list(group_values(group, t[2], t[3]).values()))
     return aggregate(
@@ -205,15 +231,37 @@ def having_eval(h, values: list, row: dict, kept: list[dict]):
     return cond_eval(h, row, kept)
 
 
+TOTAL_AGG = re.compile(
+    r"\b(?:count_distinct|count|sum|min|max|avg)\(([^()]|\([^()]*\))*\) (?:by \*|over \(\))"
+)
+NOT_TOTAL = re.compile(
+    r"\b(?!(?:case|when|then|else|end|and|or|not|is|null|true|false|coalesce)\b)[a-z_]+\b"
+)
+
+
+def is_total(text: str) -> bool:
+    """A value over `by *` (or `over ()`) aggregates and literals alone: one row whatever the
+    keys beside it."""
+    text = re.sub(r" as \w+$", "", text)
+    rest = re.sub(r"'[^']*'", "0", TOTAL_AGG.sub("0", text))
+    return rest != text and not NOT_TOTAL.search(rest)
+
+
+def padded(keys, texts: list[str]) -> dict[tuple, list[dict]]:
+    """No row kept beside a total: one row of NULL keys, the total over nothing
+    (`padded_survives_beside_total`). A HAVING filters it like any other row
+    (`having_filters_results`)."""
+    return {(None,) * len(keys): []} if any(map(is_total, texts)) else {}
+
+
 def oracle(keys, targets, where, having) -> list[tuple]:
     kept = [r for r in ROWS if where is None or cond_eval(where, r, ROWS) is True]
-    groups = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
     out = []
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets])
     for key, group in groups.items():
-        values = [target_eval(t, group, kept, group[0]) for t in targets]
-        if having and having_eval(having, values, group[0], kept) is not True:
+        row = first(group)
+        values = [target_eval(t, group, kept, row) for t in targets]
+        if having and having_eval(having, values, row, kept) is not True:
             continue
         out.append(key + tuple(values))
     return out
@@ -393,6 +441,10 @@ FOUND_SEEDS_503 = [5328, 74021, 84194]
 FOUND_SEEDS_504 = [93841]
 # seeds 0.3.511 fixed: a WHERE atom applied above a summary's re-summed counts
 FOUND_SEEDS_511 = [446174]
+# #1366: a keyless select's aggregates read the rows its one-row gate keeps
+# (1716, 1912, 6327, 37635); its gate hosted on a summary scan holding none of
+# its inputs (4214, 27312)
+FOUND_SEEDS_1366 = [1716, 1912, 4214, 6327, 27312, 37635, 20046, 25987, 26571]
 
 
 @pytest.mark.parametrize("model", ["base", "summary"])
@@ -404,6 +456,7 @@ FOUND_SEEDS_511 = [446174]
         *FOUND_SEEDS_503,
         *FOUND_SEEDS_504,
         *FOUND_SEEDS_511,
+        *FOUND_SEEDS_1366,
     ],
 )
 def test_select_matches_raw_row_oracle(seed: int, model: str):

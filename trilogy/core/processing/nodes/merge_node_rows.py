@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from trilogy.constants import logger
 from trilogy.core.enums import JoinType
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs, BuildGrain
+from trilogy.core.models.build.condition_null_proofs import zero_unmatched
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.sources import UnnestJoin
@@ -18,7 +19,7 @@ from trilogy.core.processing.grain_utility import (
     is_identity_group,
 )
 from trilogy.core.processing.join_rows import compute_outer_null_status
-from trilogy.core.processing.nodes.base_node import region_reads
+from trilogy.core.processing.nodes.base_node import StrategyNode, region_reads
 from trilogy.core.processing.nodes.merge_node_records import (
     LOGGER_PREFIX,
     _JoinedRows,
@@ -74,7 +75,9 @@ class MergeNodeRows(MergeNodeSides):
         proves nothing about the side that padded it. The
         WHERE's own inputs count: such a count need not be an output. A parent
         partial on a key another parent holds completely (`~order_id`) is
-        padded the same way."""
+        padded the same way, and so is a side a stated join pads
+        (`_stated_counts`)."""
+        stated = self._stated_counts()
         reads = [region_reads(p) for p in self.parents]
         regions = frozenset().union(*reads)
         complete = [
@@ -94,13 +97,25 @@ class MergeNodeRows(MergeNodeSides):
             )
         ]
         if not short:
-            return frozenset()
+            return stated
         solid_outputs = {o.address for p in short for o in p.output_concepts}
         read = list(self.output_concepts)
         if isinstance(self.conditions, BuildConceptArgs):
             read.extend(self.conditions.row_arguments)
-        return frozenset(
+        return stated | {
             c.address for c in read if c.address in solid_outputs and c.zero_on_empty
+        }
+
+    def _stated_counts(self) -> frozenset[str]:
+        """The counts a `Join.keeps_row` pads: of no rows on the row it keeps."""
+        padded: list[StrategyNode] = []
+        for join in self.node_joins or []:
+            if join.keeps_row:
+                padded.append(join.right)
+                if join.join_type == JoinType.FULL and join.left is not None:
+                    padded.append(join.left)
+        return frozenset(
+            c.address for p in padded for c in p.usable_outputs if zero_unmatched(c)
         )
 
     def _group_decision(

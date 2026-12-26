@@ -268,6 +268,8 @@ class _GroupBuild:
     # columns the FINAL reads through a group off an ancestor
     # (`_FinalCover.passthroughs`): a slice of its parents keeps them
     passthroughs: dict[str, list[BuildConcept]]
+    # the totals the select shows: FINAL keeps their row
+    shown_totals: frozenset[str]
     # filtered sets built a second time as the value other groups read
     value_forms: set[str] = field(default_factory=set)
 

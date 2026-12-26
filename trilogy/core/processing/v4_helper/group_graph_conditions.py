@@ -95,6 +95,8 @@ def _inject_conditions(
             if placement.reason is PlacementReason.STAGE_PRECONDITION:
                 continue
             condition_group_ids.add(gid)
+        for gid in placement.carried_by:
+            attrs[gid].keeps_rejected_rows = True
     detach_final_span_domain_producers(group_graph, group_edges, buckets, placements)
     return condition_group_ids
 
@@ -148,8 +150,7 @@ def _propagate_raw_filters_to_d1_roots(
     the population and filtered values coincide, and NOT propagating it leaks
     physical artifacts (an `sk is not null` atom on the aggregates' by-key,
     left unpropagated, leaves a NULL-sk population group that rides the final
-    merge into a spurious all-NULL output row). Mirrors
-    `_where_is_group_atomic` in where_scope_normalization.
+    merge into a spurious all-NULL output row).
 
     Additional gates, each still required: (a) root_d1 feeds no existence
     source (propagating cycles the CTE graph); (b) some single datasource

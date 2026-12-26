@@ -43,9 +43,32 @@ def undemanded_spans(
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(region, keyspace, concept_attrs, environment):
+        if not _region_is_demanded(
+            region, keyspace, concept_attrs, environment, totals=True
+        ):
             out |= region.spans
     return frozenset(out)
+
+
+def totalled_spans(
+    keyspace: Keyspace,
+    concept_attrs: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """The spans only a total asks rows of: `select tree, count(city) by *`
+    counts the city with no trees and shows no row for it."""
+    shown: set[str] = set()
+    totalled: set[str] = set()
+    for region in keyspace.live_regions:
+        if not region.has_own_rows:
+            continue
+        asked = (region, keyspace, concept_attrs, environment)
+        if _region_is_demanded(*asked):
+            shown |= region.spans
+        elif _region_is_demanded(*asked, totals=True):
+            totalled |= region.spans
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    return frozenset(totalled - shown - coalescing)
 
 
 def decide_region_domains(

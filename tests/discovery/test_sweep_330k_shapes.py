@@ -69,14 +69,14 @@ CASES = [
             "select count(sum(height) by species) as v1 where count(tree_id) by * > 3"
             " and city = 'C';"
         ),
-        [],
+        [(0,)],
     ),
     (
         (
             "select max(height) by * as v0, count(sum(height) by species) as v1 where"
             " (height > 2 and count(tree_id) by * > 3) and (city = 'B' and city = 'A');"
         ),
-        [],
+        [(None, 0)],
     ),
 ]
 

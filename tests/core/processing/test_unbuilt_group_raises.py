@@ -5,6 +5,8 @@ delivering `g` unfiltered: both groups came back, not just the one passing
 `m > 5`.
 """
 
+import re
+
 import pytest
 
 import trilogy.core.processing.v4_node_generators as generators
@@ -37,4 +39,4 @@ def test_unbuilt_condition_hosting_group_raises(monkeypatch):
         executor_for(MODEL).generate_sql(QUERY)
     message = str(exc.value)
     assert "grp:root" in message
-    assert "local.m > 5" in message
+    assert re.search(r"_virt_agg_sum_\d+_wscope > 5", message)

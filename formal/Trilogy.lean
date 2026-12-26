@@ -38,3 +38,4 @@ import Trilogy.Filters
 import Trilogy.Lookup
 import Trilogy.Rowsets
 import Trilogy.Inputs
+import Trilogy.Population

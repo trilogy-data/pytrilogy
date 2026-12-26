@@ -255,12 +255,17 @@ def narrow_keyless_joins(
     row whether or not the WHERE keeps any, so it never keeps the join outer.
     A total LEFT-joined as a lookup (`_keyless_type`) stays LEFT: it pads no
     row when the stream is empty. Not off a stream of gates alone: a gate's
-    row stands for no row of the select, so a padded total would be one."""
+    row stands for no row of the select, so a padded total would be one.
+
+    A join stated to keep its row (`Join.keeps_row`) does: only a proof that
+    rejects its padding narrows it."""
     left_has_rows = False
     all_totals = True
     keyed_seen = False
     gates_only = True
     for join in joins:
+        if isinstance(join, Join) and join.keeps_row:
+            continue
         if (
             not isinstance(join, Join)
             or join.join_type not in OUTER_JOIN_TYPES

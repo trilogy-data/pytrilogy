@@ -77,6 +77,8 @@ class ConditionPlacement:
     atom: BoolExpr
     group_ids: tuple[str, ...]
     reason: PlacementReason
+    # the scalars handing FINAL the value tested, on rows the atom has not cut
+    carried_by: tuple[str, ...] = ()
 
 
 def _emits_group_by(gid: str, buckets: dict[str, GroupBucket]) -> bool:

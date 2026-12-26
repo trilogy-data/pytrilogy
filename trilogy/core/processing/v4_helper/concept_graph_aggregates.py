@@ -2,12 +2,17 @@
 aggregates, and aggregates constrained by root conditions."""
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import AggregateGroupingMode, Derivation
+from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.enums import AggregateGroupingMode, Derivation, Granularity
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.processing.discovery_utility import tests_stored_scalars
 
 from .concept_graph_alternatives import _lineage_ancestors
 from .concept_graph_base import _effective_label, _Walk, node_id
+from .concept_graph_walk import _add_concept
 from .constants import DepthLabel, EdgeKind
 from .edges import EdgeMap, add_edge, edge_kind, lineage_subgraph
 from .models import ConceptAttrs
@@ -110,6 +115,16 @@ def _host_outputs_on_row_preserving_aggregates(
                 add_edge(graph, edges, nid, host, EdgeKind.LINEAGE)
 
 
+def _read_one_row(aggregate: str, walk: _Walk) -> None:
+    """A total of literals (`count(1)`) names no input: it reads the one row
+    they are, which the WHERE keeps or not."""
+    row = walk.environment.concepts[ALL_ROWS_ADDRESS]
+    _add_concept(row, walk)
+    marker = node_id(_effective_label(row, "", walk.root_like), ALL_ROWS_ADDRESS)
+    add_edge(walk.graph, walk.edges, marker, aggregate, EdgeKind.LINEAGE)
+    walk.attrs[aggregate].aggregate_input_grain = frozenset({ALL_ROWS_ADDRESS})
+
+
 def _constrain_aggregates_by_root_conditions(
     walk: _Walk, row_arg_addresses: set[str]
 ) -> None:
@@ -118,7 +133,8 @@ def _constrain_aggregates_by_root_conditions(
     scan with the WHERE's roots (root partitioning co-sources them); one that
     reads no root (a rowset paired on a declared join) has nothing else making
     the WHERE's scan a row parent, and the WHERE could only filter its output.
-    One over literals alone (`sum(1)`) reads no rows for the WHERE to filter."""
+    A total of one-row values (`count(1)`, `sum(fun)`) joins the rows the WHERE
+    kept, which are its one row or none."""
     environment = walk.environment
     graph = walk.graph
     edges = walk.edges
@@ -131,19 +147,28 @@ def _constrain_aggregates_by_root_conditions(
         src = node_id(_effective_label(concept, "", walk.root_like), address)
         if src not in graph:
             continue
-        for dst, node in attrs.items():
+        for dst, node in list(attrs.items()):
             if (
                 node.label != ""
                 or node.derivation != Derivation.AGGREGATE
                 or node.depth_label != DepthLabel.D0
                 or dst == src
                 or graph.has_edge(src, dst)
-                or src in nx.ancestors(graph, dst)
-                or any(
-                    attrs[a].derivation == Derivation.ROOT
-                    for a in nx.ancestors(lineage, dst)
-                )
             ):
+                continue
+            inputs = [attrs[a] for a in nx.ancestors(lineage, dst)]
+            one_row = node.grain_components <= {ALL_ROWS_ADDRESS} and all(
+                a.granularity == Granularity.SINGLE_ROW for a in inputs
+            )
+            # a gate's own total (`max(x) by *`) hands on no `x`
+            if src in nx.ancestors(lineage if one_row else graph, dst):
+                continue
+            if one_row:
+                add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
+                if not inputs:
+                    _read_one_row(dst, walk)
+                continue
+            if any(a.derivation == Derivation.ROOT for a in inputs):
                 continue
             aggregate = environment.concepts.get(node.address)
             if (
@@ -154,6 +179,52 @@ def _constrain_aggregates_by_root_conditions(
                 continue
             add_edge(graph, edges, src, dst, EdgeKind.LINEAGE)
     _constrain_aggregates_by_merged_expansions(graph, edges, attrs, row_arg_addresses)
+
+
+def _feed_scalars_beside_rows(
+    mandatory_list: list[BuildConcept],
+    walk: _Walk,
+    conditions: list[BuildWhereClause],
+) -> None:
+    """A stored scalar a WHERE tests beside a row (`fun > height`) picks the
+    rows an aggregate reads, and its one-row root is scanned apart from them.
+    Beside a keyed gate it picks the shown rows too, with the gate."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    aggregates = [
+        n
+        for n, node in attrs.items()
+        if node.label == ""
+        and node.derivation == Derivation.AGGREGATE
+        and node.depth_label == DepthLabel.D0
+    ]
+    totals = [n for n in aggregates if attrs[n].grain_components <= {ALL_ROWS_ADDRESS}]
+    shown = [
+        n
+        for c in mandatory_list
+        if c.granularity != Granularity.SINGLE_ROW
+        and (n := node_id("", c.address)) in graph
+    ]
+    for clause in conditions:
+        for atom in decompose_condition(clause.conditional):
+            rows = [
+                c for c in atom.row_arguments if c.granularity != Granularity.SINGLE_ROW
+            ]
+            gated = any(c.derivation == Derivation.AGGREGATE for c in rows)
+            for arg in atom.row_arguments:
+                src = node_id(_effective_label(arg, "", walk.root_like), arg.address)
+                if (
+                    src not in graph
+                    or arg.granularity != Granularity.SINGLE_ROW
+                    or arg.derivation != Derivation.ROOT
+                ):
+                    continue
+                if rows:
+                    gates = aggregates
+                else:
+                    gates = totals if tests_stored_scalars(atom) else []
+                for dst in gates or (shown if gated else []):
+                    if not graph.has_edge(src, dst):
+                        add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
 
 
 def _constrain_aggregates_by_merged_expansions(

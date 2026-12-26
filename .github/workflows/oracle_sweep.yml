@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        family: [first, spellings, expressions, compositions, windows, filters, rowsets, nested, joins]
+        family: [first, spellings, expressions, compositions, windows, filters, rowsets, nested, joins, scalars, named]
     env:
       MATURIN_PEP517_USE_BASE_PYTHON: '1'
     steps:

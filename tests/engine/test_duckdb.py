@@ -52,17 +52,19 @@ select {agg} as c;
 
 
 @mark.parametrize(
-    "expression",
+    "expression, expected",
     [
-        "count(1)",
-        "count(1) by *",
-        "count(1) by id",
-        "count(1 ? id > 0)",
-        "count((1) ? id > 0)",
-        "count(1 + 1)",
+        ("count(1)", [(1,)]),
+        ("count(1) by *", [(1,)]),
+        ("count(1) by id", [(1,)]),
+        ("count(1 ? id > 0)", [(2,)]),
+        ("count((1) ? id > 0)", [(2,)]),
+        ("count(1 + 1)", [(1,)]),
     ],
 )
-def test_count_constant_recommends_grain(expression: str) -> None:
+def test_count_of_a_constant_counts_its_one_record(expression: str, expected) -> None:
+    """A constant's grain is `<*>`: one record, so its count is 1 (0 under a
+    WHERE that keeps nothing); filtered, it takes the condition's grain."""
     engine = Dialects.DUCK_DB.default_executor()
     text = f"""
 key id int;
@@ -71,8 +73,7 @@ datasource t (id) grain (id)
 
 select {expression} as c;
 """
-    with raises(InvalidSyntaxException, match=r"count\(grain\(key1, key2\)\)"):
-        engine.parse_text(text)
+    assert engine.execute_text(text)[-1].fetchall() == expected
 
 
 _CONSTANT_MODEL = """
@@ -159,10 +160,10 @@ def test_row_count_renders_count_star(dialect: Dialects) -> None:
 
 
 @mark.parametrize("declaration", ["const one <- 1;", "parameter one int default 1;"])
-def test_count_named_constant_recommends_grain(declaration: str) -> None:
+def test_count_named_constant_counts_its_one_record(declaration: str) -> None:
     engine = Dialects.DUCK_DB.default_executor()
-    with raises(InvalidSyntaxException, match=r"does not identify rows"):
-        engine.parse_text(f"{declaration} select count(one) as c;")
+    rows = engine.execute_text(f"{declaration} select count(one) as c;")[-1]
+    assert rows.fetchall() == [(1,)]
 
 
 def test_filtered_constant_aggregate_counts_rows():
@@ -3706,22 +3707,26 @@ query '''select * from (values (1,'TX',1.0),(2,'TX',2.0),(3,'GA',4.0)) as t(id,s
 
 
 @mark.parametrize(
-    "select",
+    "select, expected",
     [
-        "sum(x) as n",
-        "count(id) as n",
-        "sum(1) as n",
-        "sum(1) as n, sum(x) as s",
-        "sum(1) as n, count(id) as c",
-        "count(id) by * as n",
-        "state, sum(x) by * as tot",
-        "state, sum(x) as n",
+        ("sum(x) as n", [(None,)]),
+        ("count(id) as n", [(0,)]),
+        ("sum(1) as n", [(None,)]),
+        ("count(1) as n", [(0,)]),
+        ("sum(1) as n, sum(x) as s", [(None, None)]),
+        ("sum(1) as n, count(id) as c", [(None, 0)]),
+        ("count(id) by * as n", [(0,)]),
+        ("state, sum(x) by * as tot", [(None, None)]),
+        ("state, sum(x) as n", []),
     ],
 )
-def test_where_leaving_no_rows_returns_no_rows(select) -> None:
+def test_where_leaving_no_rows(select, expected) -> None:
+    """A select with no keys is one row of its aggregates over the rows kept;
+    one with a key has a row per key kept, so none."""
     engine = Dialects.DUCK_DB.default_executor()
     engine.parse_text(_EMPTY_MODEL)
-    assert engine.execute_text(f"where x > 100 select {select};")[-1].fetchall() == []
+    rows = engine.execute_text(f"where x > 100 select {select};")[-1].fetchall()
+    assert [tuple(r) for r in rows] == expected
 
 
 @mark.parametrize("call", ["rollup", "cube"])

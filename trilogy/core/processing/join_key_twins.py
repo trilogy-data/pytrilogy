@@ -325,6 +325,8 @@ def _nulls_pair(
     return (
         all(nullable)
         and sides[a].span_padding.get(key) == sides[b].span_padding.get(key)
+        and _padded_carriers(carries.nodes[a], carries.concepts[(a, key)].address)
+        == _padded_carriers(carries.nodes[b], carries.concepts[(b, key)].address)
         and bool(
             get_modifiers(
                 carries.concepts[(a, key)],
@@ -334,6 +336,21 @@ def _nulls_pair(
             )
         )
     )
+
+
+def _padded_carriers(ds: DataSource, address: str) -> frozenset[str]:
+    """The sources carrying `address` that a join NULL-pads: each adds a NULL
+    group the stream never held (a `subset join` padding its subset side)."""
+    if not isinstance(ds, QueryDatasource):
+        return frozenset()
+    padded = padded_sources(ds.joins)
+    out: set[str] = set()
+    for sub in ds.datasources:
+        if any(c.address == address for c in sub.output_concepts):
+            if sub.identifier in padded:
+                out.add(sub.identifier)
+            out |= _padded_carriers(sub, address)
+    return frozenset(out)
 
 
 def _gated_twins(

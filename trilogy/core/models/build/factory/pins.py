@@ -29,7 +29,9 @@ from trilogy.core.grain_pin import (
     grain_pin,
     inline_basic,
     is_null_absorbing,
+    is_null_test,
     pin_keys,
+    present_under,
     reads_nested_value,
     statement_graph,
 )
@@ -169,6 +171,7 @@ class FactoryPins:
         aggregate_grain: Grain | None = None,
         select_grouping: AggregateGrouping | None = None,
         virtual_scope_salt: str | None = None,
+        statement_concepts: Mapping[str, Concept] | None = None,
         join_scope: JoinScope | None = None,
         select_anchors: dict[str, frozenset[str]] | None = None,
         select_where: WhereClause | None = None,
@@ -184,6 +187,7 @@ class FactoryPins:
         # domain the pins are reasoned over (`statement_graph`)
         self.select_where = select_where
         self._pin_graph: tuple[DomainGraph, DomainGraph] | None = None
+        self._present: set[str] | None = None
         # building a pin's own expression: it is evaluated on the select's row
         # already, so nothing inline in it is pinned again
         self._in_grain_pin = False
@@ -201,6 +205,9 @@ class FactoryPins:
         # Row-invariant virtuals (scalar functions, filter items) stay
         # unsalted: sharing them is correct and desirable.
         self.virtual_scope_salt = virtual_scope_salt
+        # the statement's own names, as authored: the WHERE's factory builds
+        # those it reads in its own scope
+        self.statement_concepts = statement_concepts or {}
         # Grain at which a bare (no explicit `by`) aggregate resolves, when it
         # differs from `self.grain`. Used by the WHERE-clause factory: WHERE runs
         # at row grain (`self.grain = Grain()`) for plain predicates, but an
@@ -421,11 +428,19 @@ class FactoryPins:
             )
         ):
             return base
+        if is_null_test(base.lineage) and self._holds(base.lineage.left):
+            return base
         keys = self._pin_keys(base.lineage, base.address)
         if not keys:
             return base
         lineage = inline_basic(base.lineage, self.environment)
         return dc_replace(base, lineage=grain_pin(lineage, keys, self.environment))
+
+    def _holds(self, tested: Any) -> bool:
+        """The select's WHERE keeps no row lacking `tested`."""
+        if self._present is None:
+            self._present = present_under(self.select_where, self.environment)
+        return isinstance(tested, ConceptRef) and tested.address in self._present
 
     def _pins_inline_tree(self, expr: Any) -> bool:
         return absorbs_null(expr) and bool(self._pin_keys(expr, None))
@@ -436,6 +451,7 @@ class FactoryPins:
         return (
             not self._in_grain_pin
             and is_null_absorbing(expr)
+            and not (is_null_test(expr) and self._holds(expr.left))
             and bool(self._pin_keys(expr, None))
         )
 

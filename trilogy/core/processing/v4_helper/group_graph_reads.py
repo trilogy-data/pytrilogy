@@ -32,6 +32,7 @@ from .group_graph_base import (
     _BuiltGroups,
     _grain_determines,
     _GroupGraphInputs,
+    tests_beside_grouping,
     trace_group_graph,
 )
 from .group_graph_sets import _concept_sets
@@ -285,6 +286,9 @@ def _regraft_candidate(
     """
     needed = sets.inputs_of(gid)
     if not needed:
+        return None
+    # a scalar testing the WHERE on its own rows needs no second stream of them
+    if allow_partial and tests_beside_grouping(group_graph, group_edges, attrs, gid):
         return None
     req = _regraft(
         group_graph,
@@ -662,6 +666,12 @@ def _inline_window(
         group_graph, group_edges, attrs, sets, gid, allow_partial=True
     )
     if parent is None or not _renders_inline(attrs, sets, gid, parent):
+        return None
+    # a WHERE group's inputs are not stated until its atoms are placed: what it
+    # derives from has to feed the window too
+    if a.depth_label == DepthLabel.D1 and not set(
+        lineage_predecessors(group_graph, group_edges, gid)
+    ) <= nx.ancestors(group_graph, parent) | {parent}:
         return None
     return parent
 

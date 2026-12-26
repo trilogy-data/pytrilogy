@@ -51,7 +51,10 @@ from trilogy.core.models.author.functions import (
 from trilogy.core.models.author.lineage import SubqueryItem, SubselectItem
 from trilogy.core.models.author.naming import generate_concept_name
 from trilogy.core.models.author.nested_windows import _window_over_refs
-from trilogy.core.models.author.select_grain import reads_bare_aggregate
+from trilogy.core.models.author.select_grain import (
+    reads_bare_aggregate,
+    with_total_grain,
+)
 from trilogy.core.models.core import DataType, ListWrapper, MapWrapper, arg_to_datatype
 
 if TYPE_CHECKING:
@@ -388,6 +391,21 @@ def arbitrary_to_concept(
     namespace: str | None = None,
     name: str | None = None,
     metadata: Metadata | None = None,
+) -> Concept:
+    concept = _expression_to_concept(parent, environment, namespace, name, metadata)
+    return (
+        with_total_grain(concept, environment)
+        if isinstance(concept, Concept)
+        else concept
+    )
+
+
+def _expression_to_concept(
+    parent: ArbitraryInput,
+    environment: Environment,
+    namespace: str | None,
+    name: str | None,
+    metadata: Metadata | None,
 ) -> Concept:
     namespace = namespace or environment.namespace
 

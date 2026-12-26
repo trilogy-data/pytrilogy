@@ -11,7 +11,6 @@ Semantics as in the second family, plus: arithmetic over a NULL is NULL, `/`
 is exact division, and a NULL key value is a group of its own."""
 
 import random
-from collections import defaultdict
 
 import pytest
 
@@ -32,9 +31,12 @@ from tests.discovery.test_oracle_sweep_laws import (
     ROWS,
     THRESHOLDS,
     aggregate,
+    by_value,
     executor,
-    group_values,
+    first,
+    grouped,
     lit,
+    padded,
     same_rows,
 )
 from tests.helpers.walk_order import WALKS, flip_walk_spelling
@@ -104,14 +106,14 @@ def target_eval(t, group, kept, row):
     if k == "expr":
         return aggregate(t[1], [EXPRS[t[2]](r) for r in group])
     if k == "by":
-        return group_values(kept, t[1], t[2])[tuple(row[x] for x in t[2])]
+        return by_value(kept, t[1], t[2], row)
     if k == "lit":
         return t[1]
     a, b = target_eval(t[-2], group, kept, row), target_eval(t[-1], group, kept, row)
     if a is None or b is None:
         return None
     if k == "ratio":
-        return a / b
+        return None if b == 0 else a / b
     return {"+": a + b, "-": a - b, "*": a * b}[t[1]]
 
 
@@ -164,12 +166,10 @@ def ordered(rows, order, limit):
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
-    groups = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
+    groups = grouped(kept, keys) or padded(keys, [target_text(t) for t in targets])
     out = []
     for key, group in groups.items():
-        values = [target_eval(t, group, kept, group[0]) for t in targets]
+        values = [target_eval(t, group, kept, first(group)) for t in targets]
         if hv and compare(hv[1], values[hv[0]], hv[2]) is not True:
             continue
         out.append(key + tuple(values))
@@ -292,6 +292,9 @@ FOUND_SEEDS_516 = [
     333909,
     349206,
 ]
+# #1366: a total padded beside rows a one-row gate keeps reads the rows it
+# keeps (an INNER-joined gate CTE, or a total grouped by the gate)
+FOUND_SEEDS_1366 = [712, 730, 826, 1193, 1262, 1644, 1100, 1722]
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises or DuckDB rejects, or None for wrong rows
 OPEN: dict[tuple[int, str], str | None] = {}
@@ -308,6 +311,7 @@ def cases():
             *FOUND_SEEDS_514,
             *FOUND_SEEDS_515,
             *FOUND_SEEDS_516,
+            *FOUND_SEEDS_1366,
             *STATED_FOLD_SEEDS,
             *(s for s, _ in OPEN),
         )
@@ -345,3 +349,49 @@ def test_two_lefts_met_on_another_key_each_keep_their_pair(
     sql = executor("summary").generate_sql(query)[-1]
     rows = executor("summary").execute_raw_sql(sql).fetchall()
     assert same_rows(rows, expected), f"{query}\n{sql}"
+
+
+@pytest.mark.parametrize("model", ["base", "summary"])
+@pytest.mark.parametrize("body", [False, True], ids=["select", "body"])
+@pytest.mark.parametrize(
+    "where",
+    [
+        "count(tree_id) by * > 50",
+        "min(height) by * > 2 and height > 1",
+        "height > 100 and count(tree_id) by * > 2",
+    ],
+)
+@pytest.mark.parametrize("key", ["tree_id", "city"])
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (
+            ["count(tree_id) by city", "count(tree_id) by * + count(height) by *"],
+            (0, 0),
+        ),
+        (
+            ["count(tree_id) by city / count(tree_id) by *", "count(tree_id) by * + 1"],
+            (None, 1),
+        ),
+        (
+            ["count(tree_id) by city / count(tree_id) by *", "sum(height) by *"],
+            (None, None),
+        ),
+        (
+            [
+                "count(tree_id) by city / count(tree_id) by *",
+                "count_distinct(city) by * - 1",
+            ],
+            (None, -1),
+        ),
+        (["count(height) by tree_id + 1", "count(tree_id) by *"], (1, 0)),
+    ],
+)
+def test_a_gate_on_a_total_empties_every_total(
+    model: str, body: bool, where: str, key: str, values: list[str], expected: tuple
+) -> None:
+    query = f"where {where} select {key}, {values[0]} as v0, {values[1]} as v1;"
+    if body:
+        query = f"with r as {query} select r.{key}, r.v0, r.v1;"
+    rows = executor(model).execute_text(query)[-1].fetchall()
+    assert [tuple(row) for row in rows] == [(None, *expected)]

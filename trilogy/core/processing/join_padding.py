@@ -754,6 +754,7 @@ def _pair_modifiers(
                 )
                 for other in keys - {key}
             ),
+            applied=facts.applied,
         )
         + partial
     )

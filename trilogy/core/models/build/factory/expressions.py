@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 
 from trilogy.constants import PRESENCE_PROBE_PREFIX, MagicConstants
+from trilogy.core.cross_row import collect_cross_row_parts
 from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import (
     AggregateGroupingMode,
@@ -16,6 +17,7 @@ from trilogy.core.enums import (
     Purpose,
 )
 from trilogy.core.grain_pin import by_anchors, inline_basic
+from trilogy.core.having_normalization.aggregates import _child_exprs
 from trilogy.core.models.author.concept import (
     Concept,
     ConceptRef,
@@ -29,8 +31,6 @@ from trilogy.core.models.author.functions import (
     FilterItem,
     Function,
     FunctionCallWrapper,
-    NavigationWindowItem,
-    NumberingWindowItem,
     OrderItem,
     WindowItem,
 )
@@ -68,18 +68,6 @@ from trilogy.core.models.datasource.columns import ColumnAssignment
 from trilogy.utility import string_to_hash
 
 
-def _is_cross_row_instantiation(arg: Any) -> bool:
-    """True when the virtual concept minted for ``arg`` computes across the
-    visible row set (aggregate/window/group-to), so its value differs by scope
-    and must not share an address across the WHERE/select factories. Scalar
-    functions and filter items are row-invariant — shared addresses are fine."""
-    if isinstance(arg, FunctionCallWrapper):
-        return _is_cross_row_instantiation(arg.content)
-    if isinstance(arg, (AggregateWrapper, NumberingWindowItem, NavigationWindowItem)):
-        return True
-    return isinstance(arg, Function) and arg.operator == FunctionType.GROUP
-
-
 class FactoryExpressions(FactoryPins):
     """Building an expression: a primitive, a function and its arguments,
     windows, conditions, presence probes and constants."""
@@ -102,7 +90,7 @@ class FactoryExpressions(FactoryPins):
         from trilogy.core.construction.concepts import arbitrary_to_concept
 
         name = generate_concept_name(arg)
-        salted = bool(self.virtual_scope_salt) and _is_cross_row_instantiation(arg)
+        salted = bool(self.virtual_scope_salt) and self._reads_across_rows(arg)
         if salted:
             name = f"{name}_{self.virtual_scope_salt}"
         if self._env_footprint is not None:
@@ -208,7 +196,67 @@ class FactoryExpressions(FactoryPins):
             [rval, *[self.handle_constant(self.build(c)) for c in raw_args[1:]]],
         )
 
+    def _reads_across_rows(self, expr: Any) -> bool:
+        return bool(
+            collect_cross_row_parts(
+                expr, self.statement_concepts, self.environment, set()
+            )
+        )
+
+    def _reads_rows(self, expr: Any) -> bool:
+        """Whether `expr` ranks rows or reads one's own column: it is a value of
+        that row, and absent where there is none."""
+        if isinstance(expr, WindowItem):
+            return True
+        if isinstance(expr, (AggregateWrapper, MagicConstants)):
+            return False
+        if isinstance(expr, ConceptRef):
+            found = self.statement_concepts.get(
+                expr.address
+            ) or self.environment.concepts.get(expr.address)
+            if not isinstance(found, Concept):
+                return False
+            return found.lineage is None or self._reads_rows(found.lineage)
+        return any(self._reads_rows(child) for child in _child_exprs(expr))
+
+    def _where_scoped(self, base: ConceptRef) -> Any:
+        """What `base` names, where its value depends on the rows it reads: the
+        WHERE tests the one over every row, the select shows the one over the
+        rows the WHERE kept."""
+        if not self.virtual_scope_salt:
+            return None
+        concept = self.statement_concepts.get(
+            base.address
+        ) or self.environment.concepts.get(base.address)
+        if (
+            isinstance(concept, Concept)
+            and self._reads_across_rows(concept.lineage)
+            and not self._spells_a_key(concept)
+        ):
+            return concept.lineage
+        return None
+
+    def _spells_a_key(self, concept: Concept) -> bool:
+        """`concept` is merged with a column that is stored, not computed: another
+        name for it, whatever rows are read."""
+        return any(
+            isinstance(mate := self.environment.concepts.get(address), Concept)
+            and mate.lineage is None
+            for address in self.pseudonym_map.get(concept.address, ())
+        )
+
+    def _build_named(self, base: ConceptRef) -> Any:
+        """A name read in an expression. One the WHERE scopes builds as the
+        expression it names, so both spellings plan alike."""
+        named = self._where_scoped(base)
+        if named is None or requires_concept_nesting(named) or self._reads_rows(named):
+            return self._build_concept_ref(base)
+        return self.build(named)
+
     def _build_concept_ref(self, base: ConceptRef) -> BuildConcept:
+        named = self._where_scoped(base)
+        if named is not None:
+            return self.instantiate_concept(named)[1]
         if base.address in self.local_concepts:
             full = self.local_concepts[base.address]
             if isinstance(full, BuildConcept):

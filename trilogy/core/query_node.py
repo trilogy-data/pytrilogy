@@ -51,9 +51,6 @@ from trilogy.core.processing.concept_strategies_v4 import (
     V4History,
     append_existence_check,
 )
-from trilogy.core.processing.concept_strategies_v4 import (
-    search_concepts as search_concepts_v4,
-)
 from trilogy.core.processing.consumer_proofs import narrow_for_consumers
 from trilogy.core.processing.disconnected_components import connectivity_map
 from trilogy.core.processing.disconnected_errors import (
@@ -69,6 +66,7 @@ from trilogy.core.processing.node_generators.select_helpers.datasource_injection
     describe_incomplete_partitions,
 )
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
+from trilogy.core.processing.spine import search_select
 from trilogy.core.processing.statement_scope import generate_scope_graph
 from trilogy.core.query_build_caches import (
     _baseline_factory,
@@ -558,8 +556,9 @@ def _plan_query_node(
     # The WHERE path needs no such step: its condition args already enter the
     # concept graph.
     having_probes = having_presence_probes(build_statement, build_environment)
-    info = search_concepts_v4(
-        mandatory_list=list(build_statement.output_components) + having_probes,
+    info = search_select(
+        build_statement,
+        list(build_statement.output_components) + having_probes,
         history=v4_history,
         environment=build_environment,
         depth=0,

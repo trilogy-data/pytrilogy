@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 
 from trilogy.constants import DEFAULT_NAMESPACE, logger
 from trilogy.core.constants import CONSTANT_DATASET
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.concept import (
     BuildConcept,
     BuildGrain,
@@ -220,6 +220,35 @@ class CTE(CTEGrouping):
         return self
 
     @property
+    def aggregates_all_rows(self) -> bool:
+        """A total: it aggregates whatever rows it reads to one, shows no
+        column of theirs, and so is one row over none of them."""
+        return (
+            not self.grain.components
+            and self.grouping_sets is None
+            and (self.render_from_clause or self.condition is not None)
+            and all(
+                c.granularity == Granularity.SINGLE_ROW
+                for c in self.output_columns
+                if c.address not in self.hidden_concepts
+            )
+            and any(
+                self.computes_total(c)
+                for c in self.output_columns
+                if self.group_to_grain or c.address not in self.hidden_concepts
+            )
+        )
+
+    def computes_total(self, c: BuildConcept) -> bool:
+        if any(c.address == r.address for r in self.rollup_concepts):
+            return True
+        if self.source_map.get(c.address) or c.lineage is None:
+            return False
+        return isinstance(c.lineage, BuildAggregateWrapper) or any(
+            self.computes_total(a) for a in c.lineage.concept_arguments
+        )
+
+    @property
     def render_from_clause(self) -> bool:
         if (
             all(c.derivation == Derivation.CONSTANT for c in self.output_columns)
@@ -241,7 +270,9 @@ class CTE(CTEGrouping):
         has, even when every column renders inline (a constant rowset under a
         HAVING that keeps nothing). So does one that holds a row at most: it
         may hold none, once pushdown moved its WHERE below it or a gate it
-        joins keeps nothing."""
+        joins keeps nothing. A join decides it whatever its columns are."""
+        if any(isinstance(j, Join) for j in self.joins):
+            return True
         if len(self.parent_ctes) != 1:
             return False
         parent = self.parent_ctes[0]
@@ -249,7 +280,10 @@ class CTE(CTEGrouping):
             return False
         if parent.condition is not None or parent.limit is not None:
             return True
-        return parent.render_from_clause and parent.at_most_one_row
+        return parent.render_from_clause and (
+            parent.at_most_one_row
+            or any(isinstance(p, CTE) and p.condition for p in parent.parent_ctes)
+        )
 
     @property
     def at_most_one_row(self) -> bool:

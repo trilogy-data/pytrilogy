@@ -1003,7 +1003,7 @@ SHAPES = [
             " as v1, count(tree_id) by * as v2 where avg(height) by city, species"
             " > 8;"
         ),
-        [],
+        [(None, 0, 0)],
     ),
     (
         (
@@ -1334,13 +1334,14 @@ SHAPES = [
         [("Acer", "broadleaf", 7), ("Tilia", "linden", 2)],
     ),
     # a WHERE aggregate's keys tie the filter's scan to the gated rows
-    # (427448, 380776, 447252): no species' maximum is under 1
+    # (427448, 380776, 447252): no species' maximum is under 1, so the totals'
+    # row is padded
     (
         (
             "select city ? city = 'A' as v0, count_distinct(tag) by * as v1,"
             " min(height) by * as v2 where max(height) by species < 1;"
         ),
-        [],
+        [(None, 0, None)],
     ),
     (
         (

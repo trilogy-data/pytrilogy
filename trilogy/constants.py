@@ -79,6 +79,8 @@ class Optimizations:
     strip_redundant_not_null: bool = True
     drop_identity_group: bool = True
     reuse_parent_lookup: bool = True
+    reuse_grouping: bool = True
+    drop_projection_join: bool = True
     merge_twin_scans: bool = True
     fold_existence_into_aggregate: bool = True
     join_hoist: bool = True

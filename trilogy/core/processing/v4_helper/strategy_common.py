@@ -109,10 +109,11 @@ def _grain_components(concept: BuildConcept) -> frozenset[str]:
 
 
 def _renamed_addresses(concept: BuildConcept) -> set[str] | None:
-    """What a rename (an ALIAS) renames; None for anything else."""
+    """What a rename (an ALIAS) renames; None for anything else, a constant's
+    alias included, which holds its value."""
     lineage = concept.lineage
     if isinstance(lineage, BuildFunction) and lineage.operator == FunctionType.ALIAS:
-        return {a.address for a in lineage.concept_arguments}
+        return {a.address for a in lineage.concept_arguments} or None
     return None
 
 
@@ -495,7 +496,8 @@ def _gate_grain_keys(concepts: list[BuildConcept]) -> frozenset[str]:
     return frozenset(
         key
         for concept in concepts
-        if concept.derivation == Derivation.AGGREGATE and concept.grain
+        if concept.derivation in (Derivation.AGGREGATE, Derivation.WINDOW)
+        and concept.grain
         for key in concept.grain.components
     )
 

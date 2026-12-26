@@ -281,12 +281,14 @@ def _gate_pairs_sole(
     sole_node: StrategyNode,
     sole_avail: frozenset[str],
     filter_only_addrs: set[str],
+    mandatory_addresses: set[str],
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
 ) -> bool:
-    """Whether a WHERE gate's producer pairs with the sole contributor on its
-    grain, widening the contributor to the gate keys it can carry."""
+    """Whether a WHERE gate's producer pairs with the sole contributor on a key
+    of its grain the output drops, widening the contributor to the gate keys it can carry.
+    """
     # a gate's producer pairs on its grain, which the dedup would strip
     missing = _concepts_at(environment, filter_only_addrs - sole_avail)
     gate_keys = _gate_grain_keys(missing)
@@ -297,7 +299,7 @@ def _gate_pairs_sole(
         group_graph, attrs, gid, pairing_keys(gate_keys - sole_avail), environment
     )
     _widen_to_gate_keys(sole_node, asked, environment)
-    return bool(gate_keys & (sole_avail | asked))
+    return bool(gate_keys & (sole_avail | asked) - mandatory_addresses)
 
 
 def _feeders_pair_sole(
@@ -321,7 +323,14 @@ def _feeders_pair_sole(
     its rows hold or can be widened to."""
     sole_avail = cover.holds(gid)
     gate_paired = _gate_pairs_sole(
-        gid, sole_node, sole_avail, filter_only_addrs, group_graph, attrs, environment
+        gid,
+        sole_node,
+        sole_avail,
+        filter_only_addrs,
+        mandatory_addresses,
+        group_graph,
+        attrs,
+        environment,
     )
     feeder_outs = [
         carries(attrs[feeder], frozenset(), frozenset(), environment)
@@ -387,12 +396,15 @@ def _deduped_sole(
     cover: "_FinalCover",
     mandatory_list: list[BuildConcept],
     final_contract: FinalAssemblyContract,
+    filter_only_addrs: set[str],
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
 ) -> StrategyNode:
     """The contributor deduped to the output grain, then under the WHERE
-    deferred onto FINAL unless it already applies it."""
+    deferred onto FINAL unless it already applies it. A WHERE that reads a
+    column the dedup drops (`fun > height`, or the key a gate joins on) comes
+    first."""
     # The contributing group's outputs include grain keys it exposed
     # for sibling JOINs (see `_concept_sets`). At the user-
     # facing FINAL projection those keys aren't part of mandatory and
@@ -410,9 +422,14 @@ def _deduped_sole(
     _hide_final_only_grain_keys(
         group_graph, attrs, gid, sole_node, {c.address for c in mandatory_list}
     )
-    final_node, holds = _final_dedup(
-        sole_node, cover.holds(gid), mandatory_list, final_contract, environment
+    final_node, holds = sole_node, cover.holds(gid)
+    read = filter_only_addrs | _gate_grain_keys(
+        _concepts_at(environment, filter_only_addrs)
     )
+    if applied or not holds & read - {c.address for c in mandatory_list}:
+        final_node, holds = _final_dedup(
+            sole_node, holds, mandatory_list, final_contract, environment
+        )
     # The multi-contributor path projects `per_group` directly; the
     # single-contributor path returns the node's raw output, which can name a
     # merged key under a sibling alias the user didn't write. Bridge last, so
@@ -489,6 +506,7 @@ def _assemble_sole_contributor(
         cover,
         facts.mandatory_list,
         facts.contract,
+        facts.filter_only_addrs,
         facts.group_graph,
         facts.attrs,
         facts.environment,

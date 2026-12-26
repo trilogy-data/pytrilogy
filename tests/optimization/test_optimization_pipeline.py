@@ -25,6 +25,8 @@ FLAGS = {
     "strip_redundant_not_null",
     "drop_identity_group",
     "reuse_parent_lookup",
+    "reuse_grouping",
+    "drop_projection_join",
     "fold_existence_into_aggregate",
     "merge_twin_scans",
     "union_dim_pushdown",

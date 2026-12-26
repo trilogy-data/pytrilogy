@@ -13,6 +13,7 @@ from trilogy.core.enums import (
 )
 from trilogy.core.models.author.concept import Grain
 from trilogy.core.models.author.conditions import Between, Comparison, Conditional
+from trilogy.core.models.author.expressions import inline_parts
 from trilogy.core.models.author.functions import (
     AggregateWrapper,
     FilterItem,
@@ -85,7 +86,7 @@ def calculate_derivation(lineage: Any, purpose: Purpose) -> Derivation:
             return derivation
     if isinstance(lineage, (BuildFunction, Function)):
         operated = _function_derivation(lineage.operator)
-        if operated is not None:
+        if operated is not None and not _names_constant(lineage):
             return operated
     if isinstance(lineage, BuildFunction):
         if not lineage.concept_arguments or all(
@@ -98,6 +99,15 @@ def calculate_derivation(lineage: Any, purpose: Purpose) -> Derivation:
     return Derivation.ROOT
 
 
+def _names_constant(lineage: BuildFunction | Function) -> bool:
+    """`one as c`: the alias holds the constant's value, reading no concept."""
+    return (
+        isinstance(lineage, BuildFunction)
+        and lineage.operator == FunctionType.ALIAS
+        and not lineage.concept_arguments
+    )
+
+
 def lineage_has_inline_aggregate(node: Any) -> bool:
     # True if the lineage tree contains an aggregate anywhere (e.g. the inline
     # sums in `sum(x)/greatest(sum(1),1)`). Named concepts are NOT recursed
@@ -108,7 +118,7 @@ def lineage_has_inline_aggregate(node: Any) -> bool:
         if node.operator in FunctionClass.AGGREGATE_FUNCTIONS.value:
             return True
         return any(lineage_has_inline_aggregate(a) for a in node.arguments)
-    return False
+    return any(lineage_has_inline_aggregate(a) for a in inline_parts(node))
 
 
 def calculate_granularity(

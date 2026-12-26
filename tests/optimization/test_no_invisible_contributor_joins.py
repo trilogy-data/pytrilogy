@@ -68,7 +68,9 @@ def _stub(grain: set[str]) -> SimpleNamespace:
         conditions=None,
         existence_concepts=[],
         limit=None,
-        resolve=lambda: SimpleNamespace(grain=SimpleNamespace(components=grain)),
+        resolve=lambda: SimpleNamespace(
+            grain=SimpleNamespace(components=grain), partial_concepts=[]
+        ),
     )
 
 

@@ -15,7 +15,10 @@ from trilogy.core.models.build.concept import (
     BuildGrain,
     CanonicalBuildConceptList,
 )
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import (
+    condition_implies,
+    condition_meets,
+)
 from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.condition_utility import filter_union_children
 from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
@@ -415,7 +418,7 @@ def _partial_is_full(
     return bool(
         conditions
         and datasource.non_partial_for
-        and condition_implies(
+        and condition_meets(
             conditions.conditional, datasource.non_partial_for.conditional
         )
     )

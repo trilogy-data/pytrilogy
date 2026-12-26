@@ -62,10 +62,24 @@ def _fold_constant_parents(
     return [p for p in parents if id(p) not in dropped]
 
 
-def _is_constant_only(node: StrategyNode) -> bool:
+def _literals_only(node: StrategyNode) -> bool:
     return bool(node.output_concepts) and all(
         c.derivation == Derivation.CONSTANT for c in node.output_concepts
     )
+
+
+def _is_constant_only(node: StrategyNode) -> bool:
+    """Literals alone, on a row no WHERE decides."""
+    return _literals_only(node) and not _filtered(node)
+
+
+def _is_gate(node: StrategyNode) -> bool:
+    """Literals on a row a WHERE keeps or not: all it gives is that row."""
+    return _literals_only(node) and _filtered(node)
+
+
+def _filtered(node: StrategyNode) -> bool:
+    return node.conditions is not None or any(_filtered(p) for p in node.parents)
 
 
 def _same_relation(left: StrategyNode, right: StrategyNode) -> bool:
@@ -205,6 +219,7 @@ def _is_row_shape_barrier(a: StrategyNode, b: StrategyNode) -> bool:
     return (
         a.force_group
         or a.limit is not None
+        or _is_gate(a)
         or not _rows_passed(b, a.conditions, _relation_atoms(a))
         or not (isinstance(a, (SelectNode, MergeNode)) or _is_row_preserving_filter(a))
     )

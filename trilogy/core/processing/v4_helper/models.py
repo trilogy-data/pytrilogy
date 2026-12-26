@@ -252,6 +252,9 @@ class GroupAttrs(_HeldKeys, Labelled):
     # genuinely recomputes over rows (a twin-reused value is read through,
     # and the extra WHERE would resurrect the redundant fact-rescan parent).
     conjunction_atoms: list[BoolExpr] = field(default_factory=list)
+    # A scalar handing FINAL rows a WHERE atom rejects
+    # (`ConditionPlacement.carried_by`): its merge keeps them.
+    keeps_rejected_rows: bool = False
     # How this group's GROUP BY is written. Non-STANDARD modes NULL-inject
     # their grouping keys on the subtotal rows they add, which is what
     # `nulls_grouping_keys` exists to ask about.

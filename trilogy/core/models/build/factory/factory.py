@@ -207,8 +207,8 @@ class Factory(FactoryEnvironment):
         return self._build_function(base)
 
     @_build_dispatch.register
-    def _(self, base: ConceptRef) -> BuildConcept:
-        return self._build_concept_ref(base)
+    def _(self, base: ConceptRef) -> Any:
+        return self._build_named(base)
 
     @_build_dispatch.register
     def _(self, base: CaseWhen) -> BuildCaseWhen:
@@ -532,10 +532,16 @@ class Factory(FactoryEnvironment):
     @_build_dispatch.register
     def _(self, base: Conditional) -> BuildConditional:
         return BuildConditional(
-            left=self.handle_constant(self.build(base.left)),
-            right=self.handle_constant(self.build(base.right)),
+            left=self._condition_side(base.left),
+            right=self._condition_side(base.right),
             operator=base.operator,
         )
+
+    def _condition_side(self, side: Any) -> Any:
+        """One side of AND/OR, a literal truth as a comparison: a condition
+        split to that side alone still is one."""
+        built = self.handle_constant(self.build(side))
+        return _constant_bool_comparison(built) if isinstance(built, bool) else built
 
     @_build_dispatch.register
     def _(self, base: SubselectComparison) -> BuildComparison:

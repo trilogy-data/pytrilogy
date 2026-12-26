@@ -235,6 +235,9 @@ class Grain(Namespaced):
     components: set[str] = dc_field(default_factory=set)
     where_clause: WhereClause | None = None
     component_order: list[str] = dc_field(default_factory=list)
+    # a value here reads a total over all rows, whatever keys it also has:
+    # `(count(x) by *) + x` is at `x`'s grain and over a total
+    total: bool = dc_field(default=False, compare=False)
     _str: str | None = dc_field(default=None, init=False, repr=False, compare=False)
     _abstract: bool = dc_field(default=False, init=False, repr=False, compare=False)
 
@@ -301,6 +304,7 @@ class Grain(Namespaced):
                 if self.where_clause
                 else None
             ),
+            total=self.total,
         )
 
     def __add__(self, other: Grain) -> Grain:

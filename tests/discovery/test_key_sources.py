@@ -53,7 +53,7 @@ CASES = [
             "(species = 'Acer')) as v2 where (sum(height) by * is null and max(height) "
             "by city > 3);"
         ),
-        [],
+        [(0, None)],
     ),
     (
         (

@@ -449,10 +449,18 @@ class BuildSubselectComparison(BuildComparison):
 
     @property
     def row_arguments(self) -> list[BuildConcept]:
-        return get_concept_row_arguments(self.left)
+        row = get_concept_row_arguments(self.left)
+        # a written list's columns are of the row tested, not of a set
+        return row + get_concept_row_arguments(self.right) if self._listed else row
+
+    @property
+    def _listed(self) -> bool:
+        return isinstance(self.right, (tuple, list))
 
     @property
     def existence_arguments(self) -> list[tuple[BuildConcept, ...]]:
+        if self._listed:
+            return []
         return [tuple(get_concept_arguments(self.right))]
 
 

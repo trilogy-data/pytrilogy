@@ -29,7 +29,10 @@ from trilogy.core.processing.v4_helper import (
 from trilogy.core.processing.v4_helper.edges import EdgeMap
 from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront
 from trilogy.core.processing.v4_helper.plan_front import plan_front
-from trilogy.core.processing.v4_helper.region_domains import undemanded_spans
+from trilogy.core.processing.v4_helper.region_domains import (
+    totalled_spans,
+    undemanded_spans,
+)
 from trilogy.core.processing.v4_helper.strategy_common import under_span_scope
 from trilogy.core.processing.v4_node_generators.multiselect import gen_multiselect
 from trilogy.core.processing.v4_node_generators.rollup_select import gen_rollup_select
@@ -46,6 +49,7 @@ def _build_from_graph(
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None = None,
     depth: int = 0,
+    shown_totals: frozenset[str] = frozenset(),
 ) -> BuildInfo:
     with (
         plan_trace.plan_scope(
@@ -67,6 +71,7 @@ def _build_from_graph(
             complete_partials,
             staged_conditions,
             depth,
+            shown_totals,
         )
 
 
@@ -142,10 +147,13 @@ def _statement_scope(
 ) -> SpanScope:
     # a region nothing demands is not a row of the statement: no join of
     # this plan extends its spans
+    asked = (front.keyspace, front.concept_attrs, environment)
+    totalled = totalled_spans(*asked)
     return SpanScope(
         keyspace=front.keyspace,
         held=history.owned_spans,
-        unextended=undemanded_spans(front.keyspace, front.concept_attrs, environment),
+        unextended=undemanded_spans(*asked) | totalled,
+        totalled=totalled,
     )
 
 
@@ -183,6 +191,7 @@ def _build_from_graph_traced(
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None,
     depth: int,
+    shown_totals: frozenset[str],
 ) -> BuildInfo:
     _trace_request(
         mandatory_list,
@@ -233,6 +242,7 @@ def _build_from_graph_traced(
                 staged_conditions=staged_conditions,
                 depth=depth,
                 conditions=conditions,
+                shown_totals=shown_totals,
             )
     except UnbuiltGroupException as exc:
         unbuilt_reason = str(exc)
