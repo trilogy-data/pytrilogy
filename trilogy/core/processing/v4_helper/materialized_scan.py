@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import condition_meets
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -30,7 +30,7 @@ def _datasource_materializes(
     the same underlying expression, `sum(x)` vs a bound `total`, satisfies it)
     and can express the query's row-narrowing conditions.
 
-    Partialness is relative to the query, via the same `condition_implies` rule
+    Partialness is relative to the query, via the same `condition_meets` rule
     source-planning's `partial_is_full` uses. Two partial mechanisms:
     - Population (`complete where X`, `ds.non_partial_for`): the table holds only
       the X-subset of rows, so it's a complete source only when the query implies
@@ -46,7 +46,7 @@ def _datasource_materializes(
     partial_covered = bool(
         where
         and ds.non_partial_for
-        and condition_implies(where.conditional, ds.non_partial_for.conditional)
+        and condition_meets(where.conditional, ds.non_partial_for.conditional)
     )
     # When the persisted population is EXACTLY the query's desired rows (the query
     # `where` and the datasource's `non_partial_for` are mutually implied), the
@@ -60,7 +60,7 @@ def _datasource_materializes(
         partial_covered
         and where
         and ds.non_partial_for
-        and condition_implies(ds.non_partial_for.conditional, where.conditional)
+        and condition_meets(ds.non_partial_for.conditional, where.conditional)
     )
     if not population_is_exact and not _conditions_supported(
         ds, where, environment.concepts

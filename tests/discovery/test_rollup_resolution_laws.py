@@ -257,6 +257,13 @@ def test_having_on_own_grain_aggregate_reads_output(
     )
 
 
+@pytest.mark.parametrize("where", ["v0 > 8", "sum(height) by species > 8"])
+def test_filter_on_the_shown_total_sums_the_summary_once(where: str):
+    _assert_same_answer(
+        f"select species, sum(height) as v0 where {where};", served=True
+    )
+
+
 @pytest.mark.parametrize("name", sorted(NESTED))
 def test_nested_aggregate_rolls_up(name: str):
     _assert_same_answer(NESTED[name], served=True)

@@ -171,6 +171,7 @@ class FactoryPins:
         aggregate_grain: Grain | None = None,
         select_grouping: AggregateGrouping | None = None,
         virtual_scope_salt: str | None = None,
+        statement_concepts: Mapping[str, Concept] | None = None,
         join_scope: JoinScope | None = None,
         select_anchors: dict[str, frozenset[str]] | None = None,
         select_where: WhereClause | None = None,
@@ -204,6 +205,9 @@ class FactoryPins:
         # Row-invariant virtuals (scalar functions, filter items) stay
         # unsalted: sharing them is correct and desirable.
         self.virtual_scope_salt = virtual_scope_salt
+        # the statement's own names, as authored: the WHERE's factory builds
+        # those it reads in its own scope
+        self.statement_concepts = statement_concepts or {}
         # Grain at which a bare (no explicit `by`) aggregate resolves, when it
         # differs from `self.grain`. Used by the WHERE-clause factory: WHERE runs
         # at row grain (`self.grain = Grain()`) for plain predicates, but an

@@ -496,7 +496,8 @@ def _gate_grain_keys(concepts: list[BuildConcept]) -> frozenset[str]:
     return frozenset(
         key
         for concept in concepts
-        if concept.derivation == Derivation.AGGREGATE and concept.grain
+        if concept.derivation in (Derivation.AGGREGATE, Derivation.WINDOW)
+        and concept.grain
         for key in concept.grain.components
     )
 

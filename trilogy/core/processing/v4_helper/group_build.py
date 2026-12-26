@@ -617,6 +617,48 @@ def _finished_group_node(
     return node
 
 
+def _own_merge(
+    parents: list[StrategyNode], parent_builds: list[ParentBuild]
+) -> MergeNode | None:
+    """The merge a group built of its parents, which no other group reads."""
+    if len(parents) != 1 or any(parents[0] is b.node for b in parent_builds):
+        return None
+    return parents[0] if isinstance(parents[0], MergeNode) else None
+
+
+def _keep_rejected_rows(
+    parents: list[StrategyNode], parent_builds: list[ParentBuild]
+) -> None:
+    """The rows a scalar hands FINAL past the filter its aggregates apply."""
+    merge = _own_merge(parents, parent_builds)
+    if merge is not None:
+        merge.force_join_type = JoinType.LEFT_OUTER
+        merge.rebuild_cache()
+
+
+def _filtered_on_merge(
+    condition: BuildWhereClause | None,
+    parents: list[StrategyNode],
+    parent_builds: list[ParentBuild],
+) -> BuildWhereClause | None:
+    """Apply a scalar's own filter on the merge of its parents, whose joins read
+    it: the rows it rejects pair with none of an aggregate over the rows it
+    keeps. Returns what is left to apply."""
+    merge = _own_merge(parents, parent_builds)
+    if (
+        condition is None
+        or merge is None
+        or merge.conditions is not None
+        or has_existence_args(condition.conditional)
+        or not {c.address for c in condition_row_args(condition)}
+        <= {c.address for c in merge.usable_outputs}
+    ):
+        return condition
+    merge.conditions = condition.conditional
+    merge.rebuild_cache()
+    return None
+
+
 def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     """Build one group of the plan with explicit parent nodes, under the
     group's span scope. None when it builds nothing (`ctx.unbuilt` says what
@@ -679,6 +721,10 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     outputs, parents, condition, at_grain = _shaped_parents(
         inputs, ctx, outputs, parents
     )
+    if derivation == Derivation.BASIC:
+        condition = _filtered_on_merge(condition, parents, inputs.parent_builds)
+        if ctx.attrs[gid].keeps_rejected_rows:
+            _keep_rejected_rows(parents, inputs.parent_builds)
     node = _generated_group_node(
         inputs, ctx, outputs, parents, condition, at_grain, element_filters
     )

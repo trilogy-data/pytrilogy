@@ -267,6 +267,7 @@ def get_modifiers(
     left: DataSource | None,
     right: DataSource | None,
     anchored: bool = True,
+    applied: Sequence[BoolExpr] = (),
 ) -> list[Modifier]:
     """Use null-safe equality only when both exposed join keys can be NULL.
 
@@ -275,24 +276,29 @@ def get_modifiers(
     common and null-safe equality cross-joins them. Both sides extended is the
     ordinary case again: the padding shares provenance, so those rows pair,
     as long as a solid key of the join says which padded row is which
-    (`anchored`) or both sides' rows passed the same filters."""
+    (`anchored`) or both sides' rows passed the same filters, the ones the
+    merge itself applies (`applied`) included."""
     if not (side_nullable(left_concept, left) and side_nullable(right_concept, right)):
         return []
     assert left is not None and right is not None
     values = provenance(left).values(left_concept)
     if values != provenance(right).values(right_concept):
         return []
-    if not values and not anchored and not _same_filters(left, right):
+    if not values and not anchored and not _same_filters(left, right, applied):
         return []
     return [Modifier.NULLABLE]
 
 
-def _same_filters(left: DataSource, right: DataSource) -> bool:
+def _same_filters(
+    left: DataSource, right: DataSource, applied: Sequence[BoolExpr] = ()
+) -> bool:
     """Whether both sides' rows passed the same filters. A padded NULL names
     no member, so a pairing on it does not restrict either side: a lookup
     that skipped the WHERE pairs every padded row it has (each customer with
     no order, of any nation) with the other side's."""
-    return _same_atoms(applied_atoms(left), applied_atoms(right))
+    return _same_atoms(
+        [*applied_atoms(left), *applied], [*applied_atoms(right), *applied]
+    )
 
 
 def _same_atoms(lefts: Sequence[BoolExpr], rights: Sequence[BoolExpr]) -> bool:

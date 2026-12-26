@@ -49,7 +49,16 @@ def _filter_arg_producer(
     computing it at its own grain, never off rows that merely carry it (a
     `count(tree_id) by *` beside every tree joins on nothing)."""
     return max(
-        (gid for gid in candidates if addr in attrs[gid].output_concepts),
+        (
+            gid
+            for gid in candidates
+            if addr in attrs[gid].output_concepts
+            # an unnest makes its rows, and carries nothing onto them
+            and (
+                attrs[gid].derivation != Derivation.UNNEST
+                or addr in attrs[gid].primary_members
+            )
+        ),
         key=lambda gid: (
             spans <= set(attrs[gid].output_concepts),
             attrs[gid].grain_components == {ALL_ROWS_ADDRESS},

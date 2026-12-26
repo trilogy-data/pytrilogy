@@ -16,6 +16,7 @@ from trilogy.core.models.build.conditions import (
     BuildComparison,
     BuildConditional,
     BuildParenthetical,
+    BuildSubselectComparison,
 )
 
 
@@ -40,6 +41,30 @@ def condition_implies(
     a value pin some query atom pins within (`_pinned_values`)."""
     implied, _ = condition_implies_with_extras(query, required)
     return implied
+
+
+def condition_meets(query: BoolExpr, complete_where: BoolExpr) -> bool:
+    """Whether a query's WHERE keeps only rows a table's `complete where`
+    states. The table stores what the WHERE tests, a value over every row, so
+    an atom matches whatever either side calls it. Between two of a query's own
+    conditions one expression can be two values (`condition_implies`)."""
+    if condition_implies(query, complete_where):
+        return True
+    held = [_unnamed(atom) for atom in decompose_condition(query)]
+    return all(_unnamed(a) in held for a in decompose_condition(complete_where))
+
+
+def _unnamed(value: object) -> object:
+    """An atom with its columns told apart by what they compute."""
+    if isinstance(value, BuildConcept):
+        return value.canonical_address
+    if isinstance(value, BuildParenthetical):
+        return _unnamed(value.content)
+    if isinstance(value, (BuildComparison, BuildConditional)) and not isinstance(
+        value, BuildSubselectComparison
+    ):
+        return (value.operator, _unnamed(value.left), _unnamed(value.right))
+    return value
 
 
 def _atom_implied(query_atoms: list[BoolExpr], required: BoolExpr) -> bool:

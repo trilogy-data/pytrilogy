@@ -137,7 +137,7 @@ select
     import re
 
     assert re.search(
-        r'WHERE\s+"\w+"\."date_converted" = "\w+"\."latest_date"\s+'
+        r'WHERE\s+"\w+"\."date_converted" = "\w+"\."_virt_agg_max_\d+_wscope"\s+'
         r"GROUP BY\s+1,\s+2\)",
         results,
     ), results

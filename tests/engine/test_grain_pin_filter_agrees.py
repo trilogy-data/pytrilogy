@@ -52,15 +52,16 @@ def test_two_fact_filter_keeps_what_it_shows(
 
 
 def test_condition_twin_computes_its_own_aggregate(forked: Executor):
-    """The condition phase's copy of `min(amount) by user_id` reads its own
-    rows, not the select phase's twin it never joins."""
+    """The WHERE tests `min(amount) by user_id` over every row and keeps user
+    1's later order; the select shows it over the rows kept, where that order
+    is the user's first."""
     query = (
         "select product_id, user_id, order_status"
         " where order_status = 'LATER' or order_status is null;"
     )
     assert "min(" in forked.generate_sql(query)[-1].lower()
     assert sorted_rows(forked, query) == [
-        (20, 1, "LATER"),
+        (20, 1, "FIRST"),
         (30, None, "LATER"),
         (None, 3, "LATER"),
     ]

@@ -207,8 +207,8 @@ class Factory(FactoryEnvironment):
         return self._build_function(base)
 
     @_build_dispatch.register
-    def _(self, base: ConceptRef) -> BuildConcept:
-        return self._build_concept_ref(base)
+    def _(self, base: ConceptRef) -> Any:
+        return self._build_named(base)
 
     @_build_dispatch.register
     def _(self, base: CaseWhen) -> BuildCaseWhen:

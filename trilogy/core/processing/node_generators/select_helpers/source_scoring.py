@@ -14,7 +14,7 @@ from trilogy.core.graph_models import (
 )
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import decompose_condition
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import condition_meets
 from trilogy.core.models.build.condition_utility import condition_required_addresses
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
@@ -53,9 +53,7 @@ def _graph_partial_concepts(
         if (
             ds.non_partial_for
             and conditions
-            and condition_implies(
-                conditions.conditional, ds.non_partial_for.conditional
-            )
+            and condition_meets(conditions.conditional, ds.non_partial_for.conditional)
         ):
             # Condition satisfies the DS's complete-where, so the implicit
             # table-level partial stamp goes away; column-level ~ partials are

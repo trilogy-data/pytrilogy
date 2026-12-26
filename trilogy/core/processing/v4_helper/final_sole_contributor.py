@@ -281,12 +281,14 @@ def _gate_pairs_sole(
     sole_node: StrategyNode,
     sole_avail: frozenset[str],
     filter_only_addrs: set[str],
+    mandatory_addresses: set[str],
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     environment: BuildEnvironment,
 ) -> bool:
-    """Whether a WHERE gate's producer pairs with the sole contributor on its
-    grain, widening the contributor to the gate keys it can carry."""
+    """Whether a WHERE gate's producer pairs with the sole contributor on a key
+    of its grain the output drops, widening the contributor to the gate keys it can carry.
+    """
     # a gate's producer pairs on its grain, which the dedup would strip
     missing = _concepts_at(environment, filter_only_addrs - sole_avail)
     gate_keys = _gate_grain_keys(missing)
@@ -297,7 +299,7 @@ def _gate_pairs_sole(
         group_graph, attrs, gid, pairing_keys(gate_keys - sole_avail), environment
     )
     _widen_to_gate_keys(sole_node, asked, environment)
-    return bool(gate_keys & (sole_avail | asked))
+    return bool(gate_keys & (sole_avail | asked) - mandatory_addresses)
 
 
 def _feeders_pair_sole(
@@ -321,7 +323,14 @@ def _feeders_pair_sole(
     its rows hold or can be widened to."""
     sole_avail = cover.holds(gid)
     gate_paired = _gate_pairs_sole(
-        gid, sole_node, sole_avail, filter_only_addrs, group_graph, attrs, environment
+        gid,
+        sole_node,
+        sole_avail,
+        filter_only_addrs,
+        mandatory_addresses,
+        group_graph,
+        attrs,
+        environment,
     )
     feeder_outs = [
         carries(attrs[feeder], frozenset(), frozenset(), environment)

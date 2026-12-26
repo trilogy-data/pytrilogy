@@ -15,7 +15,8 @@ from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 
 from .constants import FINAL_NODE_ID, IN_SET_PLAN
-from .models import GroupBucket, pairing_keys
+from .group_graph_base import tests_beside_grouping
+from .models import pairing_keys
 from .placement_base import (
     _EMITS_GROUP_BY,
     ConditionPlacement,
@@ -83,7 +84,6 @@ def _hosts_reading_unfiltered_rows(
     if not any(_emits_group_by(gid, buckets) for gid in chosen):
         return ()
     below = set().union(*(nx.descendants(host_graph, gid) for gid in chosen))
-    row_inputs = {c.address for c in atom.row_arguments} if atom else set()
     pool = [
         gid
         for gid in candidates
@@ -92,7 +92,9 @@ def _hosts_reading_unfiltered_rows(
             gid in below
             and (
                 buckets[gid].derivation in _EMITS_GROUP_BY
-                or _derives_atom_input(buckets[gid], row_inputs)
+                or tests_beside_grouping(
+                    scope.group_graph, scope.group_edges, buckets, gid
+                )
             )
             or (windows or _reads_stored_aggregate(gid, scope))
             and _window_over_rows(gid, scope)
@@ -140,16 +142,6 @@ def _hosts_reading_unfiltered_rows(
         if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
-
-
-def _derives_atom_input(bucket: GroupBucket, row_inputs: set[str]) -> bool:
-    """A scalar group recomputing what the atom reads: below a GROUP BY host it
-    reads the host's values beside rows the host never filtered, so the value
-    it shows is the unfiltered one (`order_status` of `min(amount) by user_id`
-    hosted at that aggregate)."""
-    return bucket.derivation == Derivation.BASIC and bool(
-        row_inputs & set(bucket.primary_members)
-    )
 
 
 def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:

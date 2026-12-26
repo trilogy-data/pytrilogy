@@ -4,6 +4,7 @@ outputs beside them."""
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import build_fd_determines_all
@@ -12,6 +13,7 @@ from trilogy.core.models.keyspace import Keyspace
 
 from .constants import FINAL_NODE_ID, EdgeKind
 from .edges import EdgeMap, edge_kind
+from .group_graph_base import tests_beside_grouping
 from .keyspace_entities import lineage_reads
 from .models import GroupBucket
 from .placement_base import (
@@ -66,6 +68,20 @@ def _lineage_closure(addresses: set[str], environment: BuildEnvironment) -> set[
     return seen
 
 
+def _reads_region_domain(
+    gid: str,
+    buckets: dict[str, GroupBucket],
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+) -> bool:
+    return any(
+        pred in buckets
+        and buckets[pred].extent_spans
+        and edge_kind(group_edges, pred, gid) == EdgeKind.LINEAGE
+        for pred in group_graph.predecessors(gid)
+    )
+
+
 def _region_domain_grouping_hosts(
     candidates: list[str],
     buckets: dict[str, GroupBucket],
@@ -84,12 +100,7 @@ def _region_domain_grouping_hosts(
         gid
         for gid in candidates
         if _emits_group_by(gid, buckets)
-        and any(
-            pred in buckets
-            and buckets[pred].extent_spans
-            and edge_kind(group_edges, pred, gid) == EdgeKind.LINEAGE
-            for pred in group_graph.predecessors(gid)
-        )
+        and _reads_region_domain(gid, buckets, group_graph, group_edges)
     )
 
 
@@ -101,6 +112,42 @@ def _window_hosts(
     nothing pads. FINAL still tests the region's rows."""
     return tuple(
         gid for gid in candidates if buckets[gid].derivation == Derivation.WINDOW
+    )
+
+
+def _row_scalar_hosts(
+    row_inputs: set[str],
+    candidates: list[str],
+    buckets: dict[str, GroupBucket],
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+) -> tuple[str, ...]:
+    """A shown scalar evaluated over the region's rows, beside the value the
+    atom tests: FINAL reads it by the select's keys, which name no row."""
+    return tuple(
+        gid
+        for gid in candidates
+        if tests_beside_grouping(group_graph, group_edges, buckets, gid)
+        and any(
+            pred in buckets
+            and row_inputs & set(buckets[pred].primary_members)
+            and edge_kind(group_edges, pred, gid) == EdgeKind.CONSTRAINT
+            for pred in group_graph.predecessors(gid)
+        )
+    )
+
+
+def _aggregates_read_by(
+    scalars: tuple[str, ...], candidates: list[str], scope: _PlacementScope
+) -> tuple[str, ...]:
+    return tuple(
+        gid
+        for gid in candidates
+        if _emits_group_by(gid, scope.buckets)
+        and any(
+            edge_kind(scope.group_edges, gid, scalar) == EdgeKind.LINEAGE
+            for scalar in scalars
+        )
     )
 
 
@@ -175,6 +222,23 @@ def _region_domain_placement(
     read = _lineage_closure(row_inputs, scope.environment)
     hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
     hosts += _window_hosts(candidates, buckets)
+    scalars = _row_scalar_hosts(
+        row_inputs, candidates, buckets, group_graph, scope.group_edges
+    )
+    # a row the atom rejects is no member without one: where the atom keeps the
+    # second and the scalar holds none, it hands FINAL both, beside the value
+    # tested
+    carried_by = (
+        ()
+        if row_inputs <= gather_non_null_proofs(atom)
+        else tuple(
+            s
+            for s in scalars
+            if not _reads_region_domain(s, buckets, group_graph, scope.group_edges)
+        )
+    )
+    hosts += tuple(s for s in scalars if s not in carried_by)
+    hosts += _aggregates_read_by(carried_by, candidates, scope)
     if _over_aggregates_by_span(row_inputs, buckets, scope.keyspace, scope.environment):
         hosts = tuple(
             h
@@ -188,7 +252,10 @@ def _region_domain_placement(
             hosts + (FINAL_NODE_ID,)
             if hosts
             and (
-                _outputs_beside_hosts(hosts, buckets, mandatory_list, scope.environment)
+                carried_by
+                or _outputs_beside_hosts(
+                    hosts, buckets, mandatory_list, scope.environment
+                )
                 or _domain_rows_beside_hosts(
                     hosts, buckets, group_graph, mandatory_list
                 )
@@ -196,4 +263,5 @@ def _region_domain_placement(
             else hosts or (FINAL_NODE_ID,)
         ),
         reason=PlacementReason.FINAL_SPAN_DOMAIN,
+        carried_by=carried_by,
     )

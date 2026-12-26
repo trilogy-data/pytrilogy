@@ -650,8 +650,8 @@ def _planned_info(monkeypatch, model: str, query: str) -> BuildInfo:
 
 def test_where_over_a_carried_scalar_keeps_the_domain(monkeypatch):
     """`activity` is keyed on the span, so the region's rows hold it: the
-    condition branch that computes it reads the domain, and the atom is
-    hosted at FINAL over the united rows."""
+    atom is hosted at FINAL over the united rows, where a customer with no
+    order counts none and is dormant."""
     info = _planned_info(
         monkeypatch,
         CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY,
@@ -659,20 +659,20 @@ def test_where_over_a_carried_scalar_keeps_the_domain(monkeypatch):
     )
     ((domain, spans),) = _domains(info).items()
     assert spans == frozenset({CUSTOMER})
-    readers = {
-        gid
-        for gid in info.group_graph.successors(domain)
-        if "local.activity" in info.group_attrs[gid].primary_members
-    }
-    assert readers
-    assert [str(a) for a in info.group_attrs[FINAL_NODE_ID].condition_atoms] == [
-        "local.activity = dormant"
-    ]
+    assert info.group_graph.has_edge(domain, FINAL_NODE_ID)
+    (atom,) = info.group_attrs[FINAL_NODE_ID].condition_atoms
+    assert str(atom).endswith("= dormant")
     assert not any(
         info.group_attrs[gid].condition_atoms
         for gid in info.group_graph.nodes
         if gid != FINAL_NODE_ID
     )
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(CUSTOMERS_DERIVED + CUSTOMER_ACTIVITY)
+    rows = executor.execute_text(
+        "select customer_id, status where activity = 'dormant';"
+    )[-1].fetchall()
+    assert [tuple(r) for r in rows] == [(3, "in-transit")]
 
 
 def test_where_over_an_absent_null_rejecting_value_empties_the_region(monkeypatch):
@@ -735,7 +735,7 @@ def test_sub_plan_without_the_where_inherits_the_statement_heal(monkeypatch):
     seen = _spied(
         monkeypatch, CUSTOMERS_DERIVED, "select customer_id, name where order_seq = 1;"
     )
-    assert [k for k in seen if "local.order_seq" in k.keys_by_address]
+    assert any("_virt_window" in a for k in seen for a in k.keys_by_address)
     assert all(k.families == () for k in seen)
 
 

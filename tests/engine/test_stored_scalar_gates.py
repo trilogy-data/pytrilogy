@@ -306,6 +306,7 @@ def test_a_body_filtered_by_a_list_naming_a_scalar():
 XS = [10, 20, 30, None, 50]
 NONE = "from (values (1, 10), (2, 20), (3, 30), (4, null), (5, 50))\n    as t(id, x)"
 EMPTY = MODEL.replace(NONE, NONE + " where false")
+NULLABLE = MODEL.replace("x: x", "x: ?x")
 
 
 @pytest.mark.parametrize(
@@ -383,9 +384,9 @@ EMPTY = MODEL.replace(NONE, NONE + " where false")
             [(x, FUN) for x in XS],
         ),
         (
-            MODEL,
+            NULLABLE,
             "where max(id) by x > 1 and max(fun) by * > 1 and fun > 40 select x, fun + 1 as v, min(id) as m;",
-            [(20, 48, 2), (30, 48, 3), (50, 48, 5)],
+            [(20, 48, 2), (30, 48, 3), (None, 48, 4), (50, 48, 5)],
         ),
         (
             MODEL,
