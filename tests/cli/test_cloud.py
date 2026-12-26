@@ -1338,6 +1338,10 @@ class TestDeployTokenCommands:
         run_cloud("tokens", "create-deploy", "ci", "-c", "jobs:run", "-c", "jobs:read")
         assert self._body(logged_in)["capabilities"] == ["jobs:read", "jobs:run"]
 
+    def test_cancelling_is_its_own_verb(self, logged_in):
+        run_cloud("tokens", "create-deploy", "ci", "-c", "jobs:cancel")
+        assert self._body(logged_in)["capabilities"] == ["jobs:cancel"]
+
     def test_explicit_verbs_union_with_a_preset(self, logged_in, run_cloud):
         run_cloud(
             "tokens", "create-deploy", "ci", "--preset", "sync", "-c", "jobs:admin"
