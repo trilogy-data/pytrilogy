@@ -37,12 +37,14 @@ from trilogy.core.optimizations.atom_contract import (
 from trilogy.core.optimizations.collapse_single_parent import (
     grouped_unbound_passthrough_should_wait,
 )
+from trilogy.core.optimizations.drop_projection_join import DropProjectionJoin
 from trilogy.core.optimizations.existence_having_fold import (
     FoldExistenceIntoAggregate,
 )
 from trilogy.core.optimizations.full_join_lowering import lower_full_joins
 from trilogy.core.optimizations.identity_group import DropIdentityGroup
 from trilogy.core.optimizations.preserved_join_keys import PrunePreservedJoinKeys
+from trilogy.core.optimizations.reuse_grouping import ReuseGrouping
 from trilogy.core.optimizations.reuse_parent_lookup import ReuseParentLookup
 from trilogy.core.optimizations.volatile_draws import isolate_volatile_draws
 from trilogy.core.processing import plan_trace
@@ -327,6 +329,22 @@ _PHASES: tuple[_Phase, ...] = (
         "merge_irrelevant_group_by",
         lambda o: o.merge_irrelevant_group_by,
         lambda c: MergeIrrelevantGroupBy(),
+    ),
+    _Phase(
+        "reuse_grouping",
+        lambda o: o.reuse_grouping,
+        lambda c: ReuseGrouping(),
+        reason=(
+            "both groupings read one parent, which datasource inlining "
+            "would fold into each"
+        ),
+    ),
+    _Phase(
+        "drop_projection_join",
+        lambda o: o.drop_projection_join,
+        lambda c: DropProjectionJoin(),
+        depends_on=("reuse_grouping",),
+        reason="a reused grouping leaves projections of it joined back to it",
     ),
     _Phase(
         "inline_datasource",
