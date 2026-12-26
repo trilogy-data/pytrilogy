@@ -1,5 +1,6 @@
 {
   "joins": {
+    "2197": "#1369 +1 scan, -1 keyed join: the WHERE's aggregate and the select's are read off one grouping, leaving the plan the query has without its WHERE (two rowsets, each inlining its own scan)",
     "162979": "union: a WHERE aggregate over the joined rows, keyed by a column the select does not show (`sum(t.w0) by r.species`), is grouped off the joined-rows host in its own CTE and joined back to it; main tested it as a HAVING beside the rows (open: let the host's reader hold a WHERE aggregate whose key it carries)",
     "5053": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
     "15931": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -21,7 +22,8 @@
     "2463": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2556": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5023": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "5127": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
+    "5127": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
   },
   "rowsets": {
     "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -43,7 +45,8 @@
     "2591": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5023": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5096": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
+    "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
   },
   "nested": {
     "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -80,7 +83,8 @@
     "5052": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5139": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "5147": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
+    "5147": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
   },
   "filters": {
     "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)",
@@ -114,7 +118,8 @@
     "2533": "open (#1369): `count / (count_distinct - 1)` is 0, not NULL, on the padded row, so it is computed above the totals' join and its two counts are joined on the key first",
     "2587": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2601": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
+    "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
   },
   "expressions": {
     "223": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
@@ -166,5 +171,62 @@
     "5021": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5094": "open (#1369): reads the summary in place of the trees (-1 scan) at the price of a keyed join main lacks",
     "5126": "open (#1369): reads the summary in place of the trees (-1 scan) at the price of a keyed join main lacks"
+  },
+  "named": {
+    "7": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "17": "#1369 a one-row `on 1=1` join only",
+    "27": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "43": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "55": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "78": "#1369 a one-row `on 1=1` join only",
+    "90": "#1369 a one-row `on 1=1` join only",
+    "109": "#1369 a one-row `on 1=1` join only",
+    "111": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "127": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "132": "#1369 a one-row `on 1=1` join only",
+    "159": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "171": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "209": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "217": "#1369 a one-row `on 1=1` join only",
+    "248": "#1369 a one-row `on 1=1` join only",
+    "251": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "271": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "303": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "307": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "318": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "349": "#1369 a one-row `on 1=1` join only",
+    "352": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "375": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "399": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "445": "#1369 a one-row `on 1=1` join only",
+    "454": "#1369 a one-row `on 1=1` join only",
+    "521": "#1369 a one-row `on 1=1` join only",
+    "530": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "553": "open (#1369): +keyed joins, no more scans: a total beside rows is planned apart from them",
+    "591": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "610": "open (#1369): +keyed joins, no more scans: a total beside rows is planned apart from them",
+    "611": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "615": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "630": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "650": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "651": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "663": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "671": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "673": "#1369 a one-row `on 1=1` join only",
+    "674": "open (#1369): +keyed joins, no more scans: a total beside rows is planned apart from them",
+    "735": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "759": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "770": "#1369 a one-row `on 1=1` join only",
+    "786": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "787": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "795": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "863": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "883": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "914": "open (#1369): +keyed joins, no more scans: a total beside rows is planned apart from them",
+    "920": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
+    "942": "#1369 a one-row `on 1=1` join only",
+    "963": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "972": "#1369 a one-row `on 1=1` join only",
+    "995": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here"
   }
 }
