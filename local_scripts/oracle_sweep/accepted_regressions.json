@@ -223,6 +223,7 @@
     "863": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
     "883": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
     "914": "open (#1369): +keyed joins, no more scans: a total beside rows is planned apart from them",
+    "917": "#1369 a one-row `on 1=1` join only",
     "920": "open (#1369): +keyed joins, no more scans: the tested value and the shown one are planned apart (a shared name sums a summary twice), and joined back where a second shown value reads the kept rows",
     "942": "#1369 a one-row `on 1=1` join only",
     "963": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",

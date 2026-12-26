@@ -49,6 +49,7 @@ def _build_from_graph(
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None = None,
     depth: int = 0,
+    shown_totals: frozenset[str] = frozenset(),
 ) -> BuildInfo:
     with (
         plan_trace.plan_scope(
@@ -70,6 +71,7 @@ def _build_from_graph(
             complete_partials,
             staged_conditions,
             depth,
+            shown_totals,
         )
 
 
@@ -189,6 +191,7 @@ def _build_from_graph_traced(
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None,
     depth: int,
+    shown_totals: frozenset[str],
 ) -> BuildInfo:
     _trace_request(
         mandatory_list,
@@ -239,6 +242,7 @@ def _build_from_graph_traced(
                 staged_conditions=staged_conditions,
                 depth=depth,
                 conditions=conditions,
+                shown_totals=shown_totals,
             )
     except UnbuiltGroupException as exc:
         unbuilt_reason = str(exc)

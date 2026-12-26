@@ -55,7 +55,12 @@ def _counted(
         and a.derivation == Derivation.AGGREGATE
         and not a.existence_only
         and not a.is_condition
-        and aggregates_over_region((a.address,), region, keyspace, environment)
+        and (
+            # its rows are the total's, never shown: no domain of their own
+            label is None
+            and _totals_one_row(a.address, environment)
+            or aggregates_over_region((a.address,), region, keyspace, environment)
+        )
         for a in concept_attrs.values()
     )
 
@@ -81,6 +86,21 @@ def _total_beside_rows(
 def _is_one_row(address: str, environment: BuildEnvironment) -> bool:
     concept = environment.concepts.get(address)
     return concept is not None and concept.granularity == Granularity.SINGLE_ROW
+
+
+def _totals_one_row(address: str, environment: BuildEnvironment) -> bool:
+    """A total of one-row values (`count(1)`) reads its row where the WHERE
+    keeps any, an entity's row with no fact included."""
+    concept = environment.concepts.get(address)
+    return (
+        concept is not None
+        and _is_one_row(address, environment)
+        and concept.lineage is not None
+        and all(
+            c.granularity == Granularity.SINGLE_ROW
+            for c in concept.lineage.concept_arguments
+        )
+    )
 
 
 def _mixes_region(bucket: GroupBucket, region: Region, keyspace: Keyspace) -> bool:

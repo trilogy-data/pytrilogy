@@ -2,7 +2,9 @@
 FINAL WHERE and dedup; several are merged by `final_merge`. Either way
 the published node carries exactly the output contract."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
+from types import MappingProxyType
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
@@ -28,6 +30,7 @@ from .final_facts import _final_facts
 from .final_merge import _merged_final
 from .final_parts import _FinalAssembly, _FinalExtras
 from .final_sole_contributor import _assemble_sole_contributor
+from .final_totals import beside_totals, total_nodes, total_sides
 from .grain_contract import _filter_built_columns, _filter_group_keys
 from .group_parts import RootRequest, _GroupBuild
 from .history import V4History
@@ -233,6 +236,7 @@ def _assemble_final_node(
     cover: "_FinalCover",
     feeder_cache: "_CleanFeederCache | None" = None,
     arms_delivered: bool = False,
+    apart: Mapping[str, list[BuildConcept]] = MappingProxyType({}),
 ) -> StrategyNode | None:
     """Build the FINAL output node: merge the groups the stage-2 `cover`
     elected to cover `mandatory_list`. When a single group already covers
@@ -243,7 +247,8 @@ def _assemble_final_node(
     ROOT contributions are projected down to the needed concepts' natural
     grain via `_wrap_for_grain` so the merge join doesn't blow up cardinality
     (a customer property at customer grain instead of one row per fact
-    line)."""
+    line). The groups `apart` pair the sides but
+    are left out of the merge: the caller joins them on."""
     if not built:
         return None
     facts = _final_facts(
@@ -261,7 +266,7 @@ def _assemble_final_node(
         return _uncovered_final(cover, facts)
     _pass_through_final_contributors(built, cover.passthroughs)
     _project_final_contributors(built, cover.projections, environment)
-    if len(per_group) == 1:
+    if len(per_group) == 1 and not apart:
         return _assemble_sole_contributor(next(iter(per_group)), cover, facts)
     fa = _final_assembly(
         group_graph,
@@ -277,7 +282,7 @@ def _assemble_final_node(
         arms_delivered,
         facts,
     )
-    return _merged_final(fa, mandatory_list, graph)
+    return _merged_final(replace(fa, apart=apart), mandatory_list, graph)
 
 
 def _built_filter_reads(
@@ -427,10 +432,11 @@ def _published_final(
     final: StrategyNode,
     ctx: _GroupBuild,
     ownership: ExtentOwnership,
+    outputs: list[BuildConcept],
 ) -> StrategyNode | None:
     """The assembled FINAL with its passthroughs elided and its memberships
     wired; None when a leaf has no source."""
-    _raise_if_output_unrendered(final, ctx.mandatory_list)
+    _raise_if_output_unrendered(final, outputs)
     final = _elide_passthrough_tree(final)
     if _has_unsourced_leaf(final):
         # A parent-less, datasource-less node that outputs a ROOT concept (a
@@ -463,30 +469,60 @@ def _final_node(
 ) -> StrategyNode | None:
     """The FINAL assembly is where the owner and the extent-free branches
     meet; it must see every span again to host the owner's rows, except the
-    ones the plan above holds."""
+    ones the plan above holds. The WHERE left for it filters the rows, never
+    the row of a total the select shows."""
     with under_span_scope(ctx.environment, plan_scope):
         if not ctx.built:
             return None
-        plan_trace.set_context("FINAL")
-        final = _assemble_final_node(
-            ctx.group_graph,
-            ctx.group_edges,
-            ctx.attrs,
-            ctx.built,
-            ctx.mandatory_list,
-            ctx.environment,
-            ctx.g,
-            ctx.history,
-            ctx.root_requests,
-            cover,
-            feeder_cache=ctx.feeder_cache,
-            arms_delivered=ctx.arms_delivered,
+        sides = total_sides(
+            ctx.built, ctx.attrs, ctx.mandatory_list, ctx.shown_totals, ctx.group_graph
         )
-        _record_final("FINAL assembled", ctx.attrs, ownership, ctx.built, final)
-        plan_trace.set_context(None)
-        if final is not None:
-            final = _published_final(final, ctx, ownership)
-        return final
+        if sides is None:
+            return _assembled_final(ctx, cover, ownership, ctx.mandatory_list)
+        heads = [
+            _published_final(head, ctx, ownership, head.output_concepts)
+            for head in total_nodes(sides, ctx.built)
+        ]
+        totals = [head for head in heads if head is not None]
+        if len(totals) < len(heads):
+            return None
+        rows: list[StrategyNode] = []
+        if sides.rows:
+            final = _assembled_final(ctx, cover, ownership, sides.rows, sides.totals)
+            if final is None:
+                return None
+            rows = [final]
+        return beside_totals(totals, rows, ctx.mandatory_list, ctx.environment)
+
+
+def _assembled_final(
+    ctx: _GroupBuild,
+    cover: _FinalCover,
+    ownership: ExtentOwnership,
+    outputs: list[BuildConcept],
+    apart: Mapping[str, list[BuildConcept]] = MappingProxyType({}),
+) -> StrategyNode | None:
+    plan_trace.set_context("FINAL")
+    final = _assemble_final_node(
+        ctx.group_graph,
+        ctx.group_edges,
+        ctx.attrs,
+        ctx.built,
+        ctx.mandatory_list,
+        ctx.environment,
+        ctx.g,
+        ctx.history,
+        ctx.root_requests,
+        cover,
+        feeder_cache=ctx.feeder_cache,
+        arms_delivered=ctx.arms_delivered,
+        apart=apart,
+    )
+    _record_final("FINAL assembled", ctx.attrs, ownership, ctx.built, final)
+    plan_trace.set_context(None)
+    if final is not None:
+        final = _published_final(final, ctx, ownership, outputs)
+    return final
 
 
 def _drop_stale_resolutions(node: StrategyNode, seen: set[int]) -> None:

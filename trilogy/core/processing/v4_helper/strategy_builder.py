@@ -71,6 +71,7 @@ def build_strategy_node(
     staged_conditions: list[BuildWhereClause] | None = None,
     depth: int = 0,
     conditions: list[BuildWhereClause] | None = None,
+    shown_totals: frozenset[str] = frozenset(),
 ) -> StrategyNode | None:
     """Walk groups in topological order, dispatching each to its v4 generator
     with explicit parent nodes. Returns the most-downstream built node, or
@@ -124,6 +125,7 @@ def build_strategy_node(
         readers,
         folds,
         cover.passthroughs,
+        shown_totals,
     )
     _build_groups(ctx, order, plan_scope, ownership)
     _raise_if_unbuilt_group_owed(group_graph, attrs, ctx.built, unbuilt)

@@ -16,6 +16,10 @@ What each one-row value is one row of decides how it is planned:
 - a scalar or a constant with no total: joined to the condition set, so it is
   shown exactly where the WHERE kept a row.
 
+A total and its rows are planned as one where that builds once what both need:
+FINAL applies the WHERE to the rows and joins them onto the totals named as
+shown (`v4_helper/final_totals.py`). Apart, either may read a summary.
+
 A value over both sides (`(count(x) by *) + x`), or one that is not NULL over
 missing rows (`coalesce(sum(x), 0)`), is computed above the join, where the
 padded row evaluates it like any other.
@@ -31,7 +35,6 @@ from trilogy.core.enums import (
     Derivation,
     FunctionType,
     Granularity,
-    JoinType,
     Modifier,
     Purpose,
 )
@@ -63,23 +66,19 @@ from trilogy.core.models.build.functions import (
 )
 from trilogy.core.models.build.lineage import (
     BuildMultiSelectLineage,
-    BuildRowsetItem,
     BuildSelectLineage,
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
-from trilogy.core.processing.discovery_utility import stored_scalar
+from trilogy.core.processing.discovery_utility import row_reads, stored_scalar
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
-from trilogy.core.processing.nodes import GroupNode, MergeNode, StrategyNode
-from trilogy.core.processing.nodes.base_node import NodeJoin
+from trilogy.core.processing.nodes import GroupNode, StrategyNode
 from trilogy.core.processing.v4_helper import BuildInfo, V4History
-from trilogy.core.processing.v4_helper.strategy_common import (
-    _leaf_datasources,
-    _strategy_nodes,
-)
-from trilogy.utility import assume_unique, unique
+from trilogy.core.processing.v4_helper.final_totals import join_onto, kept_sides
+from trilogy.core.processing.v4_helper.strategy_common import _leaf_datasources
+from trilogy.utility import unique
 
 ROW_VALUES = (Derivation.AGGREGATE, Derivation.WINDOW)
 
@@ -430,10 +429,6 @@ class _Totals:
 
     heads: list[StrategyNode] = field(default_factory=list)
     gated: list[StrategyNode] = field(default_factory=list)
-    # one is aggregated from a stated population
-    stated: bool = False
-    # one is over a one-row value: a record of the condition set, not of rows
-    over_one_row: bool = False
 
 
 @dataclass
@@ -446,7 +441,12 @@ class _Search:
     staged: list[BuildWhereClause] | None
     kept: BuildWhereClause | None = None
 
-    def run(self, concepts: list[BuildConcept], filtered: bool = True) -> BuildInfo:
+    def run(
+        self,
+        concepts: list[BuildConcept],
+        filtered: bool = True,
+        shown_totals: frozenset[str] = frozenset(),
+    ) -> BuildInfo:
         # the planner re-enters here from its nested-select generators
         from trilogy.core.processing.concept_strategies_v4 import search_concepts
 
@@ -458,158 +458,94 @@ class _Search:
             g=self.g,
             conditions=self.conditions if filtered else [],
             staged_conditions=self.staged if filtered else None,
+            shown_totals=shown_totals,
         )
 
     def totals(self, totals: list[BuildConcept]) -> _Totals | BuildInfo:
-        """The totals' nodes. One whose population the WHERE decides by more
-        than its rows is aggregated from that population, stated."""
-        detached = [t for t in totals if self._detached(t)]
-        rest = [t for t in totals if t not in detached]
+        """The totals' nodes: `heads` surely have a row. One a summary holds
+        may have its WHERE above it."""
         # `(count(id) by *) ? c` is no row where the total fails `c`
-        sure = [t for t in rest if isinstance(t.lineage, BuildAggregateWrapper)]
-        # one of a stored scalar or a constant reads that value's row, not the rows
-        scalar = [t for t in sure if _over_scalar(t)]
-        constant = [t for t in sure if not _total_arguments(t)]
-        over_rows = [t for t in sure if t not in (*scalar, *constant)]
-        found = _Totals(over_one_row=bool(scalar or constant))
-        gated = [t for t in rest if t not in sure]
-        for group in (over_rows, scalar, constant, gated):
+        sure = [t for t in totals if isinstance(t.lineage, BuildAggregateWrapper)]
+        found = _Totals()
+        # `count(1)` reads one row: planned with `sum(x)` it costs a scan more
+        one_row = [t for t in sure if all(_single(a) for a in _total_arguments(t))]
+        over_rows = [t for t in sure if t not in one_row]
+        for group in (over_rows, one_row, [t for t in totals if t not in sure]):
             if not group:
                 continue
-            info = self.run(group)
+            aggregate = group[0] in sure
+            shown = frozenset(t.address for t in group if aggregate and self.conditions)
+            if group is one_row and self._kept_without_rows():
+                info = self._over_one_row(group)
+            else:
+                info = self.run(group, shown_totals=shown)
             node = info.strategy_node
             if node is None:
                 return info
             # a one-row value it read to test is not its to show
             node.set_output_concepts(unique(group, "address"))
-            surely = group[0] in sure and not self.gated()
-            (found.heads if surely else found.gated).append(node)
-        # one relation per population: the columns of every total over its rows
-        inputs: dict[tuple[str, ...], list[BuildConcept]] = {}
-        for total in detached:
-            key = tuple(sorted(c.address for c in self._row_keys(total)))
-            inputs.setdefault(key, []).append(total)
-        for group in inputs.values():
-            columns = [c for total in group for c in self._population(total)]
-            info = self._records(unique(columns, "address"))
-            if info.strategy_node is None:
-                return info
-            found.heads.append(self._aggregate(group, info.strategy_node))
-            found.stated = True
-            found.over_one_row |= any(
-                all(_single(a) for a in _total_arguments(t)) for t in group
-            )
+            sides = kept_sides(node, rows=False)
+            if aggregate and not self.gated():
+                found.heads.append(node)
+            elif aggregate and sides and not self._tests_totals():
+                found.heads += sides[0]
+            else:
+                found.gated.append(node)
         return found
 
-    def _records(self, population: list[BuildConcept]) -> BuildInfo:
-        """The rows a stated total aggregates. A one-row argument has the
-        condition set's record, a row kept with none of the keys included."""
-        scalars = [c for c in population if c.address != ONE.address]
-        if not all(_single(c) for c in population):
-            return self.run(population)
-        rows = [self.one()]
-        if self.kept is not None:
-            spine = Spine(scalars=scalars, rows=rows, kept=self.kept)
-            return _search_sides(self, spine, population)
-        if not scalars:
-            return self.run(rows)
-        record = self.run(rows)
-        beside = self.run(scalars, filtered=False)
-        if record.strategy_node is None or beside.strategy_node is None:
-            return record if record.strategy_node is None else beside
-        return BuildInfo(
-            strategy_node=_joined(
-                record.strategy_node,
-                [],
-                [beside.strategy_node],
-                population,
-                self,
-                full=False,
-            )
+    def _kept_without_rows(self) -> bool:
+        """The WHERE reads rows, yet may be true over none (`fun > 5 or x > 1`)."""
+        return (
+            self.kept is not None
+            and _without_records(self.kept) is not None
+            and not all(_single(r) for reads in self._atom_reads() for r in reads)
         )
 
-    def _detached(self, total: BuildConcept) -> bool:
-        """The WHERE compares a one-row value with the total's rows, or the
-        total's argument is one."""
-        if not self.conditions or not isinstance(total.lineage, BuildAggregateWrapper):
-            return False
-        arguments = total.lineage.function.concept_arguments
-        return all(_single(a) for a in arguments) or any(
-            any(_single(r) for r in reads) and not all(_single(r) for r in reads)
-            for reads in self._atom_reads()
+    def _over_one_row(self, totals: list[BuildConcept]) -> BuildInfo:
+        """Totals of one-row values, over those as a select shows them."""
+        values = [a for t in totals for a in _total_arguments(t)]
+        spine = Spine(scalars=values, rows=[self.one()], kept=self.kept)
+        info = _search_sides(self, spine, unique([*values, self.one()], "address"))
+        if info.strategy_node is None:
+            return info
+        return BuildInfo(
+            strategy_node=GroupNode(
+                output_concepts=totals,
+                input_concepts=info.strategy_node.usable_outputs,
+                environment=self.environment,
+                parents=[info.strategy_node],
+                force_group=True,
+                depth=self.depth,
+            )
         )
 
     def _atom_reads(self) -> list[list[BuildConcept]]:
         return [
-            _row_reads(atom)
+            row_reads(atom)
             for clause in self.conditions
             for atom in decompose_condition(clause.conditional)
         ]
+
+    def _tests_totals(self) -> bool:
+        """The WHERE tests totals and no row (`where g > 5000 select g`): the
+        optimizer reads the one tested for the one shown, HAVING and all."""
+        reads = self._atom_reads()
+        return all(_single(r) for atom in reads for r in atom) and any(
+            not stored_scalar(r) for atom in reads for r in atom
+        )
 
     def gated(self) -> bool:
         """A condition of one-row values alone keeps every row or none."""
         return any(all(_single(r) for r in reads) for reads in self._atom_reads())
 
-    def _row_keys(self, total: BuildConcept) -> list[BuildConcept]:
-        """What identifies a row of a total's input: a repeated value is as
-        many records as rows hold it."""
-        keys: list[BuildConcept] = []
-        for argument in _total_arguments(total):
-            if isinstance(argument.lineage, BuildRowsetItem):
-                rowset = argument.lineage.rowset
-                keys += self.environment.rowset_row_identity(rowset)
-            keys += [
-                self.environment.concepts[a]
-                for a in sorted({*(argument.keys or ()), *argument.grain.components})
-                if a in self.environment.concepts
-            ]
-        return unique(keys, "address")
-
-    def _population(self, total: BuildConcept) -> list[BuildConcept]:
-        """The columns of a total's input: its arguments, by their row's keys."""
-        arguments = _total_arguments(total)
-        if not arguments:
-            return [self.one()]
-        return unique([*arguments, *self._row_keys(total)], "address")
-
     def one(self) -> BuildConcept:
         self.environment.concepts.setdefault(ONE.address, ONE)
         return ONE
-
-    def _aggregate(
-        self, totals: list[BuildConcept], population: StrategyNode
-    ) -> StrategyNode:
-        return GroupNode(
-            output_concepts=totals,
-            input_concepts=population.usable_outputs,
-            environment=self.environment,
-            parents=[population],
-            force_group=True,
-            depth=self.depth,
-        )
 
 
 def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
     assert isinstance(total.lineage, BuildAggregateWrapper)
     return total.lineage.function.concept_arguments
-
-
-def _over_scalar(total: BuildConcept) -> bool:
-    arguments = _total_arguments(total)
-    return bool(arguments) and all(stored_scalar(a) for a in arguments)
-
-
-def _row_reads(atom: BoolExpr) -> list[BuildConcept]:
-    """The columns a condition reads, through its expressions."""
-    out: list[BuildConcept] = []
-    stack = list(BuildWhereClause(conditional=atom).row_arguments)
-    while stack:
-        concept = stack.pop()
-        if concept.derivation == Derivation.BASIC:
-            stack.extend(_arguments(concept))
-        elif concept.derivation != Derivation.CONSTANT:
-            out.append(concept)
-    return out
 
 
 def search_select(
@@ -669,48 +605,6 @@ def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
     return held == {c.address for c in outputs}
 
 
-def _total_heads(
-    planned: StrategyNode, totals: list[BuildConcept]
-) -> list[StrategyNode] | None:
-    """The nodes of a plan that compute `totals` over all they read, each one
-    row whatever that is, or None where one is computed any other way."""
-    wanted = {t.address for t in totals}
-    heads: list[StrategyNode] = []
-    for node in _strategy_nodes(planned):
-        held = {c.address for c in node.usable_outputs}
-        if (
-            isinstance(node, GroupNode)
-            and node.conditions is None
-            and held & wanted
-            and all(_single(c) for c in node.usable_outputs)
-        ):
-            heads.append(node)
-            wanted -= held
-    return None if wanted else heads
-
-
-def _without_heads(
-    planned: StrategyNode, heads: list[StrategyNode], totals: list[BuildConcept]
-) -> StrategyNode:
-    """The rows of a plan that joins `heads` to them, deduplicated where it is:
-    a one-row value beside them splits no group."""
-    addresses = {t.address for t in totals}
-    rows = planned.copy()
-    if planned.resolve().group_required:
-        rows.force_group, rows.grain = True, None
-    if not rows.conditions or not addresses & {
-        c.address for c in rows.conditions.row_arguments
-    }:
-        rows.parents = [p for p in rows.parents if not any(p is h for h in heads)]
-        rows.input_concepts = assume_unique(
-            [c for c in rows.input_concepts if c.address not in addresses]
-        )
-    rows.set_output_concepts(
-        assume_unique([c for c in rows.output_concepts if c.address not in addresses])
-    )
-    return rows
-
-
 def _reads(nodes: list[StrategyNode]) -> set[str]:
     return {source for node in nodes for source in _leaf_datasources(node)}
 
@@ -730,25 +624,34 @@ def _keyed_joins(nodes: list[StrategyNode]) -> int:
     return sum(seen.values())
 
 
-def _graft(
+def _search_together(
     search: _Search, spine: Spine, heads: list[StrategyNode], rows: list[StrategyNode]
-) -> tuple[list[StrategyNode], list[StrategyNode]]:
-    """The totals and the rows read off one plan, so what both need is built
-    once. Apart, a total may read a summary: it does where that joins no more."""
-    apart = [*heads, *rows]
+) -> tuple[list[StrategyNode], list[StrategyNode]] | None:
+    """The totals and the rows as one plan's FINAL joins them, where that builds
+    once what both need. Apart, a total may read a summary: it does where that
+    joins no more. None where a total reads another population than the rows:
+    gated by one-row values alone (such a gate may test the rows above what the
+    total reads), or over a one-row value."""
     totals = unique(spine.totals, "address")
-    planned = _search_rows(search, [*spine.rows, *totals]).strategy_node
-    if planned is None or not _reads([planned]) <= _reads(apart):
-        return heads, rows
-    shared = _total_heads(planned, totals)
-    if shared is None:
-        return heads, rows
-    grafted = [_without_heads(planned, shared, totals)] if rows else []
-    saved = _keyed_joins(apart) - _keyed_joins([*shared, *grafted])
+    if search.gated() or any(
+        not isinstance(t.lineage, BuildAggregateWrapper)
+        or all(_single(a) for a in _total_arguments(t))
+        for t in totals
+    ):
+        return None
+    planned = search.run(
+        unique([*spine.rows, *totals], "address"),
+        shown_totals=frozenset(t.address for t in totals),
+    ).strategy_node
+    sides = kept_sides(planned, bool(rows))
+    if planned is None or sides is None:
+        return None
+    apart = [*heads, *rows]
+    if not _reads([planned]) <= _reads(apart):
+        return None
+    saved = _keyed_joins(apart) - _keyed_joins([*sides[0], *sides[1]])
     one_input = _reads(heads) <= _reads(rows) or _reads(heads) <= _reads([planned])
-    if saved < 0 or (saved == 0 and not one_input):
-        return heads, rows
-    return shared, grafted
+    return sides if saved > 0 or (saved == 0 and one_input) else None
 
 
 def _search_sides(
@@ -770,19 +673,21 @@ def _search_sides(
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
-    if (
-        totals.heads
-        and (rows or totals.stated)
-        and not totals.gated
-        and not totals.over_one_row
-        # a gate of one-row values may test the rows above what a total reads
-        and not search.gated()
-    ):
-        totals.heads, rows = _graft(search, spine, totals.heads, rows)
+    if totals.heads and rows:
+        together = _search_together(search, spine, totals.heads, rows)
+        totals.heads, rows = together or (totals.heads, rows)
     if beside and not spine.totals and spine.kept is None:
         # neither side surely has a row
         return BuildInfo(
-            strategy_node=_joined(beside[0], rows, [], outputs, search, full=True)
+            strategy_node=join_onto(
+                beside[0],
+                rows,
+                [],
+                outputs,
+                search.environment,
+                search.depth,
+                full=True,
+            )
         )
     base = _search_base(search, spine, totals.heads)
     if base.strategy_node is None:
@@ -793,12 +698,13 @@ def _search_sides(
     # the condition set's row is one of no key: rows it says nothing of stand
     # without it
     return BuildInfo(
-        strategy_node=_joined(
+        strategy_node=join_onto(
             base.strategy_node,
             rows,
             others,
             outputs,
-            search,
+            search.environment,
+            search.depth,
             full=not spine.totals,
         )
     )
@@ -815,50 +721,4 @@ def may_pad(ctes: list[CTE | UnionCTE]) -> bool:
         and join.condition is None
         for cte in ctes
         for join in (cte.joins if isinstance(cte, CTE) else [])
-    )
-
-
-def _apart(base: StrategyNode, beside: list[StrategyNode]) -> list[StrategyNode]:
-    """The nodes that resolve to a source of their own: one read off another's
-    rows, by the same grouping, is merged into it."""
-    by_source = {n.resolve().identifier: n for n in [*reversed(beside), base]}
-    return [n for n in beside if by_source[n.resolve().identifier] is n]
-
-
-def _joined(
-    base: StrategyNode,
-    rows: list[StrategyNode],
-    beside: list[StrategyNode],
-    outputs: list[BuildConcept],
-    search: _Search,
-    full: bool,
-) -> StrategyNode:
-    """`base`'s row, the rows, and the one-row values beside them, each NULL
-    where it has none; `full` where `base` may have no row either."""
-    padded = [(p, JoinType.FULL if full else JoinType.LEFT_OUTER) for p in rows]
-    left = [(p, JoinType.LEFT_OUTER) for p in beside]
-    joined = [*padded, *left] if full else [*left, *padded]
-    parents = [base, *(p for p, _ in joined)]
-    own = _apart(base, parents[1:])
-    return MergeNode(
-        input_concepts=unique(
-            [c for p in parents for c in p.usable_outputs], "address"
-        ),
-        output_concepts=unique(outputs, "address"),
-        environment=search.environment,
-        parents=parents,
-        node_joins=[
-            NodeJoin(left=base, right=p, join_type=how, concepts=[], keeps_row=True)
-            for p, how in joined
-            if any(p is n for n in own)
-        ],
-        partial_concepts=unique(
-            [c for p in parents for c in p.partial_concepts], "address"
-        ),
-        nullable_concepts=unique(
-            [c for p in parents[0 if full else 1 :] for c in p.usable_outputs],
-            "address",
-        ),
-        preserve_parents=True,
-        depth=search.depth,
     )

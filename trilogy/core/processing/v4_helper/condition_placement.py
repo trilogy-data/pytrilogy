@@ -509,10 +509,9 @@ def _check_final_atoms_precede_aggregates(
     """A row atom hosted only at FINAL filters the aggregates' outputs, not
     their inputs: right only when each aggregate output's grain determines what
     the atom reads. Otherwise the aggregate never saw the WHERE, a wrong answer
-    no later pass can repair. An aggregate over literals alone reads no rows,
-    so the FINAL gate is all a WHERE can do to it; nor does one over grain-()
-    roots, which read the same single row inside any WHERE. Nor does a host under
-    one aggregate filter another beside it (`_unseen`). An atom over grain-()
+    no later pass can repair. A keyed aggregate over literals or grain-()
+    roots alone is exempt: its value is the same on every row a WHERE keeps. A
+    host under one aggregate does not filter another beside it (`_unseen`). An atom over grain-()
     roots alone keeps every row or none, so the rows it leaves were all
     aggregated."""
     environment = scope.environment

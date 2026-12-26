@@ -106,11 +106,14 @@ class V4History:
         conditions: list[BuildWhereClause],
         complete_partials: bool,
         staged_conditions: list[BuildWhereClause] | None = None,
+        shown_totals: frozenset[str] = frozenset(),
     ) -> str:
         base = "-".join(sorted(c.address for c in search))
         conditioned = base + str(conditions) if conditions else base
         if staged_conditions:
             conditioned += f"|staged={staged_conditions}"
+        if shown_totals:
+            conditioned += f"|shown={sorted(shown_totals)}"
         if self.owned_spans:
             conditioned += f"|owned={sorted(self.owned_spans)}"
         return f"{conditioned}|complete_partials={complete_partials}"
@@ -121,8 +124,11 @@ class V4History:
         conditions: list[BuildWhereClause],
         complete_partials: bool = True,
         staged_conditions: list[BuildWhereClause] | None = None,
+        shown_totals: frozenset[str] = frozenset(),
     ) -> BuildInfo | None | bool:
-        key = self._v4_key(search, conditions, complete_partials, staged_conditions)
+        key = self._v4_key(
+            search, conditions, complete_partials, staged_conditions, shown_totals
+        )
         if key in self.build_history:
             node = self.build_history[key]
             return node.copy() if node else node
@@ -135,9 +141,12 @@ class V4History:
         conditions: list[BuildWhereClause],
         complete_partials: bool = True,
         staged_conditions: list[BuildWhereClause] | None = None,
+        shown_totals: frozenset[str] = frozenset(),
     ) -> None:
         self.build_history[
-            self._v4_key(search, conditions, complete_partials, staged_conditions)
+            self._v4_key(
+                search, conditions, complete_partials, staged_conditions, shown_totals
+            )
         ] = output
 
     def read_rowset_witness(self, name: str) -> RowsetWitness | None:

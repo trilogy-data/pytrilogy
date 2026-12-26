@@ -204,8 +204,10 @@ def concept_satisfiable(
         return seen[concept.address]
     args = row_lineage_arguments(concept)
     if not args:
-        seen[concept.address] = False
-        return False
+        # a total of literals (`count(1)`) reads any row
+        literal = concept.is_aggregate and literal_producible(concept)
+        seen[concept.address] = bool(available) and literal
+        return seen[concept.address]
     seen[concept.address] = False
     result = all(concept_satisfiable(arg, available, keep, seen) for arg in args)
     seen[concept.address] = result

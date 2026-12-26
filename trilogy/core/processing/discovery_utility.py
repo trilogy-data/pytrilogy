@@ -3,6 +3,7 @@ from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import Derivation, FunctionType, Granularity
 from trilogy.core.graph_models import concept_to_node
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
 from trilogy.core.processing.constants import ROOT_DERIVATIONS
 
@@ -103,6 +104,27 @@ def stored_scalar(concept: BuildConcept) -> bool:
         concept.derivation == Derivation.ROOT
         and concept.granularity == Granularity.SINGLE_ROW
     )
+
+
+def row_reads(atom: BoolExpr) -> list[BuildConcept]:
+    """The columns a condition reads, through its expressions."""
+    out: list[BuildConcept] = []
+    stack = list(atom.row_arguments)
+    while stack:
+        concept = stack.pop()
+        if concept.derivation == Derivation.BASIC:
+            stack.extend(
+                a for a in concept.concept_arguments if isinstance(a, BuildConcept)
+            )
+        elif concept.derivation != Derivation.CONSTANT:
+            out.append(concept)
+    return out
+
+
+def tests_stored_scalars(atom: BoolExpr) -> bool:
+    """A condition that reads stored one-row values alone (`fun > 50`)."""
+    reads = row_reads(atom)
+    return bool(reads) and all(stored_scalar(c) for c in reads)
 
 
 def reads_one_row(concept: BuildConcept) -> bool:
