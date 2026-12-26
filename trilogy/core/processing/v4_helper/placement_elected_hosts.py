@@ -6,6 +6,7 @@ from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.processing.discovery_utility import stored_scalar
 
 from .constants import NESTED_DEPTHS
 from .edges import feeds_only_sets
@@ -226,14 +227,16 @@ def _reads_only(gid: str, addresses: set[str], scope: _PlacementScope) -> bool:
     return bool(arguments) and arguments <= addresses
 
 
+def _shows_rows(scope: _PlacementScope) -> bool:
+    return any(c.granularity != Granularity.SINGLE_ROW for c in scope.mandatory_list)
+
+
 def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]:
     """A gate beside a select with no keys filters the rows its outputs
     aggregate, not the one row they make: tested after them, a gate that
     keeps nothing would drop the row an aggregate over nothing still is. The
     groups reading the gate host it when every output is read through one."""
-    if not scope.mandatory_list or any(
-        c.granularity != Granularity.SINGLE_ROW for c in scope.mandatory_list
-    ):
+    if not scope.mandatory_list or _shows_rows(scope):
         return ()
     # an aggregate group: a row scan would compute the gate inline over its
     # own rows, where a summary need not hold the gate's inputs
@@ -287,7 +290,14 @@ def _post_aggregation_hosts(
     # the aggregate inline at the HOSTING group's grain, so a `by *`
     # global gate silently becomes a per-output-grain HAVING.
     lineage_only = scope.lineage_only
-    producer_gids = _post_aggregation_producers(row_inputs, buckets, lineage_only)
+    # Beside rows, a stored scalar is as global as the total an atom compares
+    # it with (`pop > 3 or count(x) by * > 3`).
+    values = {
+        c.address
+        for c in atom.row_arguments
+        if not (stored_scalar(c) and _shows_rows(scope))
+    }
+    producer_gids = _post_aggregation_producers(values, buckets, lineage_only)
     if producer_gids:
         # LINEAGE-only descendants: a CONSTRAINT successor is the
         # d0 consumer the gate must sit ABOVE, not a group that

@@ -1,10 +1,11 @@
 """An atom's candidate groups, and the entity peels beside a row stream."""
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import Derivation, Granularity
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines_all
+from trilogy.core.processing.discovery_utility import stored_scalar
 
 from .models import GroupBucket, RootReason
 from .placement_base import _PlacementScope
@@ -64,23 +65,18 @@ def _candidate_groups(
         hosts.append(gid)
     # A stored scalar's own scan tests it: a row stream reaches it only past the
     # total a gate reads (`count(fun) by * > 6 and fun > 40`).
-    if all(
-        c.derivation == Derivation.ROOT and c.granularity == Granularity.SINGLE_ROW
-        for c in atom.row_arguments
-    ):
+    if all(stored_scalar(c) for c in atom.row_arguments):
         holders = [gid for gid in hosts if row_inputs <= group_members[gid]]
         hosts = holders or hosts
     # A constant has no rows of its own to filter: hosting the atom, it
     # would read the atom's inputs off its parents, past any aggregate
-    # between them and the rows (`height` under `sum(height) by city`). A
-    # gate's aggregate it does read.
+    # between them and the rows (`height` under `sum(height) by city`).
     rowed = [
         gid
         for gid in hosts
         if gid not in buckets or buckets[gid].derivation != Derivation.CONSTANT
     ]
-    gated = all(c.derivation != Derivation.ROOT for c in atom.row_arguments)
-    return rowed or (hosts if gated else [])
+    return rowed or hosts
 
 
 def _entity_peels_beside_row_stream(

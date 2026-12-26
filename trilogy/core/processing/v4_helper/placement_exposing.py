@@ -16,7 +16,6 @@ from trilogy.core.models.build.functional_dependency import (
 )
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_absence import holds_on_absent_group
-from trilogy.core.processing.discovery_utility import reads_one_row
 
 from .constants import (
     FINAL_NODE_ID,
@@ -271,12 +270,6 @@ def _uncovered_contributor_reapplies(
     if not (members & mandatory_addrs):
         return False
     if row_inputs <= members:
-        return True
-    # a scalar's gate reaches FINAL on the outputs computed off the scalar: one
-    # beside them never met it
-    if branch.covered_members & mandatory_addrs and all(
-        reads_one_row(c) for c in atom.row_arguments
-    ):
         return True
     # a filter shown beside the host read its rows past it
     # (`_unfiltered_filter_streams`): FINAL re-applies the atom on them,

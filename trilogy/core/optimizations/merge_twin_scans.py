@@ -22,9 +22,6 @@ from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.execute.cte import CTE, DatasourceCTE, UnionCTE
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
-from trilogy.core.optimizations.collapse_single_parent import (
-    renders_grain_matched_aggregate,
-)
 from trilogy.core.optimizations.utils import repoint_consumers
 from trilogy.utility import append_new, assume_unique
 
@@ -49,15 +46,9 @@ def _read(cte: DatasourceCTE, ranked: bool = False) -> tuple | None:
     )
 
 
-def _totals_one_row(cte: DatasourceCTE) -> bool:
-    """A total over a one-row table renders no GROUP BY, and aggregates all the
-    same: a column of that row beside it has none."""
-    return not cte.grain.components and renders_grain_matched_aggregate(cte)
-
-
 def _signature(cte: DatasourceCTE) -> tuple | None:
     read = _read(cte)
-    if read is None or cte.group_to_grain or _totals_one_row(cte):
+    if read is None or cte.group_to_grain:
         return None
     return (*read, frozenset(cte.grain.components))
 

@@ -70,6 +70,7 @@ from trilogy.core.models.core import DataType
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
+from trilogy.core.processing.discovery_utility import stored_scalar
 from trilogy.core.processing.join_facts import OUTER_JOIN_TYPES
 from trilogy.core.processing.nodes import GroupNode, MergeNode, StrategyNode
 from trilogy.core.processing.nodes.base_node import NodeJoin
@@ -128,10 +129,6 @@ def _single(concept: BuildConcept) -> bool:
         concept.granularity == Granularity.SINGLE_ROW
         and concept.derivation != Derivation.ROWSET
     )
-
-
-def _stored_scalar(concept: BuildConcept) -> bool:
-    return concept.lineage is None and _single(concept)
 
 
 def _reads_any(concept: BuildConcept, addresses: set[str]) -> bool:
@@ -227,7 +224,7 @@ def _place(
 def _stored_keys(concept: BuildConcept) -> set[str] | None:
     """The keys of the stored columns a value reads, or None where it reads
     more than the columns of its own row (an aggregate, a window)."""
-    if concept.derivation == Derivation.CONSTANT or _stored_scalar(concept):
+    if concept.derivation == Derivation.CONSTANT or stored_scalar(concept):
         return set()
     if concept.derivation == Derivation.AGGREGATE and concept.grain.total:
         return set()
@@ -599,7 +596,7 @@ def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
 
 def _over_scalar(total: BuildConcept) -> bool:
     arguments = _total_arguments(total)
-    return bool(arguments) and all(_stored_scalar(a) for a in arguments)
+    return bool(arguments) and all(stored_scalar(a) for a in arguments)
 
 
 def _row_reads(atom: BoolExpr) -> list[BuildConcept]:

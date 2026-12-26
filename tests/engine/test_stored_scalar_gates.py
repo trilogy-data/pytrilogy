@@ -404,3 +404,27 @@ def test_a_scalar_beside_rows(model: str, query: str, expected: list[tuple]):
 def test_a_scalar_beside_a_row_reads_the_rows_once(executor: Executor):
     sql = executor.generate_sql("where fun > x select id, fun as shown;")[-1]
     assert sql.count("values (1, 10)") == 1, sql
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("where x > 20 select x, fun;", [(30, None), (50, None)]),
+        ("where x > 20 select x, x + fun as v;", [(30, None), (50, None)]),
+        ("where x > 20 select x, coalesce(fun, 0) + x as v;", [(30, 30), (50, 50)]),
+        ("select sum(x + coalesce(fun, 0)) as s;", [(110,)]),
+        ("where x > 20 select x, count(id ? fun is null) as n;", [(30, 1), (50, 1)]),
+        (
+            "where x > 20 select x, count(id) by * as n, fun;",
+            [(30, 2, None), (50, 2, None)],
+        ),
+    ],
+)
+def test_rows_outlive_a_nullable_scalar_with_no_row(query: str, expected: list[tuple]):
+    built = Dialects.DUCK_DB.default_executor()
+    built.parse_text(
+        MODEL.replace("fun: fun", "fun: ?fun").replace(
+            "as fun'''", "as fun where false'''"
+        )
+    )
+    assert _check(built, query, expected) is None

@@ -189,7 +189,7 @@ class GroupNode(StrategyNode):
         if (
             not grains.required
             and grouping_sets is None
-            and not self._total_beside_columns(target_grain)
+            and not self._totals_stored(target_grain)
             and (
                 self.force_group is not True
                 or is_identity_group(
@@ -212,13 +212,13 @@ class GroupNode(StrategyNode):
         )
         return SourceType.GROUP
 
-    def _total_beside_columns(self, grain: BuildGrain) -> bool:
-        """A total computed over a one-row source whose column rides along:
-        nothing is regrouped, but the column still needs its GROUP BY."""
+    def _totals_stored(self, grain: BuildGrain) -> bool:
+        """A total over a stored scalar is a group, though its source already
+        sits at its grain: the total's row is not that source's."""
         inputs = {c.address for c in self.input_concepts}
         return (
             not grain.components
-            and any(c.derivation == Derivation.ROOT for c in self.output_concepts)
+            and any(c.derivation == Derivation.ROOT for c in self.input_concepts)
             and any(
                 c.is_aggregate and c.address not in inputs for c in self.output_concepts
             )

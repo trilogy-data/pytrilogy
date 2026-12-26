@@ -352,7 +352,10 @@ FOUND_SEEDS = [
     989,
     995,
     2145,
+    2376,
     3119,
+    3938,
+    4484,
 ]
 
 
@@ -373,3 +376,27 @@ def test_scalar_select_matches_raw_row_oracle(seed: int, model: str):
     sql = exec.generate_sql(query)[-1]
     rows = exec.execute_raw_sql(sql).fetchall()
     assert same_rows(rows, expected), f"{query}\n{sql}"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "select city, min(height) as v where fun > 40 or count(fun) by * > 3",
+        (
+            "select city, tree_form, min(height ? tree_form = 'linden') as v"
+            " where fun > 40 or count(fun) by * > 3"
+        ),
+        "select city, species where count(tree_id) by tree_form = 1 or fun > 40",
+        "select city, species where count(tree_id) by tree_form = 1 or gone = 1",
+        "select city, species where count(tree_id) by tree_form = other - 2",
+    ],
+)
+def test_a_scalar_in_a_gate_keeps_the_summary_read(query: str):
+    rows = {}
+    for model in MODELS:
+        exec, pristine = fresh(model)
+        exec.environment = deepcopy(pristine)
+        sql = exec.generate_sql(f"{query};")[-1]
+        rows[model] = exec.execute_raw_sql(sql).fetchall()
+    assert 'as "trees"' not in sql, sql
+    assert rows["base"] and same_rows(rows["summary"], [tuple(r) for r in rows["base"]])

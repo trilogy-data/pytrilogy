@@ -97,6 +97,14 @@ def _scalar_rooted(concept: BuildConcept, _seen: set[str] | None = None) -> bool
     )
 
 
+def stored_scalar(concept: BuildConcept) -> bool:
+    """A one-row value a table holds (`property <*>.pop`)."""
+    return (
+        concept.derivation == Derivation.ROOT
+        and concept.granularity == Granularity.SINGLE_ROW
+    )
+
+
 def reads_one_row(concept: BuildConcept) -> bool:
     """A stored one-row value or one computed off it; an `unnest` of a constant
     reads no table either, and is many rows."""
