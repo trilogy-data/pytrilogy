@@ -27,6 +27,7 @@ FLAGS = {
     "reuse_parent_lookup",
     "reuse_grouping",
     "drop_projection_join",
+    "drop_constant_base",
     "fold_existence_into_aggregate",
     "merge_twin_scans",
     "union_dim_pushdown",

@@ -81,6 +81,7 @@ class Optimizations:
     reuse_parent_lookup: bool = True
     reuse_grouping: bool = True
     drop_projection_join: bool = True
+    drop_constant_base: bool = True
     merge_twin_scans: bool = True
     fold_existence_into_aggregate: bool = True
     join_hoist: bool = True

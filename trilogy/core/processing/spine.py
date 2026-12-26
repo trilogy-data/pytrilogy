@@ -422,16 +422,6 @@ def select_spine(
 
 
 @dataclass
-class _Totals:
-    """The totals' nodes: one row each, and those a condition of one-row values
-    alone may leave without it (hosted with the total, it tests the total's
-    row). That row is the one over nothing, a LEFT JOIN's NULLs, its counts 0."""
-
-    heads: list[StrategyNode] = field(default_factory=list)
-    gated: list[StrategyNode] = field(default_factory=list)
-
-
-@dataclass
 class _Search:
     history: V4History
     environment: BuildEnvironment
@@ -461,12 +451,11 @@ class _Search:
             shown_totals=shown_totals,
         )
 
-    def totals(self, totals: list[BuildConcept]) -> _Totals | BuildInfo:
-        """The totals' nodes: `heads` surely have a row. One a summary holds
-        may have its WHERE above it."""
+    def totals(self, totals: list[BuildConcept]) -> list[StrategyNode] | BuildInfo:
+        """The totals' nodes, each one row or, past a gate, none."""
         # `(count(id) by *) ? c` is no row where the total fails `c`
         sure = [t for t in totals if isinstance(t.lineage, BuildAggregateWrapper)]
-        found = _Totals()
+        found: list[StrategyNode] = []
         # `count(1)` reads one row: planned with `sum(x)` it costs a scan more
         one_row = [t for t in sure if all(_single(a) for a in _total_arguments(t))]
         over_rows = [t for t in sure if t not in one_row]
@@ -484,13 +473,7 @@ class _Search:
                 return info
             # a one-row value it read to test is not its to show
             node.set_output_concepts(unique(group, "address"))
-            sides = kept_sides(node, rows=False)
-            if aggregate and not self.gated():
-                found.heads.append(node)
-            elif aggregate and sides:
-                found.heads += sides[0]
-            else:
-                found.gated.append(node)
+            found.append(node)
         return found
 
     def _kept_without_rows(self) -> bool:
@@ -576,12 +559,8 @@ def _search_rows(search: _Search, rows: list[BuildConcept]) -> BuildInfo:
     return search.run(side)
 
 
-def _search_base(
-    search: _Search, spine: Spine, totals: list[StrategyNode]
-) -> BuildInfo:
-    """The spine's own row, where no total surely has one."""
-    if totals:
-        return BuildInfo(strategy_node=totals[0])
+def _search_base(search: _Search, spine: Spine) -> BuildInfo:
+    """The one row the rest is joined onto."""
     if spine.kept is None or spine.totals:
         return search.run([search.one()], filtered=False)
     unrecorded = _without_records(spine.kept)
@@ -665,9 +644,9 @@ def _search_sides(
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
-    if totals.heads and rows:
-        together = _search_together(search, spine, totals.heads, rows)
-        totals.heads, rows = together or (totals.heads, rows)
+    if totals and rows:
+        together = _search_together(search, spine, totals, rows)
+        totals, rows = together or (totals, rows)
     if beside and not spine.totals and spine.kept is None:
         # neither side surely has a row
         return BuildInfo(
@@ -681,10 +660,10 @@ def _search_sides(
                 full=True,
             )
         )
-    base = _search_base(search, spine, totals.heads)
+    base = _search_base(search, spine)
     if base.strategy_node is None:
         return base
-    others = [*totals.heads[1:], *totals.gated, *beside]
+    others = [*totals, *beside]
     if not rows and not others and _holds(base.strategy_node, outputs):
         return base
     # the condition set's row is one of no key: rows it says nothing of stand

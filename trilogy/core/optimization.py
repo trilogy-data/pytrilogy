@@ -37,6 +37,7 @@ from trilogy.core.optimizations.atom_contract import (
 from trilogy.core.optimizations.collapse_single_parent import (
     grouped_unbound_passthrough_should_wait,
 )
+from trilogy.core.optimizations.drop_constant_base import DropConstantBase
 from trilogy.core.optimizations.drop_projection_join import DropProjectionJoin
 from trilogy.core.optimizations.existence_having_fold import (
     FoldExistenceIntoAggregate,
@@ -320,6 +321,12 @@ def _pushdown(c: _PlanContext) -> OptimizationRule:
 
 
 _PHASES: tuple[_Phase, ...] = (
+    _Phase(
+        "drop_constant_base",
+        lambda o: o.drop_constant_base,
+        lambda c: DropConstantBase(),
+        reason="a fold or a pushdown would act on a join that is not needed",
+    ),
     _Phase(
         "collapse_single_parent",
         lambda o: o.merge_aggregate,
