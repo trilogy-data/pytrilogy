@@ -9,11 +9,11 @@ def calc_percent(a, b, digits=-1) ->
             case 
                 when b = 0 then 0.0::numeric
                 else (a/b)::numeric
-            end
+            end::numeric::percent
         else round((
             case 
                 when b = 0 then 0.0::float
                 else (a/b)::float
             end
-            )::numeric, digits) 
-    end::numeric::percent;
+            )::numeric(38,9)::percent, digits)
+    end;
