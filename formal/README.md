@@ -4822,10 +4822,11 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   A refresh that would write a row NULL on every grain key refuses it.
 - **One-row values are planned apart from the rows** (0.3.607;
   `Population.padded`). The rows above were first kept by rewriting finished
-  CTEs. `trilogy/core/processing/spine.py` plans them instead: a select's
-  totals, stored scalars and constants are the spine, its rows LEFT JOIN onto
-  it, and each side is searched under the WHERE, which so runs beneath every
-  aggregate. A value over both sides, and the HAVING, are computed above the
+  CTEs. The planner joins them instead (`v4_node_generators/one_row_select.py`):
+  a select's totals, stored scalars and rows LEFT JOIN onto a constant row, and
+  each side is searched under the WHERE, which so runs beneath every aggregate.
+  The optimizer drops the constant where a side always has a row
+  (`drop_constant_base`). A value over both sides, and the HAVING, are computed above the
   join. A total whose WHERE compares a one-row value with its rows, or whose
   argument is one, is aggregated from its population, stated: the planner
   hosts such a condition above the aggregate, where it would drop the total's
@@ -4840,7 +4841,7 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   over a kept city with no trees returned no row, and `count(1) by *` beside
   `tree` counted 0: the joins drop the city. Where a source binds the WHERE's
   key `~`, the select's constants are joined to the part of the WHERE that
-  reads no key of its own (`spine._keyless_condition`), and its rows join
+  reads no key of its own (`unrecorded_rows.keyless_condition`), and its rows join
   onto that row. A key bound complete always has a child row, and plans as it
   did. Not covered: a WHERE that reads an aggregate, a window or a
   subselect.

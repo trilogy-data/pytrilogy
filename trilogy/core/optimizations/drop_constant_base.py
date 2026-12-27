@@ -6,21 +6,25 @@ row where they have none:
     C as (select T.n, R.k from (select 1) one left join T on 1=1 left join R on 1=1)
 
 A total (``T``: an aggregate by no key) is one row over any input, so it can be
-the base itself. So can a relation INNER joined, whatever its rows: a constant
-row beside them adds nothing.
+the base itself. So can a relation INNER joined, or one the WHERE needs a value
+of, whatever its rows: a constant row beside them adds nothing.
 """
 
 from __future__ import annotations
 
 from trilogy.core.enums import Derivation, JoinType
+from trilogy.core.models.build.condition_null_proofs import (
+    concepts_implied_non_null,
+    gather_non_null_proofs,
+)
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
 from trilogy.utility import assume_unique
 
 
-def _always_one_row(cte: CTE | UnionCTE) -> bool:
-    """A total, or a join or projection of them, that nothing filters."""
+def _always_has_row(cte: CTE | UnionCTE) -> bool:
+    """A total, or a join onto one, that nothing filters."""
     if not isinstance(cte, CTE) or cte.limit is not None or cte.semi_join_filters:
         return False
     placed = cte.condition_placement
@@ -28,14 +32,50 @@ def _always_one_row(cte: CTE | UnionCTE) -> bool:
         return False
     if cte.aggregates_all_rows:
         return True
+    if not cte.render_from_clause:
+        return cte.condition is None
     return (
         cte.condition is None
         and not cte.inlined_parents
         and not cte.group_to_grain
         and bool(cte.parent_ctes)
-        and all(isinstance(j, Join) and not j.has_predicate for j in cte.joins)
-        and all(_always_one_row(p) for p in cte.parent_ctes)
+        and _keeps_a_row(cte)
     )
+
+
+def _keeps_a_row(cte: CTE) -> bool:
+    """Its base always has a row and no join drops it, or each side has one."""
+    joins = [j for j in cte.joins if isinstance(j, Join) and not j.has_predicate]
+    if len(joins) < len(cte.joins):
+        return False
+    if all(j.join_type == JoinType.LEFT_OUTER for j in joins):
+        return any(
+            p.name == cte.base_name and _always_has_row(p) for p in cte.parent_ctes
+        )
+    return not any(j.pairs for j in joins) and all(
+        _always_has_row(p) for p in cte.parent_ctes
+    )
+
+
+def _rejected_unmatched(cte: CTE) -> set[str]:
+    """The columns `cte`'s WHERE needs a value of: a row lacking one is
+    dropped."""
+    if cte.condition is None:
+        return set()
+    read = {
+        c.address: c
+        for c in [*cte.output_columns, *cte.condition.row_arguments]
+        if c.derivation == Derivation.BASIC
+    }
+    needed: set[str] = set()
+    pending = gather_non_null_proofs(cte.condition) - cte.zero_filled
+    while pending:
+        needed |= pending
+        computed = [read[a] for a in pending if a in read and not cte.source_map.get(a)]
+        pending = {
+            a for c in computed for a in concepts_implied_non_null(c.lineage)
+        } - (needed | cte.zero_filled)
+    return needed
 
 
 def _constant_base(cte: CTE) -> CTE | UnionCTE | None:
@@ -72,11 +112,14 @@ class DropConstantBase(OptimizationRule):
             )
         ):
             return False, None
+        needed = _rejected_unmatched(cte)
         row = next(
             (
                 j
                 for j in joins
-                if j.join_type == JoinType.INNER or _always_one_row(j.right)
+                if j.join_type == JoinType.INNER
+                or _always_has_row(j.right)
+                or any(cte.source_map.get(a) == [j.right.name] for a in needed)
             ),
             None,
         )

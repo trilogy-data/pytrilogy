@@ -66,8 +66,8 @@ from trilogy.core.processing.node_generators.select_helpers.datasource_injection
     describe_incomplete_partitions,
 )
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
-from trilogy.core.processing.spine import search_select
 from trilogy.core.processing.statement_scope import generate_scope_graph
+from trilogy.core.processing.v4_node_generators.one_row_select import search_select
 from trilogy.core.query_build_caches import (
     _baseline_factory,
     _session_build_caches,

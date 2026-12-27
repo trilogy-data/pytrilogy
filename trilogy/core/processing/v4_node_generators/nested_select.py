@@ -32,13 +32,13 @@ from trilogy.core.processing.node_generators.presence_probe import (
     having_presence_probes,
 )
 from trilogy.core.processing.nodes import BuildCaches, SelectNode, StrategyNode
-from trilogy.core.processing.spine import search_select
 from trilogy.core.processing.statement_scope import generate_scope_graph
 from trilogy.core.processing.v4_helper.history import (
     NestedBuild,
     NestedBuildKey,
     V4History,
 )
+from trilogy.core.processing.v4_node_generators.one_row_select import search_select
 
 from .condition_sources import resolve_and_inject_condition
 

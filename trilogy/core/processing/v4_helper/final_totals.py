@@ -96,37 +96,12 @@ def beside_totals(
     return join_onto(totals[0], rows, totals[1:], outputs, environment)
 
 
-def kept_sides(
-    node: StrategyNode | None, rows: bool
-) -> tuple[list[StrategyNode], list[StrategyNode]] | None:
-    """The totals and the rows of a plan FINAL joined (`beside_totals`)."""
-    if node is None or node.conditions is not None:
-        return None
-    if rows:
-        joins = (node.node_joins or []) if isinstance(node, MergeNode) else []
-        kept = any(join.keeps_row for join in joins)
-        return (node.parents[:-1], node.parents[-1:]) if kept else None
-    totals = node.parents if isinstance(node, MergeNode) else [node]
-    sure = all(_one_row(t) and not _passed_on(t) for t in totals)
-    return (totals, []) if sure else None
-
-
 def _one_row(node: StrategyNode) -> bool:
     """A group of all it reads, by no key: a summary's holds its keys' values."""
     return (
         isinstance(node, GroupNode)
         and node.conditions is None
         and all(c.granularity == Granularity.SINGLE_ROW for c in node.output_concepts)
-    )
-
-
-def _passed_on(total: StrategyNode) -> bool:
-    """The total is one row in a parent already: a gate between can drop it."""
-    held = {c.address for c in total.output_concepts if c.is_aggregate}
-    return any(
-        held & {c.address for c in p.usable_outputs}
-        and not p.resolve().grain.components
-        for p in total.parents
     )
 
 

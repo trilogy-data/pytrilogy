@@ -478,6 +478,11 @@ def _final_node(
             ctx.built, ctx.attrs, ctx.mandatory_list, ctx.shown_totals, ctx.group_graph
         )
         if sides is None:
+            if ctx.shown_totals and any(
+                c.address not in ctx.shown_totals for c in ctx.mandatory_list
+            ):
+                # joined as one, rows the WHERE drops would take the totals along
+                return None
             return _assembled_final(ctx, cover, ownership, ctx.mandatory_list)
         heads = [
             _published_final(head, ctx, ownership, head.output_concepts)

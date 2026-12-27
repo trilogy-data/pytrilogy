@@ -357,7 +357,7 @@ def _keyless_type(
     never read (a row of `r` alone beside `avg(t.w0) by *`; 138254): there it
     is a lookup, NULL on those rows; `narrow_keyless_joins` makes a WHERE
     gate's INNER again. A stored scalar may have no row, and is read off the
-    rows it stands beside: one shown keeps its own (`spine`). Filtered, it is a
+    rows it stands beside: one shown keeps its own (`one_row_select`). Filtered, it is a
     gate."""
     if not one_row:
         single = _at_most_a_row(total, facts)
