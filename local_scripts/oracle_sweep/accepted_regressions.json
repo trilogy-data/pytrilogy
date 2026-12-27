@@ -234,6 +234,7 @@
     "942": "#1369 a one-row `on 1=1` join only",
     "963": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
     "972": "#1369 a one-row `on 1=1` join only",
-    "995": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here"
+    "995": "open (#1369): +keyed joins, no more scans: a value of a row beside an aggregate or rank is filtered on the row the WHERE tests, though another join already drops it here",
+    "241": "#1369 +1 join (summary): a total and a count over a stored count are both read off the summary, each joining the dimension the WHERE tests; main joined it once (open: plan both in one graph when it reads the summary for both)"
   }
 }
