@@ -14,7 +14,11 @@ from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state import state_store
 from trilogy.execution.state.readings import SharedReadings
 from trilogy.execution.state.state_store import BaseStateStore
-from trilogy.execution.state.watermarks import DatasourceWatermark
+from trilogy.execution.state.watermarks import (
+    DatasourceWatermark,
+    get_concept_max_watermarks,
+    get_freshness_watermarks,
+)
 
 COMMON = """param floor int default 0;
 
@@ -50,14 +54,13 @@ def project(tmp_path: Path) -> Path:
 def reads(monkeypatch) -> list[str]:
     """Every warehouse read, by the datasource it was made for."""
     made: list[str] = []
-    for name in ("get_freshness_watermarks", "get_concept_max_watermarks"):
-        real = getattr(state_store, name)
+    for real in (get_freshness_watermarks, get_concept_max_watermarks):
 
         def counted(ds, *args, real=real):
             made.append(ds.name)
             return real(ds, *args)
 
-        monkeypatch.setattr(state_store, name, counted)
+        monkeypatch.setattr(state_store, real.__name__, counted)
     return made
 
 
@@ -182,18 +185,19 @@ def test_datasources_at_one_address_share_only_the_columns_they_both_ask_for(
     """One column under two concepts included."""
     built = (tmp_path / "built.parquet").as_posix()
     duckdb.sql(
-        "copy (select 1 id, timestamp '2024-01-05' ts, timestamp '2024-01-02' old) "
+        "copy (select 1 as id, timestamp '2024-01-05' as ts, "
+        "timestamp '2024-01-02' as prior) "
         f"to '{built}' (format parquet)"
     )
     concepts = (
-        "key id int; property id.ts datetime; property id.old datetime;"
+        "key id int; property id.ts datetime; property id.prior datetime;"
         "property id.seen datetime;"
-        "root datasource src (id: id, ts: ts, ts: seen, ts: old) grain (id) "
+        "root datasource src (id: id, ts: ts, ts: seen, ts: prior) grain (id) "
         "query '''select 1 as id, timestamp '2024-01-05' as ts''';"
     )
-    declared = "datasource {} (id: id, ts: ts, old: old) grain (id) file `built.parquet` freshness by {};"
+    declared = "datasource {} (id: id, ts: ts, prior: prior) grain (id) file `built.parquet` freshness by {};"
     (tmp_path / "a.preql").write_text(concepts + declared.format("one", "ts"))
-    (tmp_path / "b.preql").write_text(concepts + declared.format("two", "ts, old"))
+    (tmp_path / "b.preql").write_text(concepts + declared.format("two", "ts, prior"))
     (tmp_path / "c.preql").write_text(
         concepts + declared.format("three", "seen").replace("ts: ts", "ts: seen")
     )
