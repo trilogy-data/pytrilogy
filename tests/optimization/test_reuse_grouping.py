@@ -130,3 +130,61 @@ def test_projection_joined_to_its_source_is_dropped(monkeypatch):
 )
 def test_a_failed_gate_keeps_the_keyless_row(query: str, expected):
     assert _run(query)[1] == expected
+
+
+@pytest.mark.parametrize(
+    "query,joins",
+    [
+        # the rows a scalar reads are the ones its aggregate groups
+        (
+            "select species, (max(height) by city, species) - height as v0 "
+            "where count_distinct(tag) by species < 2;",
+            2,
+        ),
+        # one window beside it already holds the gated rows
+        (
+            "select species, (max(height) by city, species) - height as v0, "
+            "(rank tree_id over city order by tree_id asc) + 1 as v1 where v1 < 3;",
+            4,
+        ),
+        # the aggregate's key decides the gate
+        (
+            "select species, (sum(height) by species) - height as v0 "
+            "where not (avg(height) by tree_form > 1);",
+            3,
+        ),
+    ],
+)
+def test_a_scalar_beside_its_aggregate_joins_the_gate_once(query: str, joins: int):
+    assert _keyed_joins(_run(query)[0]) <= joins
+
+
+@pytest.mark.parametrize(
+    "query,joins",
+    [
+        # what the rows read of the gate's grouping, they carry from there
+        (
+            "select species, tree_form, count(tree_id) by tree_form as v0, "
+            "count_distinct(tag) by species + 1 as v1 where v0 < 5;",
+            2,
+        ),
+        # a window passes the key it pairs on through
+        (
+            "select tree_id, rank tree_id over city order by tree_id asc as v0, "
+            "count(tree_id) by city as v1 where v1 = 6;",
+            1,
+        ),
+    ],
+)
+def test_consumers_of_gated_rows_share_the_grouping(query: str, joins: int):
+    sql, rows = _run(query)
+    assert rows == _rows_without_reuse(query)
+    assert _keyed_joins(sql) <= joins
+
+
+def test_a_gate_finer_than_the_shown_key_regroups():
+    query = (
+        "select species, count(tree_id) by species as v0, max(height) by city as v1 "
+        "where count(tree_id) by city, species > 1;"
+    )
+    assert _run(query)[1] == _rows_without_reuse(query)

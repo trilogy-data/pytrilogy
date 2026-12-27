@@ -5,7 +5,12 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.rowsets import rowset_of
-from trilogy.core.processing.nodes import GroupNode, StrategyNode, UnnestNode
+from trilogy.core.processing.nodes import (
+    GroupNode,
+    StrategyNode,
+    UnnestNode,
+    WindowNode,
+)
 
 from .planned_key_widening import (
     _WIDENABLE_PROJECTIONS,
@@ -195,8 +200,8 @@ def _carry_join_keys(
             ):
                 _widen_passthrough_group(parent, join_key_concepts)
             continue
-        if isinstance(parent, UnnestNode):
-            _widen_unnest_passthrough(parent, join_key_concepts)
+        if isinstance(parent, (UnnestNode, WindowNode)):
+            _widen_row_passthrough(parent, join_key_concepts)
             continue
         if parent.force_group or not isinstance(parent, _WIDENABLE_PROJECTIONS):
             continue
@@ -235,11 +240,12 @@ def _carry_join_keys(
             )
 
 
-def _widen_unnest_passthrough(
-    node: UnnestNode, join_key_concepts: list[BuildConcept]
+def _widen_row_passthrough(
+    node: UnnestNode | WindowNode, join_key_concepts: list[BuildConcept]
 ) -> None:
-    """An unnest repeats each parent row per element, so it carries any column
-    its parent already emits beside the element; it computes nothing else. The
+    """An unnest repeats each parent row per element and a window emits each
+    once, so either carries any column its parent already emits beside the
+    element or the rank; it computes nothing else. An unnest's
     element is emitted under any merge twin of it too (`ecoregion_id` beside
     `unnest(native_ecoregions)`), which is no parent column to carry."""
     outputs = {

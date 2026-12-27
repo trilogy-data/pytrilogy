@@ -32,7 +32,6 @@ from .group_graph_base import (
     _BuiltGroups,
     _grain_determines,
     _GroupGraphInputs,
-    tests_beside_grouping,
     trace_group_graph,
 )
 from .group_graph_sets import _concept_sets
@@ -286,9 +285,6 @@ def _regraft_candidate(
     """
     needed = sets.inputs_of(gid)
     if not needed:
-        return None
-    # a scalar testing the WHERE on its own rows needs no second stream of them
-    if allow_partial and tests_beside_grouping(group_graph, group_edges, attrs, gid):
         return None
     req = _regraft(
         group_graph,

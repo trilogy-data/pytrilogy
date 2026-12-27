@@ -5,6 +5,10 @@ row, on ``G``'s unique key: each row of ``P`` pairs with the row of ``G`` it
 came from. ``P`` carries the columns ``C`` wants from ``G`` and the join goes.
 `ReuseGrouping` leaves this shape when the grouping it folds away was joined
 beside the gate it was folded into.
+
+``P`` may also be a relation over rows ``G`` was joined to below, grouped or
+not, that holds ``G``'s key: ``G``'s columns are one value per key, so ``P``
+carries them from there.
 """
 
 from __future__ import annotations
@@ -105,6 +109,53 @@ def _carry(projection: CTE, source: CTE, addresses: set[str]) -> None:
             projection.nullable_concepts.append(column)
 
 
+def _keeps_rows(cte: CTE, base: CTE) -> bool:
+    """No join of `cte` pads the rows it reads off `base`."""
+    return cte.base_name == base.name and all(
+        isinstance(j, Join) and j.join_type in (JoinType.INNER, JoinType.LEFT_OUTER)
+        for j in cte.joins
+    )
+
+
+def _down_to(holder: CTE, source: CTE, key: set[str]) -> list[CTE] | None:
+    """The relations from the one that joined `source` on its key up to
+    `holder`, each reading the key off the one before."""
+    path = [holder]
+    while True:
+        current = path[0]
+        if (
+            current.grouping_sets is not None
+            or current.limit is not None
+            or current.inlined_parents
+            or isinstance(current, DatasourceCTE)
+            or not key <= output_addresses(current)
+        ):
+            return None
+        own = next(
+            (
+                j
+                for j in current.joins
+                if isinstance(j, Join) and j.right.name == source.name
+            ),
+            None,
+        )
+        if own is not None:
+            nullable = {c.address for c in source.nullable_concepts}
+            return path if _keyed_pairs(own, key, nullable) else None
+        names = {n for k in key for n in current.source_map.get(k, [])}
+        below = next((p for p in current.parent_ctes if {p.name} == names), None)
+        if not isinstance(below, CTE) or not _keeps_rows(current, below):
+            return None
+        path.insert(0, below)
+
+
+def _source_of(lookup: CTE | UnionCTE) -> CTE | None:
+    """The grouping `lookup` is, or reads row for row."""
+    if isinstance(lookup, CTE) and lookup.group_to_grain:
+        return lookup
+    return None if lookup.condition is not None else _projects(lookup)
+
+
 class DropProjectionJoin(OptimizationRule):
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
@@ -121,7 +172,47 @@ class DropProjectionJoin(OptimizationRule):
                 and self._drop(cte, source, projection)
             ):
                 return True, None
+        for join in cte.joins:
+            if isinstance(join, Join) and self._drop_lookup(cte, join):
+                return True, None
         return False, None
+
+    def _drop_lookup(self, cte: CTE, join: Join) -> bool:
+        """Drop a join to a grouping whose columns the rows joined to it can
+        carry from where they met it."""
+        lookup = join.right
+        source = _source_of(lookup)
+        holders = {pair.node.name for pair in join.pairs or []}
+        holder = next((p for p in cte.parent_ctes if {p.name} == holders), None)
+        if (
+            source is None
+            or not isinstance(lookup, CTE)
+            or not isinstance(holder, CTE)
+            or not all(isinstance(j, Join) for j in cte.joins)
+        ):
+            return False
+        key = unique_key(source)
+        reads = {a for a, names in cte.source_map.items() if lookup.name in names}
+        nullable = {c.address for c in holder.nullable_concepts}
+        existence = {n for names in cte.existence_source_map.values() for n in names}
+        if (
+            not key
+            or lookup.name in existence
+            or not _keyed_pairs(join, key, nullable)
+            or not _pairs_with(join, holder.name)
+            or any(lookup.source_map.get(a) != [source.name] for a in reads - key)
+            and lookup is not source
+            or (path := _down_to(holder, source, key)) is None
+        ):
+            return False
+        self.log(f"{cte.name} reads {lookup.name} through {holder.name}")
+        below = source
+        for step in path:
+            _carry(step, below, reads - key)
+            below = step
+        cte.joins = [j for j in cte.joins if j is not join]
+        _read_through(cte, lookup, holder)
+        return True
 
     def _drop(self, cte: CTE, source: CTE, projection: CTE) -> bool:
         joins = [j for j in cte.joins if isinstance(j, Join)]

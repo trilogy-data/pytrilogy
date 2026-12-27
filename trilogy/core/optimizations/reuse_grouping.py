@@ -12,6 +12,9 @@ its rows, ungrouped. A WHERE over an aggregate the select shows plans this way,
 the two being different values of one expression (over every row, over the rows
 the WHERE kept) that are equal exactly when the plan has this shape.
 
+The join may instead stand below ``C``, in a relation other consumers read too:
+``C`` then reads ``G`` under that relation's WHERE, if it tests ``G`` alone.
+
 ``C`` may join other relations unique on their keys, off ``K`` or ``G``. It may
 read ``X`` through its aggregates and ``K`` alone: a test of another column of
 ``X`` splits a group. With no ``K``, ``C`` is one row even over none, so nothing
@@ -65,6 +68,11 @@ def _row_columns(cte: CTE, concept: BuildConcept, moved: set[str]) -> set[str]:
         for arg in concept.lineage.concept_arguments
         for column in _row_columns(cte, arg, moved)
     }
+
+
+def _shown_columns(cte: CTE) -> set[str]:
+    """The columns `cte` reads to compute its outputs."""
+    return {a for c in cte.output_columns for a in _row_columns(cte, c, set())}
 
 
 def _row_keys(cte: CTE, rows: CTE | UnionCTE) -> set[str] | None:
@@ -185,12 +193,51 @@ def _ancestors(cte: CTE) -> list[CTE]:
     return list(found.values())
 
 
+def _joined_below(cte: CTE) -> tuple[CTE, CTE, CTE | UnionCTE] | None:
+    """The relation `cte` groups, where it joins rows to a grouping of them and
+    drops only whole groups; with that grouping and the rows."""
+    if len(cte.parent_ctes) != 1 or cte.condition is not None:
+        return None
+    below = cte.parent_ctes[0]
+    if (
+        not isinstance(below, CTE)
+        or below.group_to_grain
+        or below.limit is not None
+        or below.inlined_parents
+        or below.semi_join_filters
+        or below.existence_source_map
+        or below.condition_placement.qualify is not None
+        or len(below.joins) != 1
+    ):
+        return None
+    own = below.joins[0]
+    rows = next((p for p in below.parent_ctes if p.name == below.base_name), None)
+    if rows is None or not isinstance(own, Join) or not isinstance(own.right, CTE):
+        return None
+    grouping, keys = own.right, _group_keys(own.right)
+    tested = below.condition.row_arguments if below.condition is not None else ()
+    if (
+        not keys
+        or not _groups_whole(grouping, rows)
+        or not _pairs_whole_key(own, rows, keys)
+        or any(below.source_map.get(a) != [rows.name] for a in _shown_columns(cte))
+        or any(
+            c.address not in keys and below.source_map.get(c.address) != [grouping.name]
+            for c in tested
+        )
+    ):
+        return None
+    return below, grouping, rows
+
+
 class ReuseGrouping(OptimizationRule):
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
     ) -> tuple[bool, MergedCTEMap | None]:
-        if not isinstance(cte, CTE) or not _plain_grouping(cte) or not cte.joins:
+        if not isinstance(cte, CTE) or not _plain_grouping(cte):
             return False, None
+        if not cte.joins:
+            return self._reuse_below(cte), None
         rows = next((p for p in cte.parent_ctes if p.name == cte.base_name), None)
         joins = [j for j in cte.joins if isinstance(j, Join)]
         if rows is None or len(joins) != len(cte.joins):
@@ -213,6 +260,23 @@ class ReuseGrouping(OptimizationRule):
                 return True, None
         return False, None
 
+    def _reuse_below(self, cte: CTE) -> bool:
+        found = _joined_below(cte)
+        if found is None:
+            return False
+        below, grouping, rows = found
+        keys = _row_keys(cte, below)
+        if keys != _group_keys(grouping):
+            return False
+        if not self._reuse(cte, None, grouping, below, [], keys, rows):
+            return False
+        if below.condition is not None:
+            cte.condition = below.condition
+            for c in below.condition.row_arguments:
+                cte.source_map[c.address] = [grouping.name]
+                cte.source.source_map[c.address] = {grouping.source}
+        return True
+
     def _reuse(
         self,
         cte: CTE,
@@ -221,7 +285,9 @@ class ReuseGrouping(OptimizationRule):
         rows: CTE | UnionCTE,
         joins: list[Join],
         keys: set[str],
+        grouped: CTE | UnionCTE | None = None,
     ) -> bool:
+        """`rows` is what `cte` reads, `grouped` what `grouping` does."""
         if not all(_keeps_one_row(j, rows, keys) for j in joins if j is not own):
             return False
         shown = [*cte.output_columns]
@@ -235,13 +301,18 @@ class ReuseGrouping(OptimizationRule):
         if any(row_reads & _row_columns(cte, c, computed) for c in shown):
             return False
         self.log(f"{cte.name} reads its aggregates off {grouping.name}")
-        _compute_in(grouping, cte, rows, moved)
+        reads = _shown_columns(cte) if grouped else _reads(cte, rows.name)
+        _compute_in(grouping, cte, grouped or rows, reads, moved)
         _read_through(cte, own, grouping, rows, moved, row_reads)
         return True
 
 
 def _compute_in(
-    grouping: CTE, cte: CTE, rows: CTE | UnionCTE, moved: list[BuildConcept]
+    grouping: CTE,
+    cte: CTE,
+    rows: CTE | UnionCTE,
+    reads: set[str],
+    moved: list[BuildConcept],
 ) -> None:
     present = output_addresses(grouping)
     for concept in moved:
@@ -250,7 +321,7 @@ def _compute_in(
             continue
         append_new(grouping.output_columns, concept)
         append_new(grouping.source.output_concepts, concept)
-    for address in _reads(cte, rows.name):
+    for address in reads:
         grouping.source_map.setdefault(address, [rows.name])
         grouping.source.source_map.setdefault(address, {rows.source})
     resummed = unique(grouping.rollup_concepts + cte.rollup_concepts, "address")

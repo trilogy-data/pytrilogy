@@ -16,6 +16,7 @@ from trilogy.core.processing.nodes import StrategyNode
 from .constants import EdgeKind
 from .edges import EdgeMap, edge_kind
 from .grain_contract import (
+    _filtered_rows,
     _input_contract_projection_grain,
     _renders_grouped,
     _satisfy_parent_projection_contract,
@@ -28,7 +29,7 @@ from .group_merge_aggregates import (
 from .group_merge_passengers import _drop_finer_passengers
 from .group_parts import ParentBuild, _GroupBuild
 from .models import GroupAttrs, JoinedRows
-from .planned_key_sides import _planned_region_reads, side_members
+from .planned_key_sides import _origin_group, _planned_region_reads, side_members
 
 
 def _reads_only_values_defined_everywhere(atom: BoolExpr, keyspace: Keyspace) -> bool:
@@ -190,6 +191,50 @@ def _merge_applied_atoms(
     return applied_atoms.conditional if applied_atoms else None
 
 
+def _gated_beside_aggregates(
+    m: _ParentMerge,
+    merged: list[StrategyNode],
+    atoms: list[BoolExpr],
+) -> list[StrategyNode]:
+    """A scalar's rows filtered before the aggregates over them join, as the
+    aggregates filter theirs: one relation serves both."""
+    attrs, gid = m.ctx.attrs, m.gid
+    where = where_of(atoms)
+    if (
+        where is None
+        or attrs[gid].derivation != Derivation.BASIC
+        or attrs[gid].keeps_rejected_rows
+        or any(where.existence_arguments)
+    ):
+        return merged
+    groups = {id(p): _origin_group(p, m.origin) for p in merged}
+    roots = [
+        p
+        for p in merged
+        if (g := groups[id(p)]) is not None and attrs[g].derivation == Derivation.ROOT
+    ]
+    gated = roots + [
+        p
+        for p in merged
+        if (g := groups[id(p)]) is not None
+        and p not in roots
+        and edge_kind(m.ctx.group_edges, g, gid) == EdgeKind.CONSTRAINT
+    ]
+    rows = {o.address for p in gated for o in p.usable_outputs}
+    if (
+        len(roots) != 1
+        or len(gated) in (1, len(merged))
+        or not {c.address for c in where.row_arguments} <= rows
+    ):
+        return merged
+    beside = [p for p in merged if p not in gated]
+    joined = _pre_merge_group_parents(m, gated)
+    kept = _filtered_rows(joined, where, m.ctx.environment)
+    if origin := groups[id(roots[0])]:
+        m.origin[id(kept)] = origin
+    return [kept, *beside]
+
+
 def _merge_parents(
     gid: str,
     ctx: _GroupBuild,
@@ -247,6 +292,7 @@ def _merge_parents(
         else []
     )
     merged = [p for p in parents if p not in element_filters]
+    merged = _gated_beside_aggregates(m, merged, atoms)
     parents = _pre_merge_group_parents(
         m, merged, JoinType.INNER if filter_scan else None
     )

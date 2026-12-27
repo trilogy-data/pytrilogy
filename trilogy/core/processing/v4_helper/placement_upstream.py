@@ -14,7 +14,8 @@ from trilogy.core.models.build.functional_dependency import (
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 
-from .constants import FINAL_NODE_ID, IN_SET_PLAN
+from .constants import FINAL_NODE_ID, IN_SET_PLAN, EdgeKind
+from .edges import edge_kind
 from .group_graph_base import tests_beside_grouping
 from .models import pairing_keys
 from .placement_base import (
@@ -59,6 +60,50 @@ def _set_keyed_by_its_groups(gid: str, scope: "_PlacementScope") -> bool:
         and build_fd_determines_all(env, keys, {value})
         for condition, value in sets
         for arg in condition.row_arguments
+    )
+
+
+def _joins_gated_rows(
+    gid: str, hosts: tuple[str, ...], atom: BoolExpr | None, scope: "_PlacementScope"
+) -> bool:
+    """A scalar joins a relation a host filtered, one row or one whole group of
+    which the gate keeps or drops: what it rejects has no row to join."""
+    if atom is None or any(atom.existence_arguments):
+        return False
+    memo: dict[str, bool] = {}
+    return any(
+        h in scope.buckets
+        and edge_kind(scope.group_edges, h, gid) == EdgeKind.LINEAGE
+        and _rows_filtered_by(h, hosts, scope, memo)
+        and (_same_rows(gid, h, scope) or _decides(h, atom, scope))
+        for h in scope.group_graph.predecessors(gid)
+    )
+
+
+def _same_rows(gid: str, window: str, scope: "_PlacementScope") -> bool:
+    bucket = scope.buckets[window]
+    return (
+        bucket.derivation == Derivation.WINDOW
+        and bool(bucket.grain_components)
+        and bucket.grain_components == scope.buckets[gid].grain_components
+    )
+
+
+def _decides(gid: str, atom: BoolExpr, scope: "_PlacementScope") -> bool:
+    """Every row of a group of the aggregate `gid` gets one answer of `atom`."""
+    bucket = scope.buckets[gid]
+    return (
+        _emits_group_by(gid, scope.buckets)
+        and not _is_global(bucket)
+        and all(
+            c.is_aggregate or c.derivation == Derivation.ROOT
+            for c in atom.row_arguments
+        )
+        and build_fd_determines_all(
+            scope.environment,
+            bucket.grain_components,
+            _aggregate_keys(atom) | _row_columns(atom),
+        )
     )
 
 
@@ -126,7 +171,15 @@ def _hosts_reading_unfiltered_rows(
     # an added host filters only what reads through it: re-check the rest
     while True:
         memo: dict[str, bool] = {}
-        extra = [gid for gid in pool if not _rows_filtered_by(gid, hosts, scope, memo)]
+        extra = [
+            gid
+            for gid in pool
+            if not _rows_filtered_by(gid, hosts, scope, memo)
+            and not (
+                buckets[gid].derivation == Derivation.BASIC
+                and _joins_gated_rows(gid, hosts, atom, scope)
+            )
+        ]
         if not extra:
             # gated on the row scan they read, which joins the atom's
             # aggregates as columns
