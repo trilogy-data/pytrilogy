@@ -163,17 +163,45 @@ class _Search:
         """A condition of one-row values alone keeps every row or none."""
         return any(all(is_single(r) for r in reads) for reads in self._atom_reads())
 
-    def stored(self, concepts: list[BuildConcept]) -> bool:
-        """Summaries hold every aggregate of `concepts` over the rows the WHERE
-        keeps."""
+    def summarized(self, concepts: list[BuildConcept], records: set[str]) -> bool:
+        """Summaries and dimensions answer `concepts` over the rows the WHERE
+        keeps, no table holding the `records` read."""
+        where = [r for clause in self.conditions for r in clause.row_arguments]
+        read = unique([*concepts, *where], "address")
+        roots = self.stored(concepts).union(
+            *(
+                self.stored([tested, *tested.lineage.by], [])
+                for tested in _aggregates(where, frozenset())
+                if isinstance(tested.lineage, BuildAggregateWrapper)
+            )
+        )
+        if _aggregates(read, roots):
+            return False
+        held = {
+            c.address
+            for source in self.g.scope.datasources
+            if not records <= {c.address for c in source.output_concepts}
+            for c in source.output_concepts
+        }
+        return _columns(read, roots) <= held
+
+    def stored(
+        self,
+        concepts: list[BuildConcept],
+        conditions: list[BuildWhereClause] | None = None,
+    ) -> frozenset[str]:
+        """What the planner first tries to read rather than compute."""
+        # the planner re-enters here from its nested-select generators
         from trilogy.core.processing.concept_strategies_v4 import (
             first_materialized_roots,
         )
 
-        roots = first_materialized_roots(
-            unique(concepts, "address"), self.environment, self.conditions, self.g
+        return first_materialized_roots(
+            unique(concepts, "address"),
+            self.environment,
+            self.conditions if conditions is None else conditions,
+            self.g,
         )
-        return not _aggregates(concepts, roots)
 
     def joined(self, rows: list[BuildConcept], total: BuildConcept) -> bool:
         """One table holds all the rows read, and `total` reads another."""
@@ -193,8 +221,15 @@ class _Search:
         return ONE
 
 
-def _columns(concepts: list[BuildConcept]) -> set[str]:
-    return {c.address for c in walk_lineage(concepts) if c.lineage is None}
+def _columns(
+    concepts: list[BuildConcept], stop: frozenset[str] = frozenset()
+) -> set[str]:
+    """The stored columns `concepts` read, those under a `stop` left out."""
+    return {
+        c.address
+        for c in walk_lineage(concepts, descend=lambda c: c.address not in stop)
+        if c.lineage is None and c.address not in stop
+    }
 
 
 def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
@@ -258,8 +293,8 @@ def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
 def _shared(search: _Search, sides: SelectSides) -> list[BuildConcept]:
     """The totals planned in one graph with the rows, building once what both
     need. A total over a one-row value, or gated by one-row values alone, reads
-    another population. A side a summary holds reads that alone, unless the
-    rows scan its records anyway."""
+    another population. So do sides that summaries answer, and rows whose
+    aggregates come from one even beside the totals' scan."""
     if not sides.rows or search.gated():
         return []
     totals = [
@@ -268,14 +303,19 @@ def _shared(search: _Search, sides: SelectSides) -> list[BuildConcept]:
         if isinstance(t.lineage, BuildAggregateWrapper)
         and not all(is_single(a) for a in _total_arguments(t))
     ]
+    records = _columns(totals)
+    if search.summarized(sides.rows, records):
+        if search.summarized(totals, records):
+            return []
+        together = search.stored([*sides.rows, *totals])
+        if together and not _aggregates(sides.rows, together):
+            return []
     if _aggregates(sides.rows, frozenset()):
-        return [] if search.stored(sides.rows) else totals
-    if any(c.derivation == Derivation.FILTER for c in sides.rows):
-        # `id ? c` is told apart by the rows it is read on
+        return totals
+    if all(c.derivation == Derivation.FILTER for c in sides.rows):
+        # `id ? c` alone is told apart by the rows it is read on
         return []
-    return [
-        t for t in totals if not (search.stored([t]) or search.joined(sides.rows, t))
-    ]
+    return [t for t in totals if not search.joined(sides.rows, t)]
 
 
 def _aggregates(
