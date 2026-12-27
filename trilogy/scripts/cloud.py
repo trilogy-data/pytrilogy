@@ -1653,13 +1653,14 @@ def tokens_create(ctx: click.Context, name: str, expires_in_days: int | None) ->
 #: The verbs an org-scoped deploy token can carry, as the API spells them.
 #: Families never cross: deciding *when* a job runs (`schedules:*`) is not
 #: implied by deciding what it does (`jobs:*`), editing the shared tree above
-#: a job (`workspaces:*`) is implied by neither, and `jobs:delete` sits under
-#: nothing. Within a family, `admin` ⊃ `write` ⊃ `read`.
+#: a job (`workspaces:*`) is implied by neither, and `jobs:run`, `jobs:cancel` and
+#: `jobs:delete` sit under nothing. Within a family, `admin` ⊃ `write` ⊃ `read`.
 DEPLOY_CAPABILITIES: tuple[str, ...] = (
     "jobs:read",
     "jobs:write",
     "jobs:admin",
     "jobs:run",
+    "jobs:cancel",
     "jobs:delete",
     "schedules:read",
     "schedules:write",

@@ -187,7 +187,9 @@ jobs:
   macos:
     needs: version-check
     if: needs.version-check.outputs.should_publish == 'true' || github.event_name != 'push'
-    runs-on: macos-latest
+    # Intel on purpose: GitHub's arm64 macOS runners have gone unassigned for
+    # days at a time, which blocks a release. The SDK builds both targets.
+    runs-on: macos-26-intel
     strategy:
       matrix:
         target: [x86_64, aarch64]
@@ -207,10 +209,10 @@ jobs:
     - name: Patch wheels with dependencies
       run: python .scripts/patch_wheels.py dist
     - name: Validate patched wheels
-      # macos-latest runs on arm64, so only that wheel can be executed natively.
-      if: matrix.target == 'aarch64'
+      # Only the Intel wheel runs here; validate-macos-arm64 runs the other.
+      if: matrix.target == 'x86_64'
       run: |
-        WHEEL=$(ls dist/*abi3*arm64*.whl | head -n 1)
+        WHEEL=$(ls dist/*abi3*x86_64*.whl | head -n 1)
         if [ -z "$WHEEL" ]; then
           echo "Error: No abi3 wheel found for target ${{ matrix.target }}"
           exit 1
@@ -226,6 +228,28 @@ jobs:
       with:
         name: wheels-macos-${{ matrix.target }}
         path: dist
+
+  # Runs the arm64 wheel natively. `publish` does not wait for it, because the
+  # job may never get a machine: a failure here means the release needs a look.
+  validate-macos-arm64:
+    needs: macos
+    continue-on-error: true
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+    - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+      with:
+        python-version: '3.13'
+    - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      with:
+        name: wheels-macos-aarch64
+        path: dist
+    - name: Validate wheel
+      run: |
+        python -m venv test_venv
+        test_venv/bin/pip install dist/*abi3*arm64*.whl
+        test_venv/bin/trilogy --help
+        test_venv/bin/trilogy run "SELECT 1 + 1->test;" duckdb
 
   windows:
     needs: version-check
