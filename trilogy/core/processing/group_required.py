@@ -27,7 +27,7 @@ from trilogy.core.processing.utility import (
 )
 
 
-def _feeds_only_existence(
+def feeds_only_existence(
     source: QueryDatasource | BuildDatasource, qds: QueryDatasource
 ) -> bool:
     """Whether `source` is a set the condition reads in a subselect (the check
@@ -65,7 +65,7 @@ def calculate_effective_parent_grain(
                 # sourceless literal aggregate (count(1)/by *) = single global-scalar row
                 return BuildGrain()
             # a set read only by a membership subselect is not the row stream
-            rows = [x for x in qds.datasources if not _feeds_only_existence(x, qds)]
+            rows = [x for x in qds.datasources if not feeds_only_existence(x, qds)]
             return (rows or qds.datasources)[0].grain
         seen = set()
         for join in qds.joins:
@@ -96,7 +96,7 @@ def calculate_effective_parent_grain(
         for x in qds.datasources:
             # an unjoined source still contributes grain unless it is used only
             # in a subselect; the existence check is a proxy for that
-            if x.name not in seen and not _feeds_only_existence(x, qds):
+            if x.name not in seen and not feeds_only_existence(x, qds):
                 logger.debug(f"adding unjoined grain {x.grain} for datasource {x.name}")
                 grain += x.grain
         return grain

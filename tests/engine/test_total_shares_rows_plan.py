@@ -267,3 +267,11 @@ def test_a_total_keeps_the_sales_of_no_item_beside_a_total_of_items(gate, beside
         f"sum(qty) by * as t, {beside} by * as u;"
     )
     assert {row[2] for row in _run(model, query)[1]} == {24}
+
+
+def test_a_filter_on_a_membership_set_restricts_none_of_the_rows():
+    query = """select height > 2 as big, tag ? count(tree_id) by city
+        - sum(height) by * < 3 as v0, min(height ? tag in (tag ? tree_form =
+        'broadleaf')) as v2, min(height) by * as v3;"""
+    rows = _run(BASE, query)[1]
+    assert len(rows) == len(set(rows)) == 5
