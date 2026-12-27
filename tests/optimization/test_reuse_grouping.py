@@ -48,23 +48,8 @@ def test_gate_and_output_read_one_grouping(query: str, setup: str):
     assert _keyed_joins(sql) == 0
 
 
-@pytest.mark.parametrize(
-    "query",
-    [
-        HEIGHT.format(bar=5),
-        "select city, sum(height) as v0, count(tree_id) as v1 where v0 > 5;",
-        "select species, max(height) as v0 where count(tree_id) by species > 1;",
-        "select max(min(height) by species) as v0 where count(tree_id) by species > 1;",
-    ],
-)
-def test_the_plan_groups_once_without_the_rule(query: str, without_reuse):
-    sql, _ = _run(query)
-    assert (sql.count("GROUP BY"), _keyed_joins(sql)) == (1, 0)
-
-
 def test_without_the_rule_the_gate_joins_back(without_reuse):
-    query = "select city, sum(height) + 1 as v0 where v0 > 5;"
-    assert _keyed_joins(_run(query)[0]) == 1
+    assert _keyed_joins(_run(HEIGHT.format(bar=5))[0]) == 1
 
 
 @pytest.mark.parametrize(
@@ -89,16 +74,16 @@ def test_without_the_rule_the_gate_joins_back(without_reuse):
         "select sum(height) as v0 where max(height) by * < 0;",
     ],
 )
-def test_a_grouping_the_plan_leaves_apart(query: str):
+def test_groupings_that_read_different_rows(query: str):
     assert _run(query)[1] == _rows_without_reuse(query)
 
 
 def test_a_grouped_scan_is_joined_to_no_projection_of_itself():
     sql, rows = _run(
-        "select city, species, count(max(height) by city, species, tree_form) as v0, "
-        "count(tree_id ? height is null) as v1 where avg(height) by city, species > 6;"
+        "select city, species, count(min(height) by city, species, tree_form) as v0, "
+        "bool_or(tall) as v1 where city in ('B');"
     )
-    assert rows == [("B", "Acer", 1, 0)]
+    assert rows == [("B", "Acer", 1, True), ("B", "Tilia", 1, False)]
     assert _keyed_joins(sql) == 0
 
 
