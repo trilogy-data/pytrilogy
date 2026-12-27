@@ -160,3 +160,61 @@ def test_a_total_of_aggregates_by_another_key_than_the_gates(total, expected):
         f"select store, count(sale) as r, {total}(sum(qty) by item) by * as t;"
     )
     assert _run(STORES, query)[1] == [(2, 2, expected), (None, 1, expected)]
+
+
+@pytest.mark.parametrize("beside", ["", ", sum(qty) as r", ", price"])
+@pytest.mark.parametrize(
+    "gate,total,expected",
+    [
+        ("sum(qty) by item < 5", "sum(sum(qty) by item)", 5),
+        ("sum(qty) by item < 5", "max(sum(qty) by item)", 4),
+        ("sum(qty) by item > 3", "sum(sum(qty) by item)", 16),
+        ("count(sale) by item < 2", "sum(count(sale) by item)", 2),
+    ],
+)
+def test_a_total_of_tested_aggregates_keeps_the_group_of_no_item(
+    gate, total, expected, beside
+):
+    query = f"where {gate} select item{beside}, {total} by * as t;"
+    assert {row[-1] for row in _run(SALES, query)[1]} == {expected}
+
+
+def test_a_total_rolled_up_from_the_shown_groups_tests_the_gate_once():
+    query = (
+        "where count(sale) by item = 1 or price > 25 "
+        "select item, count(sale) as r, count(sale) by * as t;"
+    )
+    assert _run(SALES, query)[1] == [(2, 1, 2), (3, 0, 2), (None, 1, 2)]
+
+
+@pytest.mark.parametrize("gate,price", [("> 4", 10), ("> 99", None), ("= 1", 20)])
+@pytest.mark.parametrize("measure", ["sum(qty)", "max(qty)"])
+def test_a_total_of_another_measure_than_the_shown_groups_is_filtered(
+    gate, price, measure
+):
+    query = (
+        f"where sum(qty) by item {gate} select item, {measure} as r, "
+        f"{measure} by * as t, sum(price) by * as p;"
+    )
+    for item in ("~?item", "?item"):
+        rows = _run(SALES.replace("~?item", item).replace(", (3, 30)", ""), query)[1]
+        assert {row[-1] for row in rows} == {price}
+
+
+@pytest.mark.parametrize(
+    "gate,total,scans",
+    [
+        ("sum(qty) by item > 4", 1, 1),
+        ("count(sale) by item > 1", 1, 1),
+        ("count(sale) by item < 2", 2, 2),
+        ("sum(qty) by item is null", 1, 2),
+        ("sum(coalesce(qty, 9)) by item > 4", 2, 2),
+        ("count(coalesce(qty, 9)) by item = 1", 2, 2),
+    ],
+)
+def test_a_total_reads_the_unsold_items_only_where_the_gate_can_keep_one(
+    gate, total, scans
+):
+    sql, rows = _run(SALES, f"where {gate} select sale, qty, count(item) by * as t;")
+    assert {row[-1] for row in rows} == {total}
+    assert sql.count("(values") == scans

@@ -2,7 +2,7 @@
 counts the city with no trees and has no row for it
 (`formal/Trilogy/Population.lean`, `padded`)."""
 
-from itertools import product
+from itertools import combinations, product
 
 import pytest
 
@@ -30,6 +30,8 @@ KEPT = {
     "where pop > 5": ((1, 2), 2, 30, 2),
     "where climate > 1": ((1, 2, 3), 3, 31, 3),
     "where tree.x > 100 or pop > 15": ((1, 3), 3, 31, 2),
+    # a WHERE's aggregate by city holds no city without trees: the total does
+    "where count(tree) by city < 2": ((3,), 2, 21, 3),
 }
 TOTALS = (
     "count(city) by * as n",
@@ -89,3 +91,37 @@ def test_a_total_over_a_rowset_reads_all_its_rows():
         select r.tree, count(r.city) by * as n;""")[-1].fetchall()
     assert {1, 2, 3} <= {tree for tree, _ in rows}
     assert {n for _, n in rows} == {3}
+
+
+@pytest.mark.parametrize(
+    "total,expected", (("count(city)", 1), ("sum(pop)", 20), ("max(climate)", 90))
+)
+def test_a_gate_only_a_treeless_city_passes(total, expected):
+    select = f"where count(tree) by city = 0 select tree, {total} by * as n;"
+    assert run(select, "", False) == [(None, expected)]
+
+
+GATES = (
+    "climate > 75",
+    "tree.x > 100",
+    "pop > 5",
+    "count(tree) by city < 2",
+    "sum(tree.x) by city > 250",
+)
+AGGREGATES = ("count(city)", "count(region)", "sum(tree.x)", "max(climate)")
+
+
+@pytest.mark.parametrize("gate", GATES)
+@pytest.mark.parametrize("totals", tuple(combinations(AGGREGATES, 2)))
+def test_a_total_beside_another_is_itself(gate, totals):
+    """The WHERE reaches both, through the cities neither may name."""
+    where = f"where {gate} select"
+    alone = [run(f"{where} {t} by * as n;", "", False)[0][0] for t in totals]
+    first, second = totals
+    beside = f"{where} {first} by * as n, {second} by * as m;"
+    assert run(beside, "", False) == [tuple(alone)]
+
+
+def test_a_filter_reaches_a_total_two_joins_away():
+    select = "where climate > 75 select sum(tree.x) by * as n, max(climate) by * as m;"
+    assert run(select, "", False) == [(None, 90)]

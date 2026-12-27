@@ -53,6 +53,7 @@ from .edges import (
     feeds_existence,
 )
 from .existence_wiring import _wire_existence
+from .extent_ownership import aggregates_nothing_on
 from .group_merge import _merge_parents
 from .group_parents import _group_inputs, _shaped_parents
 from .group_parts import (
@@ -169,6 +170,7 @@ def _group_span_scope(
     attrs: dict[str, GroupAttrs],
     parent_reads: frozenset[str],
     group_graph: nx.DiGraph,
+    environment: BuildEnvironment,
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
@@ -184,7 +186,7 @@ def _group_span_scope(
         scope,
         held=scope.held | (ownership.held_spans - own - parent_reads),
         reads=(ownership.held_spans & parent_reads),
-        unextended=_unextended(scope, attrs, gid, group_graph)
+        unextended=_unextended(scope, attrs, gid, group_graph, environment)
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
     )
@@ -197,14 +199,44 @@ def _is_total_group(group: GroupAttrs) -> bool:
 
 
 def _unextended(
-    scope: SpanScope, attrs: dict[str, GroupAttrs], gid: str, group_graph: nx.DiGraph
+    scope: SpanScope,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    group_graph: nx.DiGraph,
+    environment: BuildEnvironment,
 ) -> frozenset[str]:
     """The statement's, less what a total counts for a group only totals read.
     One the rows read too stays theirs, and the total reads a slice of its own
     (`group_parent_slices._counted_spans`)."""
-    if not scope.totalled or _feeds_rows(gid, attrs, group_graph):
+    if not scope.totalled:
         return scope.unextended
+    if _feeds_rows(gid, attrs, group_graph):
+        return scope.unextended - _valued_spans(scope, attrs[gid], environment)
     return scope.unextended - scope.totalled
+
+
+def _valued_spans(
+    scope: SpanScope, group: GroupAttrs, environment: BuildEnvironment
+) -> frozenset[str]:
+    """The spans a total counts whose members a WHERE's aggregate has a value
+    for: `sum(coalesce(x, 9)) by city` is 9 for the city with no trees, not
+    the 0 or NULL its absence reads as. The rows join it on that key, so a
+    member they lack adds none."""
+    if not group.is_condition or group.derivation != Derivation.AGGREGATE:
+        return frozenset()
+    tested = [
+        concept
+        for member in group.primary_members
+        if (concept := environment.concepts.get(member)) is not None
+    ]
+    return scope.totalled & frozenset().union(
+        *(
+            region.spans
+            for region in scope.keyspace.live_regions
+            for concept in tested
+            if not aggregates_nothing_on(concept, region, scope.keyspace, environment)
+        )
+    )
 
 
 def _feeds_rows(
@@ -768,6 +800,7 @@ def _build_groups(
                 attrs,
                 _parent_reads(group_graph, built, gid),
                 group_graph,
+                ctx.environment,
             ),
         ):
             node = _build_group(gid, ctx)

@@ -426,6 +426,9 @@ class ConceptAttrs(Labelled):
     datasource_bindings: frozenset[str] = frozenset()
     # every column those datasources bind: two tables sharing one join on it
     datasource_columns: frozenset[str] = frozenset()
+    # every datasource those reach through shared keys: `region` and `tree`,
+    # through the cities no root of the query names
+    joined_datasources: frozenset[str] = frozenset()
     # True for a pure rename (``alias(...)`` lineage), a pseudonym of its
     # source. The renderer resolves it transparently to the source column, so
     # it must not be folded into a rollup group like a genuine transform dim.

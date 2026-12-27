@@ -331,16 +331,18 @@ class MergeNodeSides(MergeNodeJoins):
         dict[str, QueryDatasource], dict[str, frozenset[str] | None], _SourceKeys
     ]:
         """Parents by source identifier, the planned groups each holds (None
-        for rows no planned group's) and which are lookups, rows or gates."""
+        for rows no planned group's) and which are lookups, rows or gates. A
+        source read for its own rows too (`sum(sum(x) by k) by *` under a WHERE
+        testing `sum(x) by k`) is no gate."""
         merged: dict[str, QueryDatasource] = {}
         held: dict[str, frozenset[str] | None] = {}
         keys = _SourceKeys()
+        read_for_rows: set[str] = set()
         for parent, source in zip(self.parents, parent_sources):
             elsewhere = _supplied_elsewhere(source, parent_sources)
             key = source.identifier
             (keys.lookups if id(parent) in self.lookups else keys.rows).add(key)
-            if id(parent) in self.gates:
-                keys.gates.add(key)
+            (keys.gates if id(parent) in self.gates else read_for_rows).add(key)
             held[key] = _held_groups(
                 held.get(key, frozenset()),
                 parent,
@@ -354,6 +356,7 @@ class MergeNodeSides(MergeNodeJoins):
                 merged[key] = merged[key] + source
             else:
                 merged[key] = source
+        keys.gates -= read_for_rows
         return merged, held, keys
 
     def _dropped_merge(
