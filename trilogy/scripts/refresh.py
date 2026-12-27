@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Container
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, replace
+from functools import partial
 from io import StringIO
 from pathlib import Path
 
@@ -41,8 +43,18 @@ from trilogy.execution.state import (
     partition_key_addresses,
     target_partition_selector,
 )
-from trilogy.execution.state.state_store import UNBUILT_REASONS, get_run_stores
-from trilogy.execution.state.watermarks import is_missing_file, is_missing_table
+from trilogy.execution.state.readings import SharedReadings
+from trilogy.execution.state.state_store import (
+    ROOT_READING,
+    UNBUILT_REASONS,
+    get_run_stores,
+    needed_root_concepts,
+)
+from trilogy.execution.state.watermarks import (
+    get_concept_max_watermarks,
+    is_missing_file,
+    is_missing_table,
+)
 from trilogy.scripts.click_utils import (
     dry_run_option,
     report_options,
@@ -76,98 +88,26 @@ from trilogy.utility import safe_open
 
 
 def _collect_root_watermarks(
-    owner_node: ScriptNode,
-    owned_root_addrs: set[str],
-    address_map: dict[str, str],
-    needed_concepts: set[str],
-    cli_params: CLIRuntimeParams,
-    edialect: Dialects,
-    config: RuntimeConfig,
+    executor: Executor, skip: set[str], held: Container[str], readings: SharedReadings
 ) -> dict[str, DatasourceWatermark]:
-    """Probe owned root datasources and return their watermarks.
-
-    needed_concepts must be pre-computed from all non-root datasources across all scripts.
-    """
-    if not needed_concepts:
-        return {}
-    from trilogy.execution.state import get_concept_max_watermarks
-    from trilogy.scripts.common import create_executor_for_script
-
-    executor = create_executor_for_script(
-        owner_node,
-        cli_params.param,
-        cli_params.conn_args,
-        edialect,
-        cli_params.debug,
-        config,
-        cli_params.debug_file,
-    )
-    try:
-        with safe_open(owner_node.path) as handle:
-            executor.parse_text(handle.read(), root=owner_node.path)
-        watermarks: dict[str, DatasourceWatermark] = {}
-        for ds in executor.environment.datasources.values():
-            if not ds.is_root:
-                continue
-            if address_map.get(ds.identifier) not in owned_root_addrs:
-                continue
-            target_refs = [
-                ref for ref in ds.output_concepts if ref.address in needed_concepts
-            ]
-            if target_refs:
-                wm = get_concept_max_watermarks(ds, target_refs, executor)
-                if wm.keys:
-                    watermarks[ds.identifier] = wm
-        return watermarks
-    finally:
-        executor.close()
-
-
-def _reuse_root_readings(
-    root_probe_plan: dict[ScriptNode, dict[str, set[str]]],
-    addr_to_ds_ids: dict[str, list[str]],
-    ds_objects: dict[str, Datasource],
-    ds_is_root: dict[str, bool],
-) -> dict[str, DatasourceWatermark]:
-    """Within one refresh, the root readings the run left valid. Their
-    addresses are dropped from ``root_probe_plan``, which probes the rest."""
-    run_stores = get_run_stores()
-    if run_stores is None:
-        return {}
-    reused: dict[str, DatasourceWatermark] = {}
-    for node, addrs in list(root_probe_plan.items()):
-        for addr in list(addrs):
-            roots = [
-                ds_objects[ds_id]
-                for ds_id in addr_to_ds_ids.get(addr, [])
-                if ds_is_root.get(ds_id) and ds_id in ds_objects
-            ]
-            readings = run_stores.root_readings(addr, roots)
-            if readings is not None:
-                reused.update(readings)
-                del addrs[addr]
-        if not addrs:
-            del root_probe_plan[node]
-    return reused
-
-
-def _keep_root_readings(
-    addrs: dict[str, set[str]],
-    readings: dict[str, DatasourceWatermark],
-    address_map: dict[str, str],
-) -> None:
-    run_stores = get_run_stores()
-    if run_stores is None:
-        return
-    for addr in addrs:
-        run_stores.keep_roots(
-            addr,
-            {
-                ds_id: wm
-                for ds_id, wm in readings.items()
-                if address_map.get(ds_id) == addr
-            },
+    """What the roots say the targets not in ``skip`` should have reached, a
+    root another script owns included: that one is only skipped as a target."""
+    env = executor.environment
+    needed = needed_root_concepts(env, skip)
+    found: dict[str, DatasourceWatermark] = {}
+    for ds in env.datasources.values():
+        refs = [ref for ref in ds.output_concepts if ref.address in needed]
+        if not ds.is_root or not refs or ds.identifier in held:
+            continue
+        watermark = readings.watermark(
+            ds,
+            ROOT_READING,
+            {ref.address for ref in refs},
+            partial(get_concept_max_watermarks, ds, refs, executor),
         )
+        if watermark.keys:
+            found[ds.identifier] = watermark
+    return found
 
 
 def _probe_owner_node(
@@ -177,7 +117,7 @@ def _probe_owner_node(
     cli_params: CLIRuntimeParams,
     edialect: Dialects,
     config: RuntimeConfig,
-    initial_watermarks: dict[str, DatasourceWatermark] | None = None,
+    readings: SharedReadings,
 ) -> tuple[ScriptNode, RefreshPlan]:
     from trilogy.scripts.common import create_executor_for_script
 
@@ -202,10 +142,10 @@ def _probe_owner_node(
         # before it, re-reading only what the run changed.
         run_stores = get_run_stores()
         store = (
-            run_stores.catch_up(owner_node.path, executor.environment)
+            run_stores.catch_up(owner_node.path, executor.environment, readings)
             if run_stores
             else None
-        ) or new_state_store()
+        ) or new_state_store(readings)
         plan = create_refresh_plan(
             executor,
             policy=(
@@ -214,7 +154,9 @@ def _probe_owner_node(
                 else None
             ),
             skip_datasources=skip_ids,
-            initial_watermarks=initial_watermarks,
+            initial_watermarks=_collect_root_watermarks(
+                executor, skip_ids, store.watermarks, readings
+            ),
             state_store=store,
         )
         if run_stores:
@@ -238,8 +180,6 @@ def _validate_probe_coverage(
     probe_addrs: set[str],
     address_map: dict[str, str],
     plans_by_node: list[tuple[ScriptNode, RefreshPlan]],
-    expected_root_keys_by_addr: dict[str, set[str]],
-    all_root_watermarks: dict[str, DatasourceWatermark],
     refreshable_root_addrs: set[str] | None = None,
 ) -> None:
     from trilogy.scripts.display import print_error
@@ -261,28 +201,6 @@ def _validate_probe_coverage(
         print_error(
             "Refresh probe validation failed: some managed assets were never "
             f"watermarked: {', '.join(missing_probe_addrs)}"
-        )
-        raise Exit(1)
-
-    provided_root_keys_by_addr: dict[str, set[str]] = defaultdict(set)
-    for ds_id, watermark in all_root_watermarks.items():
-        addr = address_map.get(ds_id)
-        if addr:
-            provided_root_keys_by_addr[addr].update(watermark.keys)
-
-    missing_root_details = {
-        addr: sorted(expected_keys - provided_root_keys_by_addr.get(addr, set()))
-        for addr, expected_keys in expected_root_keys_by_addr.items()
-        if expected_keys - provided_root_keys_by_addr.get(addr, set())
-    }
-    if missing_root_details:
-        detail_str = "; ".join(
-            f"{addr}: {', '.join(keys)}"
-            for addr, keys in sorted(missing_root_details.items())
-        )
-        print_error(
-            "Refresh probe validation failed: some root watermark concepts were "
-            f"planned but never collected: {detail_str}"
         )
         raise Exit(1)
 
@@ -347,20 +265,33 @@ class DirectoryProbeResult:
     ds_is_root: dict[str, bool]
     ds_is_refreshable_root: dict[str, bool]
     refreshable_root_addrs: set[str]
-    all_root_watermarks: dict[str, DatasourceWatermark]
     addr_line_by_script: dict[tuple[str, str], int]
     script_graph: nx.DiGraph
     edialect: Dialects
     config: RuntimeConfig
 
+    @property
+    def refresh_assets(self) -> list[StaleAsset]:
+        return [a for _, plan in self.plans_by_node for a in plan.refresh_assets]
+
+    def require_a_source_of_truth(self) -> None:
+        """What a verdict of fresh, no ``refresh_assets``, has to pass."""
+        require_a_source_of_truth(
+            self.ds_objects.values(),
+            _merge_watermarks([plan.watermarks for _, plan in self.plans_by_node]),
+        )
+
 
 def probe_directory_state(
-    cli_params: CLIRuntimeParams, input_path: Path
+    cli_params: CLIRuntimeParams,
+    input_path: Path,
+    readings: SharedReadings | None = None,
 ) -> DirectoryProbeResult:
-    """Phases 1 (parse), 2a (root watermark probe), 2b (managed asset probe)
-    of the directory refresh pipeline, extracted so the read-only probe can be
-    reused by ``trilogy state`` and post-run snapshots. No warehouse writes,
-    no prompts, no graph trimming."""
+    """Phases 1 (parse) and 2 (probe) of the directory refresh pipeline,
+    extracted so the read-only probe can be reused by ``trilogy state`` and
+    post-run snapshots. No warehouse writes, no prompts, no graph trimming.
+
+    ``readings`` are a wider probe's, for one that judges several inputs."""
     from trilogy.scripts.common import (
         merge_runtime_config,
         resolve_input_information,
@@ -407,10 +338,6 @@ def probe_directory_state(
     # root physical address -> set of concept addresses (as seen in that executor's namespace)
     # that are needed by at least one non-root datasource in any script
     root_addr_to_needed_concepts: dict[str, set[str]] = defaultdict(set)
-    root_probe_candidates: dict[str, dict[ScriptNode, set[str]]] = defaultdict(dict)
-    # Same shape, but holding the watermark KEYS the probe will emit (concept
-    # addresses) so coverage validation compares like against like.
-    root_probe_key_candidates: dict[str, dict[ScriptNode, set[str]]] = defaultdict(dict)
 
     script_files = [fp.resolve() for fp in files if not isinstance(fp, StringIO)]
     print_info(f"Scanning {len(script_files)} file(s)...")
@@ -495,14 +422,6 @@ def probe_directory_state(
                     }
                     if matching:
                         root_addr_to_needed_concepts[ds.safe_address].update(matching)
-                        root_probe_candidates.setdefault(ds.safe_address, {})
-                        root_probe_key_candidates.setdefault(ds.safe_address, {})
-                        root_probe_candidates[ds.safe_address].setdefault(
-                            node, set()
-                        ).update(matching)
-                        root_probe_key_candidates[ds.safe_address].setdefault(
-                            node, set()
-                        ).update(env.concepts[ref].address for ref in matching)
 
     validate_force_sources(force_sources, available_datasources)
     if cli_params.refresh_params:
@@ -548,8 +467,8 @@ def probe_directory_state(
     # included: they're black-box managed by trilogy via their refresh script.
     # NOTE: cross-script cascade is partial — if a refreshable root R in
     # script S1 has a downstream non-root D in script S2 that probed fresh
-    # against R's pre-refresh watermark in Phase 2b, D will NOT be picked up
-    # after R refreshes. A complete fix requires re-running Phase 2a/2b after
+    # against R's pre-refresh watermark in Phase 2, D will NOT be picked up
+    # after R refreshes. A complete fix requires re-running Phase 2 after
     # script-kind nodes complete; for now within-script and pre-stale dependents
     # are handled correctly via phys_graph ordering.
     probe_addrs: set[str] = {
@@ -574,56 +493,14 @@ def probe_directory_state(
     _, parallelism = merge_runtime_config(cli_params, config)
     ordered_nodes = sorted(owner_to_addrs, key=lambda n: script_to_order.get(n, 999999))
 
-    # Phase 2a: collect root watermarks once per physical root address (parallel).
-    # Only probe root addresses that were directly matched to a needed concept within
-    # an executor context — no cross-script namespace reconciliation needed.
-    root_probe_plan: dict[ScriptNode, dict[str, set[str]]] = defaultdict(dict)
-    expected_root_keys_by_addr: dict[str, set[str]] = {}
-    for addr, matches_by_node in root_probe_candidates.items():
-        probe_node = min(matches_by_node, key=lambda n: script_to_order.get(n, 999999))
-        root_probe_plan[probe_node][addr] = matches_by_node[probe_node]
-        expected_root_keys_by_addr[addr] = root_probe_key_candidates[addr][probe_node]
-
-    from trilogy.scripts.display import root_probe_progress, show_root_concepts
+    from trilogy.scripts.display import show_root_concepts
 
     show_root_concepts(root_addr_to_needed_concepts)
     print_info(f"Probing {total_physical} managed asset(s)...")
 
-    all_root_watermarks = _reuse_root_readings(
-        root_probe_plan, addr_to_ds_ids, ds_objects, ds_is_root
-    )
-    if root_probe_plan:
-        with (
-            root_probe_progress(
-                sum(len(addrs) for addrs in root_probe_plan.values())
-            ) as _root_progress,
-            ThreadPoolExecutor(max_workers=parallelism) as pool,
-        ):
-            root_futures = {
-                pool.submit(
-                    _collect_root_watermarks,
-                    node,
-                    set(root_probe_plan[node]),
-                    address_map,
-                    set().union(*root_probe_plan[node].values()),
-                    cli_params,
-                    edialect,
-                    config,
-                ): node
-                for node in root_probe_plan
-            }
-            _root_progress.register_futures(root_futures)
-            for root_future in as_completed(root_futures):
-                readings = root_future.result()
-                all_root_watermarks.update(readings)
-                node = root_futures[root_future]
-                _keep_root_readings(root_probe_plan[node], readings, address_map)
-                for _ in root_probe_plan[node]:
-                    _root_progress.advance()
-
-    # Phase 2b: probe each managed asset exactly once via its owner script (parallel)
-    # Root watermarks are pre-injected so each root is only queried once across all scripts.
-    initial_watermarks = all_root_watermarks or None
+    # Phase 2: probe each managed asset once, via its owner script (parallel).
+    # Every script reads through ``readings``, so a root they share is read once.
+    readings = readings or SharedReadings()
     plans_by_node: list[tuple[ScriptNode, RefreshPlan]] = []
     with (
         probe_progress(total_physical) as _progress,
@@ -638,7 +515,7 @@ def probe_directory_state(
                 cli_params,
                 edialect,
                 config,
-                initial_watermarks,
+                readings,
             ): node
             for node in ordered_nodes
         }
@@ -658,8 +535,6 @@ def probe_directory_state(
         probe_addrs,
         address_map,
         plans_by_node,
-        expected_root_keys_by_addr,
-        all_root_watermarks,
         refreshable_root_addrs=refreshable_root_addrs,
     )
 
@@ -675,7 +550,6 @@ def probe_directory_state(
         ds_is_root=ds_is_root,
         ds_is_refreshable_root=ds_is_refreshable_root,
         refreshable_root_addrs=refreshable_root_addrs,
-        all_root_watermarks=all_root_watermarks,
         addr_line_by_script=addr_line_by_script,
         script_graph=script_graph,
         edialect=edialect,
@@ -698,9 +572,7 @@ def _preview_directory_refresh(
     addr_line_by_script = probe.addr_line_by_script
     script_graph = probe.script_graph
 
-    refresh_assets = [
-        asset for _, plan in plans_by_node for asset in plan.refresh_assets
-    ]
+    refresh_assets = probe.refresh_assets
     has_refreshable_root_stale = any(
         a.kind == RefreshKind.SCRIPT for a in refresh_assets
     )
@@ -715,10 +587,7 @@ def _preview_directory_refresh(
     )
 
     if not refresh_assets:
-        watermarks: dict[str, DatasourceWatermark] = {}
-        for _, plan in plans_by_node:
-            watermarks.update(plan.watermarks)
-        require_a_source_of_truth(probe.ds_objects.values(), watermarks)
+        probe.require_a_source_of_truth()
         print_info("All assets are up to date.")
         return True, None
 
@@ -845,11 +714,6 @@ def _preview_directory_refresh(
         return False, None
 
     return True, phys_graph
-
-
-def directory_is_fresh(cli_params: CLIRuntimeParams, input_path: Path) -> bool:
-    _, stale = _preview_directory_refresh(cli_params, input_path)
-    return stale is None
 
 
 def _run_refresh_plan(

@@ -81,11 +81,6 @@ def probe_progress(total: int) -> _ProbeProgressContext:
     return _ProbeProgressContext(total)
 
 
-def root_probe_progress(total: int) -> _ProbeProgressContext:
-    """Context manager showing progress while collecting root watermarks."""
-    return _ProbeProgressContext(total, task_label="Probing root watermarks")
-
-
 def show_asset_assertions(
     datasource: Any, skipped: bool, dry_run: bool, quiet: bool
 ) -> None:

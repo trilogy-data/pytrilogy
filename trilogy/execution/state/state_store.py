@@ -1,6 +1,6 @@
 import posixpath
 import threading
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from fnmatch import fnmatch
@@ -21,6 +21,7 @@ from trilogy.core.models.datasource.freshness import (
 from trilogy.core.models.environment.environment import Environment
 from trilogy.execution.state.cache import ColumnStatsCache
 from trilogy.execution.state.declaration import (
+    UPDATE_TIME_KEY,
     DeclarationKey,
     canonical,
     declaration_key,
@@ -39,6 +40,7 @@ from trilogy.execution.state.partitions import (
     stale_slices,
 )
 from trilogy.execution.state.phases import get_phase_recorder
+from trilogy.execution.state.readings import SharedReadings
 from trilogy.execution.state.watermarks import (
     DatasourceWatermark,
     RefreshKind,
@@ -177,6 +179,20 @@ class StateStore(Protocol):
     def run_freshness_probe_cached(self, probe_path: str) -> bool: ...
 
 
+#: The kind of a root's reading in ``SharedReadings``.
+ROOT_READING = "root"
+
+
+def needed_root_concepts(env: Environment, skip: set[str]) -> set[str]:
+    """The concepts the targets a plan judges are compared on."""
+    return {
+        env.concepts[ref.address].address
+        for ds in env.datasources.values()
+        if not ds.is_root and ds.identifier not in skip
+        for ref in (*ds.freshness_by, *ds.incremental_by)
+    }
+
+
 class BaseStateStore:
 
     def __init__(self, cache: ColumnStatsCache | None = None) -> None:
@@ -192,7 +208,7 @@ class BaseStateStore:
         self.partitions: dict[
             str, tuple[list[PartitionObservation], list[PartitionObservation]]
         ] = {}
-        self._cache = cache
+        self.share(cache)
         # Probe path -> result; deduplicates subprocess calls for the same probe
         # script during one refresh invocation.
         self._probe_results: dict[str, bool] = {}
@@ -216,6 +232,47 @@ class BaseStateStore:
         # serialize them to keep the dicts consistent.
         self._lock = threading.Lock()
 
+    def share(self, cache: ColumnStatsCache | None) -> None:
+        self._cache = cache
+        self._readings = cache if isinstance(cache, SharedReadings) else None
+
+    def _stop_sharing(self) -> None:
+        """Something changed, and shared readings predate it."""
+        if self._readings is not None:
+            self.share(None)
+
+    def _read(
+        self,
+        ds: Datasource,
+        kind: str,
+        wanted: Collection[str],
+        read: Callable[[], DatasourceWatermark],
+    ) -> DatasourceWatermark:
+        if self._readings is None:
+            return read()
+        return self._readings.watermark(ds, kind, wanted, read)
+
+    def _read_root(
+        self, ds: Datasource, executor: Executor, needed: set[str]
+    ) -> DatasourceWatermark | None:
+        """The root's own maxima of the ``needed`` concepts it carries, if any."""
+        refs = [ref for ref in ds.output_concepts if ref.address in needed]
+        if not refs:
+            return None
+        wanted = {ref.address for ref in refs}
+        shared = self._shared_watermark(ds, executor.environment)
+        watermark = (
+            shared
+            if shared is not None and wanted <= set(shared.keys)
+            else self._read(
+                ds,
+                ROOT_READING,
+                wanted,
+                lambda: get_concept_max_watermarks(ds, refs, executor),
+            )
+        )
+        return watermark if watermark.keys else None
+
     def run_freshness_probe_cached(self, probe_path: str) -> bool:
         """Memoized wrapper around run_freshness_probe.
 
@@ -227,7 +284,11 @@ class BaseStateStore:
             cached = self._probe_results.get(probe_path)
         if cached is not None:
             return cached
-        result = run_freshness_probe(probe_path)
+        result = (
+            run_freshness_probe(probe_path)
+            if self._readings is None
+            else self._readings.freshness_probe(probe_path, run_freshness_probe)
+        )
         with self._lock:
             self._probe_results[probe_path] = result
         return result
@@ -239,6 +300,7 @@ class BaseStateStore:
         Also clears concept_max_watermarks (cheap to recompute and depends on
         the full root set).
         """
+        self._stop_sharing()
         with self._lock:
             declaration = self._declarations.get(ds_id)
             spellings = {ds_id}
@@ -343,6 +405,7 @@ class BaseStateStore:
 
     def _invalidate(self, env: Environment, address: str) -> set[str]:
         """Invalidate ``address``; the datasources located at it."""
+        self._stop_sharing()
         datasources = list(env.datasources.values())
         at_address = [ds for ds in datasources if ds.safe_address == address]
         readers = [ds for ds in datasources if ds.is_root and _reads_from(ds, address)]
@@ -411,24 +474,32 @@ class BaseStateStore:
             watermarks = DatasourceWatermark(keys={})
             self.watermarks[datasource.identifier] = watermarks
             return watermarks
-        if datasource.freshness_by:
-            watermarks = get_freshness_watermarks(datasource, executor)
-        elif datasource.incremental_by:
-            watermarks = get_incremental_key_watermarks(datasource, executor)
-        else:
-            key_columns = [
-                col
-                for col in datasource.columns
-                if executor.environment.concepts[col.concept.address].purpose
-                == Purpose.KEY
-            ]
-            if key_columns:
-                watermarks = get_unique_key_hash_watermarks(datasource, executor)
-            else:
-                watermarks = get_last_update_time_watermarks(datasource, executor)
-
+        watermarks = self._probe_asset(datasource, executor)
         self.watermarks[datasource.identifier] = watermarks
         return watermarks
+
+    def _probe_asset(
+        self, datasource: Datasource, executor: Executor
+    ) -> DatasourceWatermark:
+        concepts = executor.environment.concepts
+        if datasource.freshness_by:
+            kind, read = "freshness", get_freshness_watermarks
+            wanted = [concepts[ref.address].address for ref in datasource.freshness_by]
+        elif datasource.incremental_by:
+            kind, read = "incremental", get_incremental_key_watermarks
+            wanted = [
+                concepts[ref.address].address for ref in datasource.incremental_by
+            ]
+        elif wanted := [
+            col.concept.address
+            for col in datasource.columns
+            if concepts[col.concept.address].purpose == Purpose.KEY
+        ]:
+            kind, read = "hash", get_unique_key_hash_watermarks
+        else:
+            kind, read = "update_time", get_last_update_time_watermarks
+            wanted = [UPDATE_TIME_KEY]
+        return self._read(datasource, kind, wanted, lambda: read(datasource, executor))
 
     def partition_asset(
         self,
@@ -485,13 +556,7 @@ class BaseStateStore:
         skip_datasources = skip_datasources or set()
         self._index_declarations(env)
 
-        needed_concepts: set[str] = set()
-        for ds in env.datasources.values():
-            if not ds.is_root and ds.identifier not in skip_datasources:
-                for ref in ds.freshness_by:
-                    needed_concepts.add(env.concepts[ref.address].address)
-                for ref in ds.incremental_by:
-                    needed_concepts.add(env.concepts[ref.address].address)
+        needed_concepts = needed_root_concepts(env, skip_datasources)
 
         for ds in env.datasources.values():
             if ds.identifier in skip_datasources:
@@ -499,22 +564,9 @@ class BaseStateStore:
             if ds.identifier in self.watermarks:
                 continue
             if ds.is_root:
-                if needed_concepts:
-                    target_refs = [
-                        ref
-                        for ref in ds.output_concepts
-                        if ref.address in needed_concepts
-                    ]
-                    if target_refs:
-                        shared = self._shared_watermark(ds, env)
-                        wanted = {ref.address for ref in target_refs}
-                        watermark = (
-                            shared
-                            if shared is not None and wanted <= set(shared.keys)
-                            else get_concept_max_watermarks(ds, target_refs, executor)
-                        )
-                        if watermark.keys:
-                            self.watermarks[ds.identifier] = watermark
+                watermark = self._read_root(ds, executor, needed_concepts)
+                if watermark is not None:
+                    self.watermarks[ds.identifier] = watermark
             else:
                 self.watermark_asset(ds, executor)
         return self.watermarks
@@ -915,8 +967,6 @@ class RunStores:
 
     def __init__(self) -> None:
         self._stores: dict[Path, StateStore] = {}
-        # root address -> ds_id -> reading, for a directory's root probe.
-        self._roots: dict[str, dict[str, DatasourceWatermark]] = {}
         self._built: list[str] = []
         self._changed: list[str] = []
         # A refresh script ran: it can write anything, so nothing read is kept.
@@ -947,8 +997,11 @@ class RunStores:
             store.drop_recorded()
         return store
 
-    def catch_up(self, script: Path, env: Environment) -> StateStore | None:
-        """``take``, then tell the store what the run changed since it read."""
+    def catch_up(
+        self, script: Path, env: Environment, readings: SharedReadings
+    ) -> StateStore | None:
+        """``take``, then tell the store what the run changed since it read.
+        From here it shares ``readings``, the ones of the probe picking it up."""
         store = self.take(script)
         if store is None or self._unknowable:
             return None
@@ -956,26 +1009,9 @@ class RunStores:
             store.invalidate_address(env, address)
         for address in self._built:
             store.record_build(env, address)
+        if isinstance(store, BaseStateStore):
+            store.share(readings)
         return store
-
-    def keep_roots(
-        self, address: str, readings: dict[str, DatasourceWatermark]
-    ) -> None:
-        with self._lock:
-            self._roots[address] = readings
-
-    def root_readings(
-        self, address: str, roots: list[Datasource]
-    ) -> dict[str, DatasourceWatermark] | None:
-        """What was read of the roots at ``address``, unless the run changed
-        something one of them reads."""
-        readings = self._roots.get(address)
-        if readings is None or self._unknowable:
-            return None
-        changed = [*self._built, *self._changed]
-        if any(_reads_from(root, moved) for root in roots for moved in changed):
-            return None
-        return readings
 
 
 # Ambient for the same reason as _ACTIVE_FACTORY.

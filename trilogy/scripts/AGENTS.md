@@ -29,19 +29,20 @@ per address.
 ### Judging many targets (`state_targets.py`)
 
 `trilogy state --targets t.json --verdicts v.jsonl` says, per `{key, entrypoint,
-params}`, whether refreshing it would build anything. `plan_script_refresh` is
-the one decision, shared with `refresh`: `fresh` must mean "refresh exits 2",
-because an orchestrator skips the run on it. Any failure is `unknown`, and a
-missing line means the same: run it. Executors are reused between targets with a
+params}`, whether refreshing it would build anything. The decision is `refresh`'s
+own, `plan_script_refresh` for a file and `probe_directory_state` for a directory:
+`fresh` must mean "refresh exits 2", because an orchestrator skips the run on it.
+Both plan through the process's one `SharedReadings`, as a directory refresh does
+on its own, so targets share readings by the same rules its scripts do. Any
+failure is `unknown`, and a missing line means the same: run it. Executors are reused between targets with a
 new environment, and discarded after an error. Scripts declaring contract 2 stay
 loaded in `dialect/script_pool.py`; others go through `uv_run` as usual.
 
 ### Phase structure in directory refresh
 
 1. **Phase 1 — parse only, no DB**: all scripts parsed to collect `address_map`, `ds_to_scripts`, `ds_is_root`, `ds_is_refreshable_root`, `all_needed_concepts`, `root_addr_to_concepts`
-2. **Phase 2a — root watermark collection**: root datasources (excluding refreshable roots) probed *once per physical address*; results merged into `all_root_watermarks`
-3. **Phase 2b — managed asset probing**: each owner script probed with pre-injected root watermarks so roots are never queried twice. Refreshable-root probes (subprocess) run inside `get_stale_assets` here too.
-4. **`phys_graph` build**: every probe address gets a `ManagedRefreshNode`, **not just stale-at-preview ones**. Nodes downstream of a script-stale node are tagged "unknown" — their staleness will be re-evaluated at execute time. Nodes that are neither stale nor unknown are pruned from the graph (no chance of needing refresh).
+2. **Phase 2 — probing**: each owner script plans its own assets, all of them through one `SharedReadings`, so a root several scripts compare against is read once. A root owned by another script is still read (`_collect_root_watermarks`): skipping it as a target must not lose it as an expectation. Refreshable-root probes (subprocess) run inside `get_stale_assets` here too.
+3. **`phys_graph` build**: every probe address gets a `ManagedRefreshNode`, **not just stale-at-preview ones**. Nodes downstream of a script-stale node are tagged "unknown" — their staleness will be re-evaluated at execute time. Nodes that are neither stale nor unknown are pruned from the graph (no chance of needing refresh).
 
 ### Refreshable roots in the directory pipeline
 
@@ -110,7 +111,7 @@ Always check the actual `.preql` files before concluding how many physical roots
 - `show_root_concepts`: table of root address → matched concepts (root on left, deduplicated)
 - `show_root_probe_breakdown`: post-probe table showing per-root values and derived max
 - `show_asset_status_summary`: per-asset staleness status
-- `probe_progress` / `root_probe_progress`: Rich progress bars for the two probe phases
+- `probe_progress`: Rich progress bar for the probe phase
 
 
 ### Shared execution helper

@@ -13,7 +13,6 @@ import duckdb
 import pytest
 from click.testing import CliRunner
 
-import trilogy.execution.state as state_pkg
 from trilogy import Dialects, Executor
 from trilogy.core.enums import AddressType
 from trilogy.core.models.datasource.address import Address
@@ -27,10 +26,9 @@ from trilogy.execution.state import (
     execute_refresh_plan,
     state_store,
 )
+from trilogy.execution.state.readings import SharedReadings
 from trilogy.execution.state.state_store import RunStores, _reads_from, run_stores
-from trilogy.execution.state.watermarks import DatasourceWatermark
-from trilogy.scripts.dependency import ScriptNode
-from trilogy.scripts.refresh import _keep_root_readings, _reuse_root_readings
+from trilogy.scripts import refresh as refresh_module
 from trilogy.scripts.trilogy import cli
 
 MODEL = """
@@ -339,28 +337,12 @@ def test_a_directory_snapshot_reads_again_only_what_was_built(workspace, reads):
     assert _values(everything.observed_watermarks) == ["2024-01-25"]
 
 
-def _root_at(location: str) -> Datasource:
-    return _root(Address(location=location, type=AddressType.PARQUET))
-
-
-def test_root_readings_survive_only_what_they_do_not_read():
-    stores = RunStores()
-    reading = {"source": DatasourceWatermark(keys={})}
-    stores.keep_roots("src.parquet", reading)
-    stores.note_build("out.parquet")
-    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is reading
-
-    stores.note_change("src.parquet")
-    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
-
-
 def test_a_refresh_script_keeps_nothing():
     stores = RunStores()
-    stores.keep_roots("src.parquet", {})
     stores.keep(Path("model.preql"), BaseStateStore())
     stores.note_script()
-    assert stores.root_readings("src.parquet", [_root_at("src.parquet")]) is None
-    assert stores.catch_up(Path("model.preql"), Environment()) is None
+    readings = SharedReadings()
+    assert stores.catch_up(Path("model.preql"), Environment(), readings) is None
 
 
 @pytest.mark.parametrize("directory", [False, True])
@@ -380,14 +362,15 @@ def test_a_dry_run_reports_a_changed_model_as_still_stale(workspace, directory):
 
 @pytest.fixture
 def root_reads(monkeypatch, reads) -> list[str]:
-    """``reads``, plus each root a directory probes directly, as ``root:<id>``."""
-    probe = state_pkg.get_concept_max_watermarks
+    """``reads``, plus each root read, as ``root:<id>``."""
+    probe = state_store.get_concept_max_watermarks
 
     def counted(ds, refs, executor):
         reads.append(f"root:{ds.identifier}")
         return probe(ds, refs, executor)
 
-    monkeypatch.setattr(state_pkg, "get_concept_max_watermarks", counted)
+    for module in (state_store, refresh_module):
+        monkeypatch.setattr(module, "get_concept_max_watermarks", counted)
     return reads
 
 
@@ -450,10 +433,13 @@ def test_a_root_reading_what_was_built_is_probed_again(mirrored, root_reads):
     root_reads.clear()
 
     snapshot = _refresh(mirrored)
-    # The source is reused; the mirror covers the rebuilt file, so it is not.
+    # Once to plan and once as the node ran. After it the source is reused; the
+    # mirror covers the rebuilt file, so it is not.
     assert sorted(r for r in root_reads if r.startswith("root:")) == [
         "root:mirror",
         "root:mirror",
+        "root:mirror",
+        "root:source",
         "root:source",
     ]
     downstream = _entry(snapshot, "downstream")
@@ -537,7 +523,9 @@ def test_catching_up_on_a_build_counts_it_as_rebuilt():
     stores = RunStores()
     stores.keep(Path("model.preql"), store)
     stores.note_build("built_table")
-    assert stores.catch_up(Path("model.preql"), executor.environment) is store
+    readings = SharedReadings()
+    path = Path("model.preql")
+    assert stores.catch_up(path, executor.environment, readings) is store
     assert "built" not in store.watermarks
     assert store._model_refreshed == {"built"}
 
@@ -547,7 +535,7 @@ def test_catching_up_on_a_failed_build_reads_it_again():
     stores = RunStores()
     stores.keep(Path("model.preql"), store)
     stores.note_change("built_table")
-    stores.catch_up(Path("model.preql"), executor.environment)
+    stores.catch_up(Path("model.preql"), executor.environment, SharedReadings())
     assert "built" not in store.watermarks
     assert not store._model_refreshed
 
@@ -559,32 +547,7 @@ def test_a_dry_run_records_nothing():
     plan = create_refresh_plan(executor, state_store=store)
     reading = store.watermarks["built"]
     with run_stores() as stores:
-        stores.keep_roots("source", {})
         execute_refresh_plan(executor, plan, dry_run=True, state_store=store)
-        assert stores.root_readings("source", [_root("built_table")]) == {}
+        assert not stores._built
     assert store.watermarks["built"] is reading
     assert not store._model_refreshed
-
-
-def test_root_readings_are_kept_and_reused_by_address():
-    node = ScriptNode(path=Path("model.preql"))
-    reading = DatasourceWatermark(keys={})
-    roots = {"a": _root("a_table"), "b": _root("b_table")}
-    address_map = {"a": "a_table", "b": "b_table"}
-    with run_stores() as stores:
-        _keep_root_readings(
-            {"a_table": set(), "b_table": set()}, {"a": reading}, address_map
-        )
-        stores.note_build("b_table")
-        plan = {node: {"a_table": {"ts"}, "b_table": {"ts"}}}
-        reused = _reuse_root_readings(
-            plan, {"a_table": ["a"], "b_table": ["b"]}, roots, {"a": True, "b": True}
-        )
-    assert reused == {"a": reading}
-    assert plan == {node: {"b_table": {"ts"}}}
-
-
-def test_root_readings_need_a_refresh():
-    plan = {ScriptNode(path=Path("model.preql")): {"a_table": {"ts"}}}
-    assert _reuse_root_readings(plan, {}, {}, {}) == {}
-    assert plan == {ScriptNode(path=Path("model.preql")): {"a_table": {"ts"}}}

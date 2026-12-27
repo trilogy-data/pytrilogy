@@ -156,6 +156,21 @@ def test_verdicts_match_refresh(workspace):
         assert (refresh_exit(entry) == 2) is fresh, entry["key"]
 
 
+def test_a_directory_with_nothing_to_judge_against_is_not_fresh(workspace):
+    """What `refresh` refuses to call up to date. Read as fresh, its run is skipped."""
+    (workspace / "tree").mkdir()
+    model = MODEL.replace("root datasource", "datasource")
+    (workspace / "tree/a.preql").write_text(model)
+    for name in ("src_same", "built_same"):
+        duckdb.sql(
+            "copy (select 1::int as id, null::timestamp as ts where false)"
+            f" to '{(workspace / 'tree' / name).as_posix()}.parquet' (format parquet)"
+        )
+    entry = {**target("same", "tree"), "key": "directory"}
+    assert judge(workspace, [entry])["directory"]["verdict"] == "unknown"
+    assert refresh_exit(entry) == 1
+
+
 def test_one_target_does_not_leak_into_the_next(workspace):
     other = MODEL.replace("built", "other")
     (workspace / "other.preql").write_text(other)

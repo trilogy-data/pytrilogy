@@ -15,7 +15,6 @@ from trilogy.scripts.display_refresh import (
     _common_prefix,
     _ProbeProgressContext,
     probe_progress,
-    root_probe_progress,
     show_asset_status_summary,
     show_grouped_refresh_assets,
     show_managed_asset_list,
@@ -435,11 +434,6 @@ class TestProbeProgressContext:
         finally:
             display_core.RICH_AVAILABLE = original
             display_core.console = orig_console
-
-    def test_root_probe_label(self):
-        ctx = root_probe_progress(5)
-        assert ctx._task_label == "Probing root watermarks"
-        assert ctx._total == 5
 
     def test_probe_progress_label(self):
         ctx = probe_progress(2)
