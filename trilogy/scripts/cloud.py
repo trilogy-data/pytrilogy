@@ -4669,6 +4669,8 @@ def _sync_tree(
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
     removals = _ScheduleRemovals(client, org)
+    # Still bound to the schedules listed above, so they count as this sync's.
+    leaving = _stale_jobs(projects, by_key) if prune else []
 
     def reconcile(group: tuple[tuple[Path, str | None], list[Job]]) -> None:
         (config_path, cron), jobs = group
@@ -4678,14 +4680,14 @@ def _sync_tree(
             jobs,
             cron,
             schedules,
-            declared_by_toml[config_path],
+            [*declared_by_toml[config_path], *leaving],
             removals,
         )
 
     for _ in _concurrently(reconcile, list(groups.items())):
         pass
 
-    pruned = _prune_stale(client, org, projects, by_key, dry_run) if prune else 0
+    _prune(client, org, leaving, dry_run)
     return SyncReport(
         org=org,
         environment=env_name,
@@ -4693,7 +4695,7 @@ def _sync_tree(
         prune=prune,
         jobs=results,
         workspaces=workspaces,
-        pruned=pruned,
+        pruned=len(leaving),
     )
 
 
@@ -5011,14 +5013,10 @@ def _sync_summary(
     )
 
 
-def _prune_stale(
-    client: CloudClient,
-    org: str,
-    projects: Sequence[DeployableProject],
-    by_key: Mapping[str, JobRow],
-    dry_run: bool,
-) -> int:
-    """Delete jobs in this environment whose source directory is gone.
+def _stale_jobs(
+    projects: Sequence[DeployableProject], by_key: Mapping[str, JobRow]
+) -> list[JobRow]:
+    """The jobs in this environment whose source is gone: what a prune deletes.
 
     **Scoped to the repositories ROOT actually covers**, by the location half
     of each `source_key` (``{location}#{subpath}``), so jobs synced into the
@@ -5026,15 +5024,20 @@ def _prune_stale(
     """
     live = {p.source_key for p in projects}
     locations = {p.origin.location for p in projects}
-    pruned = 0
-    for key, job in by_key.items():
-        if key in live or key.split("#", 1)[0] not in locations:
-            continue
+    return [
+        job
+        for key, job in by_key.items()
+        if key not in live and key.split("#", 1)[0] in locations
+    ]
+
+
+def _prune(
+    client: CloudClient, org: str, jobs: Sequence[JobRow], dry_run: bool
+) -> None:
+    for job in jobs:
         if not dry_run:
             client.delete(f"/orgs/{org}/jobs/{job.id}")
-        pruned += 1
         print_info(f"    {'would prune' if dry_run else 'pruned':>12}  {job.name}")
-    return pruned
 
 
 def _file_digest(content: str) -> str:
@@ -5377,7 +5380,7 @@ def _reconcile_schedule(
     jobs: Sequence[Job],
     cron: str | None,
     schedules: Sequence[ScheduleExt],
-    owned: Sequence[Job],
+    owned: Sequence[Job | JobRow],
     removals: _ScheduleRemovals,
 ) -> None:
     """Bring one group's schedule in line with what its config declares.
@@ -5395,7 +5398,9 @@ def _reconcile_schedule(
     **Ownership is "binds only jobs this toml declares", not "binds exactly
     this group"**, so a schedule still matches after a job is added to or
     removed from the toml. *owned* is every job this toml declares, across all
-    its groups; a schedule binding a job from outside it is left alone.
+    its groups, and every job this sync prunes; a schedule binding a job from
+    outside it is left alone. Without the pruned ones, dropping a job from the
+    toml left the old schedule beside its replacement, firing the rest twice.
 
     A declared cron that differs is replaced rather than edited, since there is
     no schedule update route; an unchanged one is left untouched, so a sync
@@ -5436,7 +5441,9 @@ def _reconcile_schedule(
         return set(s.job_ids) == ids if s.job_ids else set(s.job_names) == names
 
     current = [s for s in mine if s.cron_expr == cron and binds_this_group(s)]
-    stale = [s for s in mine if s not in current]
+    # Two rows the platform would fire identically are one schedule too many.
+    kept = {(s.is_active, json.dumps(s.parameters, sort_keys=True)): s for s in current}
+    stale = [s for s in mine if s not in kept.values()]
     if current:
         for schedule in stale:
             if removals.remove(schedule.id):
