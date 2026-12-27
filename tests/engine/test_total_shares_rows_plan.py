@@ -92,6 +92,30 @@ def test_a_gate_that_fails_leaves_the_total(gate, rows):
         assert _run(SALES, query)[1] == [(*empty, value)]
 
 
+GATED = {
+    # WHERE -> the items kept, and sum(qty), count(sale), max(price) over them
+    "sum(qty) by item > 4": ([1], 12, 2, 10),
+    "sum(qty) by item > 3": ([1, None], 16, 3, 10),
+    "sum(qty) by item is null": ([3], None, 0, 30),
+    "count(sale) by item < 2": ([2, 3, None], 5, 2, 30),
+    "sum(qty) by item > 0 and price < 20": ([1], 12, 2, 10),
+    "sum(qty) by item > 99": ([None], None, 0, None),
+}
+
+
+@pytest.mark.parametrize("gate", GATED)
+@pytest.mark.parametrize("beside", ["", "sum(qty) as r, ", "price, "])
+def test_every_total_reads_the_rows_a_gate_on_a_partial_key_keeps(gate, beside):
+    items, *totals = GATED[gate]
+    query = (
+        f"where {gate} select item, {beside}sum(qty) by * as t, "
+        "count(sale) by * as n, max(price) by * as p;"
+    )
+    rows = _run(SALES, query)[1]
+    assert sorted((r[0] for r in rows), key=str) == sorted(items, key=str)
+    assert {r[-3:] for r in rows} == {tuple(totals)}
+
+
 @pytest.mark.parametrize("item", ["~?item", "?item"])
 @pytest.mark.parametrize(
     "select,expected",
@@ -111,5 +135,28 @@ def test_a_total_beside_a_tested_grouping_that_keeps_nothing():
         "where sum(qty) by item > 99 select item, sum(qty) as r, "
         "sum(qty) by * as t, max(price) by * as t2;"
     )
-    model = SALES.replace("~?item", "?item")
-    assert _run(model, query)[1] == [(None, None, None, None)]
+    assert _run(SALES, query)[1] == [(None, None, None, None)]
+
+
+STORES = """
+key sale int;
+property sale.qty int;
+key item int;
+key store int;
+datasource sales (sale: sale, item: ~?item, store: ~?store, qty: qty) grain (sale)
+query '''select * from (values (1, 1, 1, 5), (2, 1, 2, 7), (3, 2, 1, 3),
+    (4, null, 2, 4), (5, 2, null, 9)) as sales(sale, item, store, qty)''';
+datasource items (item: item) grain (item)
+query '''select * from (values (1), (2), (3)) as items(item)''';
+datasource stores (store: store) grain (store)
+query '''select * from (values (1), (2), (3)) as stores(store)''';
+"""
+
+
+@pytest.mark.parametrize("total,expected", [("sum", 20), ("max", 9)])
+def test_a_total_of_aggregates_by_another_key_than_the_gates(total, expected):
+    query = (
+        "where sum(qty) by store > 8 "
+        f"select store, count(sale) as r, {total}(sum(qty) by item) by * as t;"
+    )
+    assert _run(STORES, query)[1] == [(2, 2, expected), (None, 1, expected)]
