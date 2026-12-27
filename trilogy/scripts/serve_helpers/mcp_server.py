@@ -12,10 +12,12 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from trilogy import Dialects, Environment, Executor
+from trilogy.constants import CONFIG, Parsing
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.statements.execute import ProcessedQuery
@@ -240,7 +242,7 @@ class ModelSession:
         executor.environment = base.duplicate()
         try:
             mark = time.perf_counter()
-            statements = executor.parse_text(query)
+            statements = executor.parse_text(query, parse_config=_agent_parsing())
             record["plan_ms"] = _elapsed_ms(mark)
             scripts = script_sources(statements)
             record["scripts"] = scripts
@@ -262,6 +264,13 @@ class ModelSession:
 
     def tools(self) -> list[Callable[..., Any]]:
         return [self.list_models, self.describe_model, self.get_syntax, self.run_query]
+
+
+def _agent_parsing() -> Parsing:
+    """An agent writes every query sent here, whatever mode `serve` runs in."""
+    if CONFIG.parsing.reject_constant_count is None:
+        return replace(CONFIG.parsing, reject_constant_count=True)
+    return CONFIG.parsing
 
 
 def _tool_error(message: str) -> Exception:

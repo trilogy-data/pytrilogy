@@ -11,6 +11,8 @@ from typing import Any, Self, TextIO
 
 from click import echo, style
 
+from trilogy.constants import CONFIG, agent_mode_from_env
+
 
 def _needs_safe_wrapping(encoding: "str | None") -> bool:
     """UTF-8 encoders never raise on real strings, so wrapping is only
@@ -146,27 +148,15 @@ def is_json_mode() -> bool:
 # codes. What it changes is what counts as a failure — a warning nobody reads is
 # no signal at all, so conditions an author would merely be told about (a run
 # that executed nothing) become non-zero exits here.
-_ENV_AGENT_MODE = "TRILOGY_AGENT_MODE"
-_TRUTHY = ("1", "true", "yes", "on")
-
-
-def _initial_agent_mode() -> bool:
-    return (os.environ.get(_ENV_AGENT_MODE) or "").strip().lower() in _TRUTHY
-
-
-AGENT_MODE = _initial_agent_mode()
-
-
 def set_agent_mode(value: "bool | None") -> None:
-    """Set agent mode. ``None`` re-resolves from ``TRILOGY_AGENT_MODE`` — the
-    default when no CLI flag is passed — so each invocation starts fresh rather
+    """Set agent mode. ``None`` re-resolves from ``TRILOGY_AGENT_MODE``, the
+    default when no CLI flag is passed, so each invocation starts fresh rather
     than inheriting a prior in-process one."""
-    global AGENT_MODE
-    AGENT_MODE = _initial_agent_mode() if value is None else value
+    CONFIG.agent_mode = agent_mode_from_env() if value is None else value
 
 
 def is_agent_mode() -> bool:
-    return AGENT_MODE
+    return CONFIG.agent_mode
 
 
 def _is_scalar(value: Any) -> bool:

@@ -6,7 +6,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from trilogy.constants import DEFAULT_NAMESPACE, Parsing
+from trilogy.constants import CONFIG, DEFAULT_NAMESPACE, Parsing
 from trilogy.core.functions.factory import FunctionFactory
 from trilogy.core.models.author.lineage import Comment
 from trilogy.core.models.environment.environment import Environment
@@ -134,6 +134,7 @@ class HydrationContext:
     closure_stack: list | None = None
     local_closures: dict | None = None
     in_stdlib: bool = False
+    imported: bool = False
 
 
 class NativeHydrator:
@@ -175,7 +176,10 @@ class NativeHydrator:
         # TypeLookup so DROP clauses on types declared earlier in the same
         # document (staged, not yet committed) are honored.
         self.function_factory = FunctionFactory(
-            self.environment, type_lookup=TypeLookup(self.semantic_state).get
+            self.environment,
+            type_lookup=TypeLookup(self.semantic_state).get,
+            reject_constant_count=not context.imported
+            and (context.parse_config or CONFIG.parsing).rejects_constant_count,
         )
         self.symbol_table: SymbolTable = (
             context.symbol_table
