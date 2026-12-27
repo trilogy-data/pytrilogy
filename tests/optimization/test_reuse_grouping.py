@@ -55,6 +55,41 @@ def test_without_the_rule_the_gate_joins_back(without_reuse):
 @pytest.mark.parametrize(
     "query",
     [
+        # one of the grouping's aggregates reads another
+        (
+            "select tree_form, sum(height) as v0, "
+            "count(sum(height) by city, tree_form) as v1 where v1 > 8;"
+        ),
+        # a set of the WHERE reads the tested grouping
+        (
+            "select city, max(height) as v0 where count(tree_id) by city != 2 "
+            "and city in (city ? min(height) by city - max(height) by city = 1);"
+        ),
+        # an aggregate at the same grain reads the shown one
+        (
+            "select tree_form, sum(height) as v0, sum(min(height) by tree_form) as v1 "
+            "where count_distinct(tag) by tree_form < 2;"
+        ),
+        # a total stands where the WHERE drops its one group
+        "select sum(height) as v0 where max(height) by * < 0;",
+    ],
+)
+def test_groupings_that_read_different_rows(query: str):
+    assert _run(query)[1] == _rows_without_reuse(query)
+
+
+def test_a_grouped_scan_is_joined_to_no_projection_of_itself():
+    sql, rows = _run(
+        "select city, species, count(min(height) by city, species, tree_form) as v0, "
+        "bool_or(tall) as v1 where city in ('B');"
+    )
+    assert rows == [("B", "Acer", 1, True), ("B", "Tilia", 1, False)]
+    assert _keyed_joins(sql) == 0
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
         # a row test beside the gate splits the groups
         "select city, sum(height) as v0 where v0 > 5 and height > 2;",
         # the gate's groups are coarser than the output's

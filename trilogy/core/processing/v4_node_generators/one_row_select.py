@@ -159,10 +159,6 @@ class _Search:
             for atom in decompose_condition(clause.conditional)
         ]
 
-    def gated(self) -> bool:
-        """A condition of one-row values alone keeps every row or none."""
-        return any(all(is_single(r) for r in reads) for reads in self._atom_reads())
-
     def summarized(self, concepts: list[BuildConcept], records: set[str]) -> bool:
         """Summaries and dimensions answer `concepts` over the rows the WHERE
         keeps, no table holding the `records` read."""
@@ -301,10 +297,12 @@ def _holds(node: StrategyNode, outputs: list[BuildConcept]) -> bool:
 
 def _shared(search: _Search, sides: SelectSides) -> list[BuildConcept]:
     """The totals planned in one graph with the rows, building once what both
-    need. A total over a one-row value, or gated by one-row values alone, reads
-    another population. So do sides that summaries answer, and rows whose
-    aggregates come from one even beside the totals' scan."""
-    if not sides.rows or search.gated():
+    need. A total over a one-row value reads another population. Summaries that
+    answer both sides, or the rows' aggregates beside the totals' scan, are read
+    apart. So are rows one table holds and a total joining another to it: no key
+    is shown to pair them on. A gate of one-row values that a total does not
+    read past is `final_totals`' to refuse, off the plan."""
+    if not sides.rows:
         return []
     totals = [
         t

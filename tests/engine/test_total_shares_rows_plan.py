@@ -1,0 +1,115 @@
+"""When a total and the rows beside it are planned in one graph
+(`one_row_select._shared`): a test for each reason not to, and for the gate of
+one-row values that is none."""
+
+import pytest
+
+from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
+from trilogy import Dialects
+
+SALES = """
+key sale int;
+property sale.qty int;
+key item int;
+property item.price int;
+property <*>.knob int;
+datasource sales (sale: sale, item: ~?item, qty: qty) grain (sale)
+query '''select * from (values (1, 1, 5), (2, 1, 7), (3, 2, 1), (4, null, 4))
+    as sales(sale, item, qty)''';
+datasource items (item: item, price: price) grain (item)
+query '''select * from (values (1, 10), (2, 20), (3, 30)) as items(item, price)''';
+root datasource knobs (knob: knob) query '''select 5 as knob''';
+const fun <- 47;
+"""
+
+
+def _run(model: str, query: str) -> tuple[str, list[tuple]]:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(model)
+    sql = executor.generate_sql(query)[-1]
+    rows = [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()]
+    return sql, sorted(rows, key=str)
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        (
+            "select price, sum(qty * price) by * as t;",
+            [(10, 140), (20, 140), (30, 140)],
+        ),
+        (
+            "select qty, sum(qty * price) by * as t;",
+            [(1, 140), (4, 140), (5, 140), (7, 140)],
+        ),
+        (
+            "where qty > 1 select qty, sum(qty * price) by * as t;",
+            [(4, 120), (5, 120), (7, 120)],
+        ),
+        (
+            "where qty > 100 select qty, sum(qty * price) by * as t;",
+            [(None, None)],
+        ),
+    ],
+)
+def test_a_total_joining_another_table_is_planned_apart(query, expected):
+    assert _run(SALES, query)[1] == expected
+
+
+def test_summaries_answer_each_side_without_the_base_table():
+    sql, rows = _run(
+        BASE + SUMMARY,
+        "select city, count(tree_id) by * as n where count(tree_id) by city < 3;",
+    )
+    assert rows == [("B", 2)]
+    assert 'as "trees"' not in sql
+
+
+def test_rows_of_filters_alone_are_not_joined_to_the_totals_scan():
+    sql, rows = _run(
+        SALES,
+        "where sum(qty) by item > 4 "
+        "select item ? price > 10 as r, count(sale) by * as t;",
+    )
+    assert rows == [(None, 2)]
+    assert sql.count("JOIN ") - sql.count("on 1=1") == 2
+
+
+def test_a_gate_of_one_row_values_shares_the_scan():
+    sql, rows = _run(
+        SALES, "where fun > 40 select item, sum(qty) as r, count(sale) by * as t;"
+    )
+    assert rows == [(1, 12, 4), (2, 1, 4), (3, None, 4), (None, 4, 4)]
+    assert sql.count("as sales(") == 1
+
+
+@pytest.mark.parametrize("gate", ["knob > 9", "fun > 90", "knob is null"])
+@pytest.mark.parametrize("rows", ["item", "price", "sale, qty", "item, sum(qty) as r"])
+def test_a_gate_that_fails_leaves_the_total(gate, rows):
+    empty = (None,) * len(rows.replace("sum(qty) as r", "r").split(", "))
+    for total, value in (("count(sale)", 0), ("sum(qty)", None)):
+        query = f"where {gate} select {rows}, {total} by * as t;"
+        assert _run(SALES, query)[1] == [(*empty, value)]
+
+
+@pytest.mark.parametrize("item", ["~?item", "?item"])
+@pytest.mark.parametrize(
+    "select,expected",
+    [
+        ("item, sum(qty) as r, count(sale) by * as t", [(1, 12, 2)]),
+        ("item, max(qty) as r, sum(qty) by * as t", [(1, 7, 12)]),
+        ("item, sum(qty) as r, max(price) by * as t", [(1, 12, 10)]),
+    ],
+)
+def test_a_total_beside_the_grouping_its_where_tests(item, select, expected):
+    model = SALES.replace("~?item", item)
+    assert _run(model, f"where sum(qty) by item > 4 select {select};")[1] == expected
+
+
+def test_a_total_beside_a_tested_grouping_that_keeps_nothing():
+    query = (
+        "where sum(qty) by item > 99 select item, sum(qty) as r, "
+        "sum(qty) by * as t, max(price) by * as t2;"
+    )
+    model = SALES.replace("~?item", "?item")
+    assert _run(model, query)[1] == [(None, None, None, None)]
