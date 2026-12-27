@@ -4,6 +4,7 @@ one-row values that is none."""
 
 import pytest
 
+from tests.discovery.test_oracle_scalars_laws import EXTRA
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
 from trilogy import Dialects
 
@@ -288,3 +289,21 @@ def test_totals_over_a_full_join_planned_from_either_side():
     executor.parse_text(BASE)
     rows = sorted(tuple(r) for r in executor.execute_text(query)[-1].fetchall())
     assert rows == [(5, pytest.approx(1 / 6), 5), (7, pytest.approx(1 / 6), 5)]
+
+
+@pytest.mark.parametrize("gate", ["s.o1 > 10", "min(s.o0) by * > 10 or s.o1 > 10"])
+def test_an_aggregate_of_no_key_drops_no_row_beside_it(gate):
+    query = (
+        "with s as select count(tree_id) as o0, count(species) as o1;"
+        f"select s.o1, avg(s.o0) as p0 where {gate};"
+    )
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(BASE)
+    assert executor.execute_text(query)[-1].fetchall() == []
+
+
+def test_a_total_over_a_gates_row_carries_no_gate():
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(BASE + SUMMARY + EXTRA)
+    query = "select count(1) as v0 where max(height) by * = 7 or count(gone) by * > 0;"
+    assert executor.execute_text(query)[-1].fetchall() == [(1,)]

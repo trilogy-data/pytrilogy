@@ -29,6 +29,7 @@ def _projects(cte: CTE | UnionCTE) -> CTE | None:
         not isinstance(cte, CTE)
         or isinstance(cte, DatasourceCTE)
         or cte.group_to_grain
+        or cte.aggregates_all_rows
         or cte.joins
         or cte.inlined_parents
         or cte.limit is not None

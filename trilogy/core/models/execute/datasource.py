@@ -18,7 +18,7 @@ from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.execute.filters import zero_filled_counts
-from trilogy.core.models.execute.joins import Join, ResolvedSource
+from trilogy.core.models.execute.joins import Join, ResolvedSource, mirrors_full_join
 from trilogy.core.models.execute.merges import (
     _merged_partials,
     _merged_sources,
@@ -344,7 +344,17 @@ class QueryDatasource(ResolvedSource):
             existence_source_map=final_existence_source_map,
             datasources=list(merged_datasources.values()),
             grain=self.grain,
-            joins=unique(self.joins + other.joins, "unique_id"),
+            joins=unique(
+                [
+                    *self.joins,
+                    *(
+                        j
+                        for j in other.joins
+                        if not any(mirrors_full_join(j, held) for held in self.joins)
+                    ),
+                ],
+                "unique_id",
+            ),
             condition=self._merged_condition(other),
             source_type=self.source_type,
             # identity: dropping it reverts EXCEPT/INTERSECT to UNION_ALL,
@@ -465,15 +475,12 @@ class QueryDatasource(ResolvedSource):
         # A preserving join is identity: two merges of the same members that
         # type a join differently (one consumer's scan projects a `~` key the
         # other's does not) are different row sets, and merging their CTEs
-        # keeps BOTH joins onto one alias. A set: a copy stating the same join
-        # from the other side merges in without renaming the source.
+        # keeps BOTH joins onto one alias.
         outer = sorted(
-            {
-                side
-                for join in self.joins
-                if isinstance(join, Join)
-                for side in _null_extended_sides(join)
-            }
+            side
+            for join in self.joins
+            if isinstance(join, Join)
+            for side in _null_extended_sides(join)
         )
         if not outer:
             return ""

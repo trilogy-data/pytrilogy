@@ -232,8 +232,12 @@ def _collapsed_hosts_reapply(
         for gid in branch.unfiltered
         if gid in buckets
     )
+    # an aggregate of no key is one row whatever the atom keeps: it drops no
+    # row shown beside it
+    keyless = all(_is_global(host) for host in branch.collapsing_hosts)
     return row_inputs <= branch.final_exposable and (
         shown_unfiltered
+        or (keyless and bool(looked_up))
         # under `union` every side pads: a shown column off a stream the
         # hosts never filtered brings FINAL that stream's rows. FINAL
         # re-applies an atom rejecting its padding, keyed by the join
