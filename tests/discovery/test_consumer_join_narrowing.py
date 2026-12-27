@@ -238,7 +238,12 @@ query '''SELECT * FROM (VALUES (2, 20)) t(id, r)''';
 auto returned <- order_id ? is_returned;
 """)
     query = "where order_id not in returned select count(order_id) as n;"
-    assert JoinType.LEFT_OUTER not in [t for _, t in _planned(executor, query)]
+    # the count joins onto the constant row the optimizer drops
+    assert [t for _, t in _planned(executor, query)] == [
+        JoinType.LEFT_OUTER,
+        JoinType.INNER,
+    ]
+    assert "LEFT OUTER" not in executor.generate_sql(query)[-1]
     assert _rows(executor, query) == [(2,)]
 
 

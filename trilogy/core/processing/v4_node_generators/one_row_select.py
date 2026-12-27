@@ -175,7 +175,7 @@ class _Search:
                 if isinstance(tested.lineage, BuildAggregateWrapper)
             )
         )
-        if _aggregates(read, roots):
+        if _over_records(read, roots):
             return False
         held = {
             c.address
@@ -230,6 +230,15 @@ def _columns(
         for c in walk_lineage(concepts, descend=lambda c: c.address not in stop)
         if c.lineage is None and c.address not in stop
     }
+
+
+def _over_records(concepts: list[BuildConcept], stored: frozenset[str]) -> bool:
+    """Whether `concepts` aggregate a column, not only `stored` values."""
+    return any(
+        _columns(_total_arguments(c), stored)
+        for c in walk_lineage(concepts, descend=lambda c: c.address not in stored)
+        if c.address not in stored and isinstance(c.lineage, BuildAggregateWrapper)
+    )
 
 
 def _total_arguments(total: BuildConcept) -> list[BuildConcept]:
@@ -308,7 +317,7 @@ def _shared(search: _Search, sides: SelectSides) -> list[BuildConcept]:
         if search.summarized(totals, records):
             return []
         together = search.stored([*sides.rows, *totals])
-        if together and not _aggregates(sides.rows, together):
+        if together and not _over_records(sides.rows, together):
             return []
     if _aggregates(sides.rows, frozenset()):
         return totals
