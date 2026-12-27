@@ -48,8 +48,58 @@ def test_gate_and_output_read_one_grouping(query: str, setup: str):
     assert _keyed_joins(sql) == 0
 
 
+@pytest.mark.parametrize(
+    "query",
+    [
+        HEIGHT.format(bar=5),
+        "select city, sum(height) as v0, count(tree_id) as v1 where v0 > 5;",
+        "select species, max(height) as v0 where count(tree_id) by species > 1;",
+        "select max(min(height) by species) as v0 where count(tree_id) by species > 1;",
+    ],
+)
+def test_the_plan_groups_once_without_the_rule(query: str, without_reuse):
+    sql, _ = _run(query)
+    assert (sql.count("GROUP BY"), _keyed_joins(sql)) == (1, 0)
+
+
 def test_without_the_rule_the_gate_joins_back(without_reuse):
-    assert _keyed_joins(_run(HEIGHT.format(bar=5))[0]) == 1
+    query = "select city, sum(height) + 1 as v0 where v0 > 5;"
+    assert _keyed_joins(_run(query)[0]) == 1
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # one of the grouping's aggregates reads another
+        (
+            "select tree_form, sum(height) as v0, "
+            "count(sum(height) by city, tree_form) as v1 where v1 > 8;"
+        ),
+        # a set of the WHERE reads the tested grouping
+        (
+            "select city, max(height) as v0 where count(tree_id) by city != 2 "
+            "and city in (city ? min(height) by city - max(height) by city = 1);"
+        ),
+        # an aggregate at the same grain reads the shown one
+        (
+            "select tree_form, sum(height) as v0, sum(min(height) by tree_form) as v1 "
+            "where count_distinct(tag) by tree_form < 2;"
+        ),
+        # a total stands where the WHERE drops its one group
+        "select sum(height) as v0 where max(height) by * < 0;",
+    ],
+)
+def test_a_grouping_the_plan_leaves_apart(query: str):
+    assert _run(query)[1] == _rows_without_reuse(query)
+
+
+def test_a_grouped_scan_is_joined_to_no_projection_of_itself():
+    sql, rows = _run(
+        "select city, species, count(max(height) by city, species, tree_form) as v0, "
+        "count(tree_id ? height is null) as v1 where avg(height) by city, species > 6;"
+    )
+    assert rows == [("B", "Acer", 1, 0)]
+    assert _keyed_joins(sql) == 0
 
 
 @pytest.mark.parametrize(

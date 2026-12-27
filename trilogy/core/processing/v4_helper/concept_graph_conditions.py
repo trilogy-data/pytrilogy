@@ -5,7 +5,8 @@ from collections import defaultdict
 from collections.abc import Sequence
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import Derivation
+from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.enums import AggregateGroupingMode, Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
@@ -18,11 +19,18 @@ from trilogy.core.processing.node_generators.presence_probe import (
     member_binding_datasources,
     probe_member_address,
 )
+from trilogy.core.processing.utility import walk_lineage
 
 from .concept_graph_base import _resolved, _Walk
 from .concept_graph_walk import _add_concept
-from .constants import ROW_SHAPE_BARRIER_DERIVATIONS
-from .labels import condition_label, condition_stage_of_label, stage_condition_label
+from .constants import ROW_SHAPE_BARRIER_DERIVATIONS, DepthLabel
+from .edges import lineage_subgraph
+from .labels import (
+    condition_label,
+    condition_stage_of_label,
+    label_scope,
+    stage_condition_label,
+)
 from .models import ConceptAttrs
 from .staged_where import cross_row_stage_args
 
@@ -221,3 +229,68 @@ def _walk_conditions(
             ] or [base_label]
             for walk_label in walk_labels:
                 _add_concept(resolved, walk, walk_label)
+
+
+def _grouping(aggregate: ConceptAttrs) -> tuple:
+    return (
+        label_scope(aggregate.label),
+        aggregate.grouping_mode,
+        aggregate.grain_components,
+        aggregate.aggregate_input_grain,
+    )
+
+
+def _walk_shown_beside_tested(conditions: list[BuildWhereClause], walk: _Walk) -> None:
+    """Compute a grouping's shown aggregates where the WHERE tests one of it.
+
+    A value tested reads every row and one shown the rows the WHERE kept: two
+    names, so two groupings. Where the WHERE reads only the group's grain or
+    coarser it keeps or drops a group whole and the two read the same rows, so
+    the condition phase computes both and the select's group reads it through
+    (`final_cover.record_twin_reuse`). Not a total: its row stands where the
+    WHERE drops its one group. Nor one over another aggregate, whose inputs the
+    select would still compute, or under one of its own grain, which would test
+    the gate again; and then none of its grouping, which is computed either way.
+    Nor in a grouping a set of the WHERE reads: that set filters what it would
+    be placed on."""
+    reads = [a for clause in conditions for a in clause.row_arguments]
+    gates = {
+        walk.node_of(c, condition_label(""))
+        for c in walk_lineage(reads, descend=lambda c: c.derivation == Derivation.BASIC)
+    }
+    tested: set[tuple] = set()
+    fed: set[tuple] = set()
+    shown: dict[tuple, list[str]] = defaultdict(list)
+    for nid, a in walk.attrs.items():
+        if a.derivation != Derivation.AGGREGATE:
+            continue
+        if a.depth_label == DepthLabel.D0:
+            shown[_grouping(a)].append(nid)
+        else:
+            (tested if nid in gates else fed).add(_grouping(a))
+    for grouping, nids in shown.items():
+        a = walk.attrs[nids[0]]
+        if (
+            grouping in tested - fed
+            and a.grouping_mode == AggregateGroupingMode.STANDARD
+            and a.grain_components - {ALL_ROWS_ADDRESS}
+            and all(r.grain.components <= a.grain_components for r in reads)
+            and not any(_nested_aggregate(nid, walk) for nid in nids)
+        ):
+            for nid in nids:
+                concept = walk.environment.concepts[walk.attrs[nid].address]
+                _add_concept(concept, walk, condition_label(a.label))
+
+
+def _nested_aggregate(nid: str, walk: _Walk) -> bool:
+    """`nid` reads an aggregate, or one at its own grain reads it."""
+    lineage = lineage_subgraph(walk.graph, walk.edges)
+    grain = walk.attrs[nid].grain_components
+    return any(
+        walk.attrs[n].derivation == Derivation.AGGREGATE
+        for n in nx.ancestors(lineage, nid)
+    ) or any(
+        walk.attrs[n].derivation == Derivation.AGGREGATE
+        and walk.attrs[n].grain_components == grain
+        for n in nx.descendants(lineage, nid)
+    )

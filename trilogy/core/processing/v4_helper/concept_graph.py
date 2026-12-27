@@ -40,6 +40,7 @@ from .concept_graph_conditions import (
     _graph_walk,
     _staged_condition_labels,
     _walk_conditions,
+    _walk_shown_beside_tested,
 )
 from .concept_graph_existence import (
     _add_constraint_edges,
@@ -131,6 +132,8 @@ def build_concept_graph(
     _host_outputs_on_row_preserving_aggregates(mandatory_list, walk)
     staged_labels = _staged_condition_labels(conditions, staged_conditions)
     _walk_conditions(conditions, staged_labels, walk)
+    if not staged_labels:
+        _walk_shown_beside_tested(conditions, walk)
     # Unreferenced rowset-handle key-group mates of demanded members (see
     # `_unsourced_relation_mates`): without a node here the mate's rowset never
     # enters the plan and the relation axis collapses to one side's domain.

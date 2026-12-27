@@ -27,11 +27,11 @@ def unique_key(node: CTE | UnionCTE) -> set[str] | None:
     """Addresses `node`'s rows are unique on, when that is known."""
     if isinstance(node, UnionCTE):
         return None
+    if node.group_to_grain:
+        return {c.address for c in node.group_concepts}
     if isinstance(node, DatasourceCTE):
         grain = set(node.datasource.grain.components)
         return grain if grain and grain <= output_addresses(node) else None
-    if node.group_to_grain:
-        return {c.address for c in node.group_concepts}
     if node.source.source_type == SourceType.GROUP or node.joins:
         return None
     sets = membership_set_addresses(node.condition)
