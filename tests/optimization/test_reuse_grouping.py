@@ -137,20 +137,26 @@ def test_a_failed_gate_keeps_the_keyless_row(query: str, expected):
     [
         # the rows a scalar reads are the ones its aggregate groups
         (
-            "select species, (max(height) by city, species) - height as v0 "
-            "where count_distinct(tag) by species < 2;",
+            (
+                "select species, (max(height) by city, species) - height as v0 "
+                "where count_distinct(tag) by species < 2;"
+            ),
             2,
         ),
         # one window beside it already holds the gated rows
         (
-            "select species, (max(height) by city, species) - height as v0, "
-            "(rank tree_id over city order by tree_id asc) + 1 as v1 where v1 < 3;",
+            (
+                "select species, (max(height) by city, species) - height as v0, "
+                "(rank tree_id over city order by tree_id asc) + 1 as v1 where v1 < 3;"
+            ),
             4,
         ),
         # the aggregate's key decides the gate
         (
-            "select species, (sum(height) by species) - height as v0 "
-            "where not (avg(height) by tree_form > 1);",
+            (
+                "select species, (sum(height) by species) - height as v0 "
+                "where not (avg(height) by tree_form > 1);"
+            ),
             3,
         ),
     ],
@@ -164,14 +170,18 @@ def test_a_scalar_beside_its_aggregate_joins_the_gate_once(query: str, joins: in
     [
         # what the rows read of the gate's grouping, they carry from there
         (
-            "select species, tree_form, count(tree_id) by tree_form as v0, "
-            "count_distinct(tag) by species + 1 as v1 where v0 < 5;",
+            (
+                "select species, tree_form, count(tree_id) by tree_form as v0, "
+                "count_distinct(tag) by species + 1 as v1 where v0 < 5;"
+            ),
             2,
         ),
         # a window passes the key it pairs on through
         (
-            "select tree_id, rank tree_id over city order by tree_id asc as v0, "
-            "count(tree_id) by city as v1 where v1 = 6;",
+            (
+                "select tree_id, rank tree_id over city order by tree_id asc as v0, "
+                "count(tree_id) by city as v1 where v1 = 6;"
+            ),
             1,
         ),
     ],
@@ -188,3 +198,40 @@ def test_a_gate_finer_than_the_shown_key_regroups():
         "where count(tree_id) by city, species > 1;"
     )
     assert _run(query)[1] == _rows_without_reuse(query)
+
+
+def test_a_join_is_not_hoisted_into_what_it_reads():
+    query = (
+        "select species, bool_and(tall) as v0, count(fun) by * as v1 where "
+        "((avg(height) by city, species = 2 and other > fun) and tree_form is null);"
+    )
+    setup = BASE + """
+property <*>.fun int; property <*>.other int;
+root datasource scalars (fun: fun) query '''select 47 as fun''';
+root datasource others (other: other) query '''select 3 as other''';
+"""
+    assert _run(query, setup)[1] == [(None, None, 0)]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        # the rows' distinct count needs the scan, gate and joins the total does
+        (
+            "select tree_form, max(height) by * as v0, "
+            "count_distinct(tag) by tree_form as v1, sum(height) as v2 "
+            "where min(height) by city, species - min(height) by tree_form > 0 "
+            "and count(tree_id) by * = 6;"
+        ),
+        # the total needs the join the rows' summary would repeat
+        (
+            "select city, tree_form, count(tree_id) as v0, "
+            "count_distinct(tag) by * as v1 where tree_form is null;"
+        ),
+    ],
+)
+def test_no_summary_is_read_beside_a_scan_that_answers_it(query: str):
+    sql, rows = _run(query, BASE + SUMMARY)
+    unstored, expected = _run(query, BASE)
+    assert rows == expected
+    assert _keyed_joins(sql) <= _keyed_joins(unstored)

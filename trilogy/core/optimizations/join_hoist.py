@@ -162,6 +162,10 @@ def _child_joins(cte: CTE, parent_cte: CTE) -> list[Join]:
     ]
 
 
+def _reads(cte: CTE | UnionCTE, name: str) -> bool:
+    return any(p.name == name or _reads(p, name) for p in cte.dependency_nodes())
+
+
 def _join_shape_hoistable(
     cte: CTE, target: _HoistTarget, j: Join, parent_source_names: set[str]
 ) -> bool:
@@ -170,6 +174,8 @@ def _join_shape_hoistable(
     if j.join_type not in HOISTABLE_JOIN_TYPES:
         return False
     if j.right.name == parent_cte.name or j.right.source is parent_cte.source:
+        return False
+    if _reads(j.right, parent_cte.name):
         return False
     if j.right.name in parent_source_names or any(
         _datasource_matches(d, j.right.source) for d in parent_cte.source.datasources

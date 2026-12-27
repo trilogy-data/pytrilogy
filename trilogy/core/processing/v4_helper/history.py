@@ -107,6 +107,7 @@ class V4History:
         complete_partials: bool,
         staged_conditions: list[BuildWhereClause] | None = None,
         shown_totals: frozenset[str] = frozenset(),
+        read_stored: bool = True,
     ) -> str:
         base = "-".join(sorted(c.address for c in search))
         conditioned = base + str(conditions) if conditions else base
@@ -114,6 +115,8 @@ class V4History:
             conditioned += f"|staged={staged_conditions}"
         if shown_totals:
             conditioned += f"|shown={sorted(shown_totals)}"
+        if not read_stored:
+            conditioned += "|computed"
         if self.owned_spans:
             conditioned += f"|owned={sorted(self.owned_spans)}"
         return f"{conditioned}|complete_partials={complete_partials}"
@@ -125,9 +128,15 @@ class V4History:
         complete_partials: bool = True,
         staged_conditions: list[BuildWhereClause] | None = None,
         shown_totals: frozenset[str] = frozenset(),
+        read_stored: bool = True,
     ) -> BuildInfo | None | bool:
         key = self._v4_key(
-            search, conditions, complete_partials, staged_conditions, shown_totals
+            search,
+            conditions,
+            complete_partials,
+            staged_conditions,
+            shown_totals,
+            read_stored,
         )
         if key in self.build_history:
             node = self.build_history[key]
@@ -142,10 +151,16 @@ class V4History:
         complete_partials: bool = True,
         staged_conditions: list[BuildWhereClause] | None = None,
         shown_totals: frozenset[str] = frozenset(),
+        read_stored: bool = True,
     ) -> None:
         self.build_history[
             self._v4_key(
-                search, conditions, complete_partials, staged_conditions, shown_totals
+                search,
+                conditions,
+                complete_partials,
+                staged_conditions,
+                shown_totals,
+                read_stored,
             )
         ] = output
 

@@ -80,6 +80,7 @@ class _Search:
     conditions: list[BuildWhereClause]
     staged: list[BuildWhereClause] | None
     kept: BuildWhereClause | None = None
+    read_stored: bool = True
 
     def run(
         self,
@@ -99,6 +100,7 @@ class _Search:
             conditions=self.conditions if filtered else [],
             staged_conditions=self.staged if filtered else None,
             shown_totals=shown_totals,
+            read_stored=self.read_stored,
         )
 
     def totals(self, totals: list[BuildConcept]) -> list[StrategyNode] | BuildInfo:
@@ -180,6 +182,29 @@ class _Search:
             for c in source.output_concepts
         }
         return _columns(read, roots) <= held
+
+    def scans_records(self, sides: SelectSides) -> bool:
+        """The rows, or the groups the WHERE tests, are computed over the
+        records whatever is stored: a summary read saves no scan of them, and
+        each value it holds is gated and joined apart."""
+        if self.summarized(sides.rows, _columns(sides.totals)):
+            return False
+        where = [r for clause in self.conditions for r in clause.row_arguments]
+        return any(
+            not is_single(a) for a in _aggregates([*sides.rows, *where], frozenset())
+        )
+
+    def unjoined(
+        self, concepts: list[BuildConcept], roots: frozenset[str], records: set[str]
+    ) -> bool:
+        """The table of the `records` holds all `concepts` and the WHERE read
+        beside `roots`, so reading them apart repeats no join."""
+        where = [r for clause in self.conditions for r in clause.row_arguments]
+        read = _columns([*concepts, *where], roots) | records
+        return not _aggregates(where, frozenset()) and any(
+            read <= {c.address for c in source.output_concepts}
+            for source in self.g.scope.datasources
+        )
 
     def stored(
         self,
@@ -320,7 +345,11 @@ def _shared(search: _Search, sides: SelectSides) -> list[BuildConcept]:
         if search.summarized(totals, records):
             return []
         together = search.stored([*sides.rows, *totals])
-        if together and not _over_records(sides.rows, together):
+        if (
+            together
+            and not _over_records(sides.rows, together)
+            and search.unjoined(sides.rows, together, records)
+        ):
             return []
     if _aggregates(sides.rows, frozenset()):
         return totals
@@ -347,6 +376,8 @@ def _search_sides(
     search: _Search, sides: SelectSides, outputs: list[BuildConcept]
 ) -> BuildInfo:
     shared = _shared(search, sides)
+    if shared and search.scans_records(sides):
+        search = replace(search, read_stored=False)
     held = frozenset(t.address for t in shared)
     together = (
         search.run(unique([*sides.rows, *shared], "address"), shown_totals=held)
