@@ -360,6 +360,8 @@ class JobRun(BaseModel):
     job_id: str
     schedule_id: str | None = None
     status: str
+    #: Compiled and checked, wrote nothing; ``output.assets`` holds what it saw.
+    dry_run: bool = False
     started_at: datetime | None = None
     finished_at: datetime | None = None
     output: Any = None

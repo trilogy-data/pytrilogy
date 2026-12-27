@@ -61,6 +61,10 @@ means "accepted", not "succeeded". ``--wait`` (and ``runs wait <id>``) blocks
 until the server stamps the run finished and then exits non-zero unless it
 ended ``completed``.
 
+``jobs run --dry-run`` triggers a run that compiles the job and checks its
+assets on the worker, writing nothing. With ``--wait`` it prints what it checked,
+as ``runs show`` does. The platform does not count it as the job succeeding.
+
 **A run's logs are an excerpt until you ask for the file.** ``runs show`` and a
 failed ``--wait`` print the tail of the stdout/stderr the run row carries,
 which the worker has already cut to a head and tail. A long statement echo can
@@ -1152,8 +1156,9 @@ def _fmt_version(version: JobVersion, current: bool) -> str:
 
 def _fmt_run(run: JobRunExt) -> str:
     version = f"  v{run.job_version_number}" if run.job_version_number else ""
+    dry = "  dry run" if run.dry_run else ""
     return (
-        f"{run.id}  {run.job_name!r}{version}  {run.status}  "
+        f"{run.id}  {run.job_name!r}{version}  {run.status}{dry}  "
         f"created: {_ts(run.created_at)}  finished: {_ts(run.finished_at)}"
     )
 
@@ -2770,7 +2775,7 @@ def _split_names(entries: tuple[str, ...]) -> list[str]:
 
 
 def _run_flags(
-    skip_validation: tuple[str, ...], flags: tuple[str, ...]
+    skip_validation: tuple[str, ...], flags: tuple[str, ...], dry_run: bool = False
 ) -> dict[str, list[str]]:
     """The run's ``flags`` body: flag name (no ``--``) to values. ``--flag
     NAME`` without a value is a bare flag (an empty list); the API decides
@@ -2786,6 +2791,8 @@ def _run_flags(
         values = run_flags.setdefault(name, [])
         if sep:
             values.append(value)
+    if dry_run:
+        run_flags.setdefault("dry-run", [])
     return run_flags
 
 
@@ -2840,6 +2847,11 @@ def _run_flags(
     " the flags trilogy-cloud allows per run are accepted, so this reaches a"
     " flag the cloud allows before this CLI has an option for it.",
 )
+@dry_run_option(
+    "Run the job's CLI with `--dry-run` on the worker: compile it and check its"
+    " assets, writing nothing. It is an ordinary run otherwise, metered included."
+    " Run and refresh jobs only."
+)
 @click.pass_context
 def jobs_run(
     ctx: click.Context,
@@ -2851,13 +2863,14 @@ def jobs_run(
     force: tuple[str, ...],
     skip_validation: tuple[str, ...],
     flags: tuple[str, ...],
+    dry_run: bool,
 ) -> None:
     """Trigger a run of a job (by name or id).
 
     Without ``--wait`` this returns as soon as the run is queued, so a zero
     exit means "accepted", not "succeeded". CI wants ``--wait``.
     """
-    run_flags = _run_flags(skip_validation, flags)
+    run_flags = _run_flags(skip_validation, flags, dry_run)
     client, org = _org_client(ctx)
     found = _lookup_job(client, org, job)
     body: dict[str, object] = {}
@@ -2870,7 +2883,8 @@ def jobs_run(
         emit_event("run_triggered", org=org, run=run.model_dump(mode="json"))
     else:
         print_success(
-            f"Triggered run {run.id} of {found.name!r} (status: {run.status})"
+            f"Triggered {_run_noun(run)} {run.id} of {found.name!r}"
+            f" (status: {run.status})"
         )
     if wait:
         finished = _wait_for_run(client, org, run.id, timeout, poll_seconds)
@@ -3598,6 +3612,21 @@ def _download_signed(url: str) -> bytes:
         raise CloudError(f"Could not download the artifact: {exc}") from exc
 
 
+def _run_noun(run: JobRun) -> str:
+    return "dry run" if run.dry_run else "run"
+
+
+def _print_checked_assets(run: JobRun) -> None:
+    """What a dry run found, stale first as the platform orders it."""
+    assets = run.output.get("assets") if isinstance(run.output, dict) else None
+    if not run.dry_run or not assets:
+        return
+    print_info("Assets checked (nothing was written):")
+    for asset in assets:
+        reason = f" ({asset['reason']})" if asset.get("reason") else ""
+        print_info(f"  {asset.get('status')}: {asset.get('address')}{reason}")
+
+
 def _report_finished_run(org: str, run: JobRunExt, logs: bool = False) -> None:
     """Render a finished run and make a non-success fail the command.
 
@@ -3608,13 +3637,15 @@ def _report_finished_run(org: str, run: JobRunExt, logs: bool = False) -> None:
         emit_event("run_finished", org=org, run=run.model_dump(mode="json"))
     else:
         detail = "" if run.exit_code is None else f" (exit code {run.exit_code})"
-        line = f"Run {run.id} of {run.job_name!r}: {run.status}{detail}"
+        noun = _run_noun(run).capitalize()
+        line = f"{noun} {run.id} of {run.job_name!r}: {run.status}{detail}"
         if failed:
             print_warning(line)
         else:
             print_success(line)
         if run.error:
             print_info(f"  {run.error}")
+        _print_checked_assets(run)
         if failed or logs:
             _print_run_logs(run)
     if failed:
@@ -3721,7 +3752,8 @@ def runs_show(ctx: click.Context, run_id: str) -> None:
     if is_json_mode():
         emit_event("run", org=org, run=run.model_dump(mode="json"))
         return
-    print_info(f"Run {run.id} of {run.job_name!r}: {run.status}")
+    noun = _run_noun(run).capitalize()
+    print_info(f"{noun} {run.id} of {run.job_name!r}: {run.status}")
     # What this run executed, which is not necessarily what the job holds now:
     # the version is pinned at creation and the parameters are the rendered
     # values, so both keep answering after the job is edited.
@@ -3740,6 +3772,7 @@ def runs_show(ctx: click.Context, run_id: str) -> None:
         print_info("Files:")
         for step in run.files:
             print_info(f"  {step.status}: {step.name}")
+    _print_checked_assets(run)
     _print_run_logs(run)
 
 
