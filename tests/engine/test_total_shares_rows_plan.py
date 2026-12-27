@@ -275,3 +275,16 @@ def test_a_filter_on_a_membership_set_restricts_none_of_the_rows():
         'broadleaf')) as v2, min(height) by * as v3;"""
     rows = _run(BASE, query)[1]
     assert len(rows) == len(set(rows)) == 5
+
+
+def test_totals_over_a_full_join_planned_from_either_side():
+    query = (
+        "rowset r <- select city, 1 / count(tree_id) by * as v0;"
+        "rowset t <- select city, max(height) as w0;"
+        "select t.w0, min(r.v0) by * as p0, min(t.w0) by * as p1 "
+        "equal join r.city = t.city where t.w0 != 6 or r.v0 = 5;"
+    )
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(BASE)
+    rows = sorted(tuple(r) for r in executor.execute_text(query)[-1].fetchall())
+    assert rows == [(5, pytest.approx(1 / 6), 5), (7, pytest.approx(1 / 6), 5)]
