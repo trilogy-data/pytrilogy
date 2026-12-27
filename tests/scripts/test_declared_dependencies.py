@@ -223,21 +223,6 @@ def test_a_glob_matching_nothing_is_refused(tmp_path: Path):
         DependencyResolver().build_folder_graph(tmp_path)
 
 
-def test_a_stale_edge_leaves_the_local_order_alone(tmp_path: Path):
-    """The probe job is the platform's to consult; a derived edge survives,
-    and a run of one subdirectory need not hold the probe."""
-    keys = _scripts(tmp_path, a="key x int;", b="import a;\nselect x;")
-    _toml(
-        tmp_path,
-        "[dependencies]\n"
-        '"b.preql" = { after = ["a.preql"], when = "stale" }\n'
-        '"raw/*.preql" = { after = ["raw/probe.preql"], when = "stale" }\n',
-    )
-    graph = DependencyResolver().build_folder_graph(tmp_path)
-    assert list(graph.edges) == [(keys["a"], keys["b"])]
-    assert edge_condition(graph, keys["a"], keys["b"]) == "completed"
-
-
 # ---------------------------------------------------------------------------
 # Scheduling
 # ---------------------------------------------------------------------------

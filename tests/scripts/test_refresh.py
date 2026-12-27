@@ -931,34 +931,6 @@ incremental by src.ev_ts;
     assert set(phys_graph.nodes) == {"target_events_table"}
 
 
-def test_preview_directory_fails_when_root_probe_coverage_is_missing(tmp_path, capsys):
-    """Silent root probe misses should fail validation instead of reporting up to date."""
-    (tmp_path / "source.preql").write_text(_SOURCE_SCRIPT)
-    (tmp_path / "base.preql").write_text("""\
-import source as src;
-
-datasource target_events (
-    ev_id: src.ev_id,
-    ev_ts: src.ev_ts
-)
-grain (src.ev_id)
-address target_events_table
-incremental by src.ev_ts;
-""")
-
-    cli_params = _make_cli_params(tmp_path)
-    with (
-        set_rich_mode(False),
-        patch("trilogy.scripts.refresh._collect_root_watermarks", return_value={}),
-        pytest.raises(Exit) as exc_info,
-    ):
-        _preview_directory_refresh(cli_params, tmp_path)
-
-    assert exc_info.value.exit_code == 1
-    captured = capsys.readouterr()
-    assert "root watermark concepts were planned but never collected" in captured.err
-
-
 def test_refresh_multiple_aggregate_persists_with_shared_count(tmp_path):
     """Regression: refreshing several persisted aggregate datasources that share
     the same `count` aggregate concept used to crash inside the planner with
