@@ -1100,6 +1100,36 @@ class TestRunWait:
         ).output
         assert "1 row(s)." in loud
 
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize(
+        "command", [("runs", "wait", "run-1"), ("runs", "show", "run-1")]
+    )
+    def test_a_dry_run_prints_the_assets_it_checked(
+        self, logged_in, run_cloud, command, dry_run
+    ):
+        assets = [
+            {"address": "s.orders", "status": "stale", "reason": "forced rebuild"},
+            {"address": "s.items", "status": "fresh", "reason": None},
+        ]
+        logged_in.set(
+            "GET",
+            self.ROUTE,
+            {
+                "id": "run-1",
+                "job_id": "job-1",
+                "job_name": "nightly",
+                "created_at": TS,
+                "status": "completed",
+                "finished_at": TS,
+                "dry_run": dry_run,
+                "output": {"assets": assets},
+            },
+        )
+        out = run_cloud(*command).output
+        assert ("Dry run run-1" in out) is dry_run
+        assert ("stale: s.orders (forced rebuild)" in out) is dry_run
+        assert ("fresh: s.items\n" in out) is dry_run
+
     def test_the_finished_run_is_a_json_event(self, logged_in, run_cloud, json_mode):
         self._progress(logged_in, "completed")
         result = run_cloud("runs", "wait", "run-1", "--poll-seconds", "0")
@@ -2627,6 +2657,15 @@ class TestJobCommands:
         assert result.exit_code == 0
         assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
             "flags": {"skip-validation": ["a", "b"], "include-imports": []}
+        }
+
+    @pytest.mark.parametrize("option", ["--dry-run", "-n"])
+    def test_run_dry_run_sends_a_bare_flag(self, logged_in, run_cloud, option):
+        result = run_cloud("jobs", "run", "nightly", "--force", "orders", option)
+        assert result.exit_code == 0
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
+            "force": ["orders"],
+            "flags": {"dry-run": []},
         }
 
     def test_run_refuses_a_flag_with_no_name(self, logged_in, run_cloud):
