@@ -186,7 +186,11 @@ def _parent_for_consumer(
         return node.copy()
     request = _slice_request(reads, pgid, slice_addresses, asked, absent, solid)
     if counted:
-        scope = dc_replace(request.scope, unextended=request.scope.unextended - counted)
+        scope = dc_replace(
+            request.scope,
+            held=request.scope.held - counted,
+            unextended=request.scope.unextended - counted,
+        )
         request = dc_replace(request, scope=scope)
     if asked == request:
         return node.copy()
@@ -226,11 +230,11 @@ def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
 def _counted_spans(
     asked: RootRequest | None, addresses: set[str], scope: SpanScope
 ) -> frozenset[str]:
-    """The spans a total reads rows of that its parent, the select's rows,
-    was asked for without (`SpanScope.totalled`)."""
+    """The spans a reader counts the rows of (`SpanScope.totalled`) that this
+    parent was asked for without and no other holds for it."""
     if asked is None:
         return frozenset()
-    left_out = (asked.scope.unextended & scope.totalled) - scope.unextended
+    left_out = (asked.scope.declined & scope.totalled) - scope.declined - scope.reads
     return left_out & frozenset().union(
         *(
             r.spans

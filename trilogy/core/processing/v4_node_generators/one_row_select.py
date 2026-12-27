@@ -200,17 +200,22 @@ class _Search:
         )
 
     def joined(self, rows: list[BuildConcept], total: BuildConcept) -> bool:
-        """One table holds all the rows read, and `total` reads another."""
+        """One table holds all the rows read, and `total` reads another. A shown
+        `~` column it holds in part: the rows join the complete one too."""
         where = [r for clause in self.conditions for r in clause.row_arguments]
-        reads = _columns([*rows, *where])
+        shown = _columns(rows)
+        reads = shown | _columns(where)
         both = reads | _columns([total])
         tables = [
-            {c.address for c in source.output_concepts}
+            (
+                {c.address for c in source.output_concepts},
+                {c.address for c in source.partial_concepts},
+            )
             for source in self.g.scope.datasources
         ]
-        return any(reads <= held for held in tables) and not any(
-            both <= held for held in tables
-        )
+        return any(
+            reads <= held and not shown & partial for held, partial in tables
+        ) and not any(both <= held for held, _ in tables)
 
     def one(self) -> BuildConcept:
         self.environment.concepts.setdefault(ONE.address, ONE)

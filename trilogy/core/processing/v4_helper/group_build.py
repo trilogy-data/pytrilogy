@@ -182,13 +182,17 @@ def _group_span_scope(
     if group.extent_spans:
         return scope
     own = ownership.holders.get(gid, frozenset())
+    valued = _valued_spans(scope, group, environment)
+    # a total's one row joins none on a span: no other group makes its rows
+    held_spans = frozenset[str]() if _is_total_group(group) else ownership.held_spans
     return dc_replace(
         scope,
-        held=scope.held | (ownership.held_spans - own - parent_reads),
-        reads=(ownership.held_spans & parent_reads),
-        unextended=_unextended(scope, attrs, gid, group_graph, environment)
+        held=scope.held | (held_spans - own - parent_reads - valued),
+        reads=held_spans & parent_reads,
+        unextended=_unextended(scope, attrs, gid, group_graph, valued)
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
+        totalled=scope.totalled | valued,
     )
 
 
@@ -203,7 +207,7 @@ def _unextended(
     attrs: dict[str, GroupAttrs],
     gid: str,
     group_graph: nx.DiGraph,
-    environment: BuildEnvironment,
+    valued: frozenset[str],
 ) -> frozenset[str]:
     """The statement's, less what a total counts for a group only totals read.
     One the rows read too stays theirs, and the total reads a slice of its own
@@ -211,17 +215,17 @@ def _unextended(
     if not scope.totalled:
         return scope.unextended
     if _feeds_rows(gid, attrs, group_graph):
-        return scope.unextended - _valued_spans(scope, attrs[gid], environment)
+        return scope.unextended - (scope.totalled & valued)
     return scope.unextended - scope.totalled
 
 
 def _valued_spans(
     scope: SpanScope, group: GroupAttrs, environment: BuildEnvironment
 ) -> frozenset[str]:
-    """The spans a total counts whose members a WHERE's aggregate has a value
-    for: `sum(coalesce(x, 9)) by city` is 9 for the city with no trees, not
-    the 0 or NULL its absence reads as. The rows join it on that key, so a
-    member they lack adds none."""
+    """The spans whose missing members a WHERE's aggregate has a value for:
+    `sum(coalesce(x, 9)) by city` is 9 for the city with no trees, not the 0
+    or NULL its absence reads as. The rows join it on that key, so a member
+    they lack adds none."""
     if not group.is_condition or group.derivation != Derivation.AGGREGATE:
         return frozenset()
     tested = [
@@ -229,12 +233,13 @@ def _valued_spans(
         for member in group.primary_members
         if (concept := environment.concepts.get(member)) is not None
     ]
-    return scope.totalled & frozenset().union(
+    return frozenset().union(
         *(
             region.spans
             for region in scope.keyspace.live_regions
             for concept in tested
-            if not aggregates_nothing_on(concept, region, scope.keyspace, environment)
+            if region.has_own_rows
+            and not aggregates_nothing_on(concept, region, scope.keyspace, environment)
         )
     )
 

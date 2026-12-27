@@ -218,3 +218,52 @@ def test_a_total_reads_the_unsold_items_only_where_the_gate_can_keep_one(
     sql, rows = _run(SALES, f"where {gate} select sale, qty, count(item) by * as t;")
     assert {row[-1] for row in rows} == {total}
     assert sql.count("(values") == scans
+
+
+@pytest.mark.parametrize(
+    "gate,items",
+    [
+        ("sum(coalesce(qty, 9)) by item > 4", [1, 3]),
+        ("count(coalesce(qty, 9)) by item = 1", [2, 3, None]),
+    ],
+)
+@pytest.mark.parametrize(
+    "total", ["sum(qty) by *", "max(price) by *, max(qty) by *", "count(sale) by *"]
+)
+def test_a_total_leaves_an_item_only_its_gate_has_a_value_for(gate, items, total):
+    totals = ", ".join(f"{t} as t{n}" for n, t in enumerate(total.split(", ")))
+    rows = _run(SALES, f"where {gate} select item, {totals};")[1]
+    assert sorted((r[0] for r in rows), key=str) == items
+
+
+@pytest.mark.parametrize(
+    "where", ["count(sale) by item < 2", "sum(qty) by item < 5", "coalesce(qty, 9) > 5"]
+)
+def test_the_total_shown_does_not_change_the_rows(where):
+    shown = [
+        sorted((r[0] for r in rows), key=str)
+        for total in ("max(price)", "sum(price)", "sum(qty)", "count(item)")
+        if (rows := _run(SALES, f"where {where} select item, {total} by * as t;")[1])
+    ]
+    assert all(rows == shown[0] for rows in shown)
+
+
+def test_a_total_beside_rows_completed_by_its_table_reads_them_once():
+    query = "where coalesce(qty, 9) > 5 select item, max(price) by * as t;"
+    sql, rows = _run(SALES, query)
+    assert rows == [(1, 30), (3, 30)]
+    assert sql.count("(values") == 2
+    assert sql.count("JOIN ") - sql.count("on 1=1") == 1
+
+
+@pytest.mark.parametrize(
+    "gate", ["sum(qty) by item > 4", "sum(coalesce(qty, 9)) by item > 11"]
+)
+@pytest.mark.parametrize("beside", ["count(item)", "max(price)"])
+def test_a_total_keeps_the_sales_of_no_item_beside_a_total_of_items(gate, beside):
+    model = SALES.replace("(4, null, 4)", "(4, null, 12)")
+    query = (
+        f"where {gate} or price > 25 select item, sum(qty) as r, "
+        f"sum(qty) by * as t, {beside} by * as u;"
+    )
+    assert {row[2] for row in _run(model, query)[1]} == {24}

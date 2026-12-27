@@ -152,8 +152,9 @@ class SpanScope:
     # already holding every member (`group_build._lookup_spans`), whoever
     # holds their rows
     unextended: frozenset[str] = frozenset()
-    # the `unextended` spans a total counts (`count(city) by *`): no row of the
-    # statement, but one of the total's
+    # the spans whose every member is counted, shown or not: by a total
+    # (`count(city) by *`), or (a group's) by a WHERE's aggregate with a value
+    # on no record (`group_build._valued_spans`)
     totalled: frozenset[str] = frozenset()
     # holder spans the group reads through a parent it is built from: a merge
     # extends one only where it joins the holder's rows (`merge_node_joins.joined_scope`)
