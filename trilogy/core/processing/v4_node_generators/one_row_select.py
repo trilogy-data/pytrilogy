@@ -38,7 +38,7 @@ from trilogy.core.models.build.lineage import (
 )
 from trilogy.core.models.core import DataType
 from trilogy.core.processing.discovery_utility import row_reads
-from trilogy.core.processing.nodes import GroupNode, StrategyNode
+from trilogy.core.processing.nodes import GroupNode, SelectNode, StrategyNode
 from trilogy.core.processing.unrecorded_rows import without_records
 from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper import BuildInfo, V4History
@@ -183,14 +183,11 @@ class _Search:
         }
         return _columns(read, roots) <= held
 
-    def scans_records(self, sides: SelectSides) -> bool:
-        """The rows, or the groups the WHERE tests, are computed over the
-        records whatever is stored: a summary read saves no scan of them, and
-        each value it holds is gated and joined apart."""
-        if self.summarized(sides.rows, _columns(sides.totals)):
-            return False
+    def computes_groups(self, sides: SelectSides) -> bool:
+        """A summary is read, and the rows or the WHERE group records: each
+        value it holds is gated and joined apart from theirs."""
         where = [r for clause in self.conditions for r in clause.row_arguments]
-        return any(
+        return bool(self.stored([*sides.rows, *sides.totals])) and any(
             not is_single(a) for a in _aggregates([*sides.rows, *where], frozenset())
         )
 
@@ -308,6 +305,26 @@ def _search_rows(search: _Search, rows: list[BuildConcept]) -> BuildInfo:
     return search.run(side)
 
 
+def _search_shared(
+    search: _Search, sides: SelectSides, shared: list[BuildConcept]
+) -> BuildInfo:
+    return search.run(
+        unique([*sides.rows, *shared], "address"),
+        shown_totals=frozenset(t.address for t in shared),
+    )
+
+
+def _scans(node: StrategyNode, records: set[str]) -> bool:
+    """Whether the plan reads a table holding the `records`."""
+    if (
+        isinstance(node, SelectNode)
+        and node.datasource is not None
+        and records <= {c.address for c in node.datasource.output_concepts}
+    ):
+        return True
+    return any(_scans(parent, records) for parent in node.parents)
+
+
 def _search_base(search: _Search, sides: SelectSides) -> BuildInfo:
     """The one row the rest is joined onto."""
     if sides.kept is None or sides.totals:
@@ -376,14 +393,14 @@ def _search_sides(
     search: _Search, sides: SelectSides, outputs: list[BuildConcept]
 ) -> BuildInfo:
     shared = _shared(search, sides)
-    if shared and search.scans_records(sides):
-        search = replace(search, read_stored=False)
     held = frozenset(t.address for t in shared)
-    together = (
-        search.run(unique([*sides.rows, *shared], "address"), shown_totals=held)
-        if shared
-        else None
-    )
+    together = _search_shared(search, sides, shared) if shared else None
+    if together and search.computes_groups(sides):
+        # a plan that scans the records anyway saves nothing by a summary
+        plan = together.strategy_node or _search_rows(search, sides.rows).strategy_node
+        if plan and _scans(plan, _columns(sides.totals)):
+            search = replace(search, read_stored=False)
+            together = _search_shared(search, sides, shared)
     if together is None or together.strategy_node is None:
         # no plan, or a summary holds a total only with the rows' keys
         together, held = None, frozenset()

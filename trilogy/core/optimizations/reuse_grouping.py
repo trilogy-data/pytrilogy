@@ -300,9 +300,12 @@ class ReuseGrouping(OptimizationRule):
         computed = {c.address for c in moved}
         if any(row_reads & _row_columns(cte, c, computed) for c in shown):
             return False
-        self.log(f"{cte.name} reads its aggregates off {grouping.name}")
         reads = _shown_columns(cte) if grouped else _reads(cte, rows.name)
-        _compute_in(grouping, cte, grouped or rows, reads, moved)
+        source = grouped or rows
+        if not reads <= output_addresses(source) - source.hidden_concepts:
+            return False
+        self.log(f"{cte.name} reads its aggregates off {grouping.name}")
+        _compute_in(grouping, cte, source, reads, moved)
         _read_through(cte, own, grouping, rows, moved, row_reads)
         return True
 

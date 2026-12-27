@@ -208,7 +208,8 @@ class DropProjectionJoin(OptimizationRule):
         self.log(f"{cte.name} reads {lookup.name} through {holder.name}")
         below = source
         for step in path:
-            _carry(step, below, reads - key)
+            # a column the lookup hides has lost its inputs: nothing shown reads it
+            _carry(step, below, reads - key - lookup.hidden_concepts)
             below = step
         cte.joins = [j for j in cte.joins if j is not join]
         _read_through(cte, lookup, holder)
