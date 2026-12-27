@@ -20,7 +20,9 @@ from .placement_base import (
     ConditionPlacement,
     PlacementReason,
     _emits_group_by,
+    _is_global,
     _PlacementScope,
+    _rows_filtered_by,
 )
 
 
@@ -151,6 +153,39 @@ def _aggregates_read_by(
     )
 
 
+def _totals_past_hosts(
+    row_inputs: set[str],
+    hosts: tuple[str, ...],
+    candidates: list[str],
+    scope: _PlacementScope,
+) -> tuple[str, ...]:
+    """Where the totals reading rows no host filtered test the atom: FINAL can
+    drop a row and not what one row already sums. A total of aggregates tests it
+    on their groups, where the atom keeps or drops each whole, else each of them
+    on its own input."""
+    tested = [scope.keyspace.keys_of(address) for address in row_inputs]
+    out: list[str] = []
+    for gid in candidates:
+        if (
+            gid not in scope.main_lineage
+            or not _emits_group_by(gid, scope.buckets)
+            or not _is_global(scope.buckets[gid])
+            or _rows_filtered_by(gid, hosts, scope, {})
+        ):
+            continue
+        finer = [
+            p
+            for p in candidates
+            if _emits_group_by(p, scope.buckets)
+            and edge_kind(scope.group_edges, p, gid) == EdgeKind.LINEAGE
+            and not all(
+                keys and keys <= scope.buckets[p].grain_components for keys in tested
+            )
+        ]
+        out.extend(finer or [gid])
+    return tuple(dict.fromkeys(out))
+
+
 def _outputs_beside_hosts(
     hosts: tuple[str, ...],
     buckets: dict[str, GroupBucket],
@@ -246,6 +281,7 @@ def _region_domain_placement(
             if buckets[h].nulls_grouping_keys
             or not _grain_within_a_span(buckets[h], buckets)
         )
+    hosts += _totals_past_hosts(row_inputs, hosts, candidates, scope)
     return ConditionPlacement(
         atom=atom,
         group_ids=(
