@@ -15,7 +15,7 @@ from .constants import ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
-from .projection import reads_a_rollup
+from .projection import iter_row_lineage, reads_a_rollup
 from .region_domain_base import (
     RegionDomain,
     _counted,
@@ -348,7 +348,11 @@ def _undelivered_filters(
             fed_gate(address, region, keyspace, environment)
             for address in (
                 *condition_arg_addresses,
-                *(c.address for c in mandatory_list),
+                *(
+                    c.address
+                    for output in mandatory_list
+                    for c in iter_row_lineage(output)
+                ),
             )
         )
     )
