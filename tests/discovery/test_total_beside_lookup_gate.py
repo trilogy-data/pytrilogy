@@ -57,9 +57,24 @@ def test_total_beside_lookup_gate(query: str, expected: list, model: str):
 
 
 @pytest.mark.parametrize(
-    "total, expected", [("count(city) by *", 2), ("count(city) by * + 1", 3)]
+    "outputs, expected",
+    [
+        ("count(city) by * as n", [(1, 2), (3, 2)]),
+        ("count(city) by * + 1 as n", [(1, 3), (3, 3)]),
+        ("count(city) by * + pop as n", [(1, 12), (3, 22)]),
+        ("count(tree) by city + count(city) by * as n", [(1, 4), (3, 2)]),
+        ("count(tree) by * + count(city) by * + pop as n", [(1, 14), (3, 24)]),
+        (
+            "count(tree) by city as t, count(city) by * + pop as n",
+            [(1, 2, 12), (3, 0, 22)],
+        ),
+        (
+            "case when pop > avg(pop) by * then 'hi' else 'lo' end as n",
+            [(1, "lo"), (3, "hi")],
+        ),
+    ],
 )
-def test_or_across_grains_before_total(total: str, expected: int) -> None:
+def test_or_across_grains_before_total(outputs: str, expected: list[tuple]) -> None:
     engine = Dialects.DUCK_DB.default_executor()
     engine.parse_text("""
         key city int;
@@ -72,9 +87,9 @@ def test_or_across_grains_before_total(total: str, expected: int) -> None:
         query '''select * from (values (1, 1, 101), (2, 1, 102), (3, 2, 4))
                  as t(tree, city, x)''';
         """)
-    query = f"where x > 100 or pop > 15 select city, {total} as n;"
+    query = f"where x > 100 or pop > 15 select city, {outputs};"
     rows = engine.execute_text(query)[-1].fetchall()
-    assert sorted(rows) == [(1, expected), (3, expected)]
+    assert normalize(rows) == normalize(expected)
 
 
 ALIAS_CASES = [
