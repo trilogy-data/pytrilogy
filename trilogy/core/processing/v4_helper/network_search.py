@@ -41,6 +41,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.processing.source_dominance import dominates
 from trilogy.core.processing.v4_helper.network_build import build_source_network
 from trilogy.core.processing.v4_helper.network_model import (
     COVER_LIMIT,
@@ -324,7 +325,8 @@ def _dominated_read(network: SourceNetwork, node: str, read: frozenset[str]) -> 
     the same columns, holds no more of the rows the query keeps: a source the
     WHERE pre-filters (IMPLIED_EXACT) beside one read in full, unless the full
     one is the coarser and applies that WHERE itself; or a row-complete source
-    at a coarser grain applying the arm of a pre-filtered `node`."""
+    at a coarser grain applying the arm of a pre-filtered `node`. For two
+    full reads, use the datasource dominance order."""
     candidate = network.candidates[node]
     if not read:
         return False
@@ -339,8 +341,15 @@ def _dominated_read(network: SourceNetwork, node: str, read: frozenset[str]) -> 
                 and _filters_coarser(network, other, candidate)
             ):
                 return True
-        elif other.condition.partial_is_full and not _filters_coarser(
-            network, candidate, other
+        elif other.condition.partial_is_full:
+            if not _filters_coarser(network, candidate, other):
+                return True
+        elif (
+            candidate.datasource is not None
+            and other.datasource is not None
+            and network.row_complete(name)
+            and all(other.binds_fully(address) for address in read)
+            and dominates(other.datasource, candidate.datasource)
         ):
             return True
     return False
