@@ -317,7 +317,7 @@ def test_guarded_full_join_is_refused_not_dropped():
 
     executor = _executor(TWO_REGIONS)
     _, statements = parse_text(
-        "select customer_id, bucket, sum(target) by bucket as t;",
+        "select customer_id, bucket, sum(target) by bucket as t, sum(amount) as a;",
         executor.environment,
     )
     with pytest.raises(UnsupportedFullJoinError, match="padded for a `~` region"):

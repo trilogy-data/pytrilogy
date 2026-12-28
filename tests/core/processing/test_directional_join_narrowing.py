@@ -42,5 +42,5 @@ def test_a_gate_over_one_union_side_joins_that_side_inner():
 
 def test_a_total_gate_joins_its_totals_inner():
     joins, rows = _joins_and_rows(TOTAL_GATE)
-    assert joins == ["INNER"] * 8
+    assert joins == ["INNER"] * 7
     assert rows == []

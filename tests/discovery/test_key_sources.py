@@ -102,7 +102,7 @@ def test_key_sources(query: str, expected: list[tuple], model: str):
     assert normalize(rows) == normalize(expected), f"{query}\n{sql}"
 
 
-def test_an_aggregate_merge_never_joins_a_bridge_elected_to_key_a_blend(monkeypatch):
+def test_an_aggregate_elects_no_bridge_its_merge_would_not_join(monkeypatch):
     recorded: list = []
     plan_bridges = build_cover._plan_group_bridges
 
@@ -114,10 +114,6 @@ def test_an_aggregate_merge_never_joins_a_bridge_elected_to_key_a_blend(monkeypa
     query, expected = CASES[0]
     rows = executor("base").execute_text(query)[-1].fetchall()
     assert normalize(rows) == normalize(expected)
-    blends = [
-        group
-        for group in recorded
-        if group.derivation != Derivation.BASIC
-        and set(group.bridges) - set(group.joined_bridges)
-    ]
-    assert blends and not any(group.keying_bridges for group in blends)
+    aggregates = [g for g in recorded if g.derivation != Derivation.BASIC]
+    assert not any(set(g.bridges) - set(g.joined_bridges) for g in aggregates)
+    assert not any(g.keying_bridges for g in aggregates)

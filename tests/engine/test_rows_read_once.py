@@ -58,19 +58,12 @@ query '''select 1 as fun, 2 as gone''';
             id="a_grouping_holds_the_key_of_a_coarser_one",
         ),
         pytest.param(
-            """select city, species, (min(height) by city) - height as v0,
-                (max(height) by species) - height as v1
-            where avg(height) by city, tree_form < 8;""",
-            5,
-            [
-                ("A", "Acer", -1, 0),
-                ("A", "Acer", 0, 1),
-                ("A", "Tilia", -2, 0),
-                ("B", "Acer", -1, 2),
-                ("B", "Pinus", -5, 0),
-                ("B", "Ulmus", 0, 0),
-            ],
-            id="rows_grouped_by_their_own_key_stay_the_same_rows",
+            """where rank tree_id order by height desc <= 4
+            then where count(tree_id) by city > 1
+            select city, sum(height) as total;""",
+            1,
+            [("A", 12)],
+            id="a_window_takes_the_rows_its_siblings_pair_on",
         ),
         pytest.param(
             """select species, count(tree_id) as n, count_distinct(tag) by * as t

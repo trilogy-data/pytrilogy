@@ -435,6 +435,16 @@ def _sibling_grain_outputs(
             break
 
 
+def _feeds_a_set(gid: str, ctx: _InputPass) -> bool:
+    """A value a membership's set is built from (`tag in (tag ? sum(x) by
+    city > 1)`): it is joined below the set, not beside the select's groups."""
+    return any(
+        edge_kind(ctx.group_edges, step, reader) == EdgeKind.EXISTENCE
+        for step in ctx.group_graph.successors(gid)
+        for reader in ctx.group_graph.successors(step)
+    )
+
+
 def _pairs_on_coarser_grain(
     gid: str, sibling: str, fact: GroupFacts, ctx: _InputPass
 ) -> bool:
@@ -452,6 +462,8 @@ def _pairs_on_coarser_grain(
         and bool(coarser.grain)
         and not coarser.grain <= fact.grain
         and coarser.grain <= ctx.io.capability[gid]
+        and not _feeds_a_set(gid, ctx)
+        and not _feeds_a_set(sibling, ctx)
     )
 
 

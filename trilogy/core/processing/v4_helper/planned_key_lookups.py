@@ -129,8 +129,13 @@ def _lookup_merge(
         environment=environment,
         parents=[parent, *(p for p, _ in spokes)],
         planned_pairs=PlannedPairs.star(parent, spokes),
-        # one value looked up per parent row: the rows are the parent's
-        force_join_type=JoinType.LEFT_OUTER,
+        # one value looked up per parent row: the rows are the parent's, and a
+        # stored key's scan holds others (a region no city left names)
+        force_join_type=(
+            JoinType.LEFT_OUTER
+            if any(c.derivation == Derivation.ROOT for c in looked_up)
+            else None
+        ),
         grain=parent.resolve().grain,
     )
 

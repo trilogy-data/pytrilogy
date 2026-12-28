@@ -5,6 +5,7 @@ into a sibling, and a pure projection elided into its parent."""
 from collections.abc import (
     Iterable,
     Mapping,
+    Sequence,
 )
 from dataclasses import dataclass
 
@@ -319,13 +320,15 @@ def _computed_on(b: StrategyNode, a: StrategyNode) -> bool:
 
 def _fold_into_own_projection(
     parents: list[StrategyNode],
-    reads: Mapping[int, frozenset[str]],
-    absorbed: dict[int, list[StrategyNode]] | None = None,
+    reads: Sequence[frozenset[str]],
+    absorbed: dict[int, list[StrategyNode]],
 ) -> list[StrategyNode]:
     """Keep one of two parents reading the same rows: a projection or window
     takes the columns of the relation it reads (`height` beside
     `lag(height)`, both off one join), and a relation the columns a projection
-    of its own scan holds (`tag as label` beside `tree_form`)."""
+    of its own scan holds (`tag as label` beside `tree_form`). Run once each
+    parent carries its planned keys: the survivor pairs on both's."""
+    regions = {id(p): read for p, read in zip(parents, reads, strict=True)}
     dropped: set[int] = set()
     # a relation gathers its projections before a window takes it over
     for keeps_relation in (True, False):
@@ -333,7 +336,7 @@ def _fold_into_own_projection(
             if id(b) in dropped or not _projects_every_row(b):
                 continue
             for a in parents:
-                if a is b or id(a) in dropped or reads[id(a)] != reads[id(b)]:
+                if a is b or id(a) in dropped or regions[id(a)] != regions[id(b)]:
                     continue
                 if not (
                     _computed_on(b, a) if keeps_relation else _reads_own_rows(b, a)
@@ -341,8 +344,9 @@ def _fold_into_own_projection(
                     continue
                 kept, gone = (a, b) if keeps_relation else (b, a)
                 dropped.add(id(gone))
-                if absorbed is not None:
-                    absorbed.setdefault(id(kept), []).append(gone)
+                absorbed.setdefault(id(kept), []).extend(
+                    [gone, *absorbed.get(id(gone), [])]
+                )
                 break
     return [p for p in parents if id(p) not in dropped]
 
@@ -395,8 +399,7 @@ def _fold_passthrough_parents(
             dropped.add(id(a))
             if absorbed is not None:
                 absorbed.setdefault(id(b), []).append(a)
-    kept = [p for p in parents if id(p) not in dropped]
-    return _fold_into_own_projection(kept, reads, absorbed)
+    return [p for p in parents if id(p) not in dropped]
 
 
 def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
