@@ -142,6 +142,21 @@ def _pinned_by_host(host: str, ctx: _InputPass) -> set[str]:
     return pinned
 
 
+def _held_for_the_gate(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
+    """Columns the WHERE `gid` applies put on the rows it groups, one value to
+    each group: read back off a scan, each costs a join
+    (`tree_form` beside a count by `species` under `sum(x) by tree_form = 2`)."""
+    if fact.derivation not in GROUPING_DERIVATIONS or not fact.grain:
+        return set()
+    gate = {
+        address
+        for atom in ctx.attrs[gid].condition_atoms
+        for arg in atom.row_arguments
+        for address in (arg.address, *arg.grain.components)
+    }
+    return gate & strict_fd_closure(ctx.demand.environment, fact.grain)
+
+
 def _split_null_group_changes_values(gid: str, ctx: _InputPass) -> bool:
     """Inside a rowset its grain fixes its columns; on the joined rows they
     can vary only across the rows that rowset pads, which hold NULL for each
@@ -330,6 +345,7 @@ def _final_outputs(
     mand = _offered_to_final(cap_gid & ctx.mandatory_alias_addresses, fact, environment)
     mand |= _held_off_joined_rows(gid, ctx)
     mand |= _rowset_columns_fixed_here(gid, ctx)
+    mand |= _held_for_the_gate(gid, fact, ctx) & cap_gid & ctx.mandatory_alias_addresses
     for desc in nx.descendants(ctx.lineage_sub, gid):
         if facts[desc].derivation in GROUPING_DERIVATIONS:
             mand -= ctx.io.outputs[desc]
@@ -409,11 +425,34 @@ def _sibling_grain_outputs(
         # `csk, year`). Without the axis the merge cross-joins
         # every dimension row onto every fact row.
         sibling_fact = ctx.facts[sibling]
+        if _pairs_on_coarser_grain(gid, sibling, fact, ctx):
+            outs |= sibling_fact.grain
+            continue
         if sibling_fact.grain == fact.grain or (
             fact.grain < sibling_fact.grain and fact.grain <= ctx.io.capability[sibling]
         ):
             outs |= fact.grain & ctx.io.capability[gid]
             break
+
+
+def _pairs_on_coarser_grain(
+    gid: str, sibling: str, fact: GroupFacts, ctx: _InputPass
+) -> bool:
+    """A grouping pairs with a coarser one through that one's keys
+    (`count(tree_id)` by `tree_id` beside `count(tag) by city`), which the
+    rows both group already hold."""
+    coarser = ctx.facts[sibling]
+    rows, sibling_rows = (
+        set(row_parents(ctx.group_graph, ctx.group_edges, g)) for g in (gid, sibling)
+    )
+    return (
+        rows == sibling_rows
+        and fact.derivation in GROUPING_DERIVATIONS
+        and coarser.derivation in GROUPING_DERIVATIONS
+        and bool(coarser.grain)
+        and not coarser.grain <= fact.grain
+        and coarser.grain <= ctx.io.capability[gid]
+    )
 
 
 def _cross_stream_outputs(

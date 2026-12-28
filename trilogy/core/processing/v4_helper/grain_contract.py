@@ -242,7 +242,9 @@ def _satisfy_parent_projection_contract(
         )
         if decision is not None and kept:
             decision = _keeping(decision, kept[idx], parent, environment)
-        if decision is None:
+        if decision is None or (
+            decision.regroup and _distinct_already(parent, decision.concepts)
+        ):
             projected.append(parent)
         elif decision.regroup:
             projected.append(
@@ -260,6 +262,14 @@ def _satisfy_parent_projection_contract(
                 )
             )
     return projected
+
+
+def _distinct_already(parent: StrategyNode, concepts: list[BuildConcept]) -> bool:
+    """Grouping `parent` to `concepts` keeps every row: they hold its grain.
+    The group would name its rows as another relation's, which no later merge
+    of the same rows recognizes."""
+    grain = _resolved_grain(parent)
+    return bool(grain) and grain <= {c.address for c in concepts}
 
 
 @dataclass(frozen=True)
@@ -561,8 +571,12 @@ def _grain_wrap(
     environment: BuildEnvironment,
 ) -> StrategyNode:
     """`parent_node` aggregated to one bucket's grain; itself when already
-    there or when it cannot supply the bucket."""
-    if grain_comps == parent_grain_components or not grain_comps:
+    there, when it is one row, or when it cannot supply the bucket."""
+    if (
+        grain_comps == parent_grain_components
+        or not grain_comps
+        or _single_row_node(parent_node)
+    ):
         return parent_node
     if not grain_comps <= parent_outputs:
         return parent_node

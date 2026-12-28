@@ -3,6 +3,7 @@ row-preserving sibling that renders it, a constant-only parent folded
 into a sibling, and a pure projection elided into its parent."""
 
 from collections.abc import (
+    Iterable,
     Mapping,
 )
 from dataclasses import dataclass
@@ -15,15 +16,19 @@ from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing.nodes import (
     FilterNode,
+    GroupNode,
     MergeNode,
     SelectNode,
     StrategyNode,
+    WindowNode,
 )
 from trilogy.core.processing.nodes.base_node import (
     get_all_parent_partial,
 )
 from trilogy.utility import UniqueList
 
+from .network_nulls import null_sensitive
+from .planned_key_widening import _widen_scan_chain
 from .projection import (
     parent_output_addresses,
     renders_at,
@@ -258,6 +263,90 @@ def _folds_into(
     return id(a) not in coalesced_merges and _host_renders(host, a)
 
 
+def _projects_every_row(b: StrategyNode) -> bool:
+    """A step over one parent holding each of its rows: a projection, a window,
+    or a grouping by the key its rows already stand at."""
+    if (
+        len(b.parents) != 1
+        or b.conditions is not None
+        or b.limit is not None
+        or b.existence_concepts
+    ):
+        return False
+    if isinstance(b, GroupNode):
+        grain = b.parents[0].resolve().grain.components
+        return bool(grain) and grain <= {o.address for o in b.output_concepts}
+    return isinstance(b, (SelectNode, WindowNode)) and not b.force_group
+
+
+def _carries(node: StrategyNode, concepts: Iterable[BuildConcept]) -> bool:
+    held = {o.address for o in node.usable_outputs}
+    return all(
+        c.address in held
+        or c.derivation == Derivation.CONSTANT
+        or _widen_scan_chain(node, c)
+        for c in concepts
+    )
+
+
+def _reads_own_rows(b: StrategyNode, a: StrategyNode) -> bool:
+    """`b` is moved onto `a`, the relation it already reads, and takes its
+    columns."""
+    if not _same_relation(b.parents[0], a) or not _carries(a, b.input_concepts):
+        return False
+    b.parents = [a]
+    widen_projection(
+        b,
+        a.usable_outputs,
+        input_candidates=a.usable_outputs,
+        available_addresses={o.address for o in a.usable_outputs},
+    )
+    return True
+
+
+def _computed_on(b: StrategyNode, a: StrategyNode) -> bool:
+    """`a` joins the relation the plain projection `b` reads, at its grain, and
+    takes `b`'s columns: read off a padded row they could take a value there
+    `b` never gave."""
+    return (
+        isinstance(b, SelectNode)
+        and _derives_from(a, b.parents[0])
+        and a.resolve().grain == b.resolve().grain
+        and not any(null_sensitive(o) for o in b.output_concepts)
+        and _carries(a, b.output_concepts)
+    )
+
+
+def _fold_into_own_projection(
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    absorbed: dict[int, list[StrategyNode]] | None = None,
+) -> list[StrategyNode]:
+    """Keep one of two parents reading the same rows: a projection or window
+    takes the columns of the relation it reads (`height` beside
+    `lag(height)`, both off one join), and a relation the columns a projection
+    of its own scan holds (`tag as label` beside `tree_form`)."""
+    dropped: set[int] = set()
+    # a relation gathers its projections before a window takes it over
+    for keeps_relation in (True, False):
+        for b in parents:
+            if id(b) in dropped or not _projects_every_row(b):
+                continue
+            for a in parents:
+                if a is b or id(a) in dropped or reads[id(a)] != reads[id(b)]:
+                    continue
+                if not (
+                    _computed_on(b, a) if keeps_relation else _reads_own_rows(b, a)
+                ):
+                    continue
+                kept, gone = (a, b) if keeps_relation else (b, a)
+                dropped.add(id(gone))
+                if absorbed is not None:
+                    absorbed.setdefault(id(kept), []).append(gone)
+                break
+    return [p for p in parents if id(p) not in dropped]
+
+
 def _fold_passthrough_parents(
     parents: list[StrategyNode],
     reads: Mapping[int, frozenset[str]],
@@ -306,7 +395,8 @@ def _fold_passthrough_parents(
             dropped.add(id(a))
             if absorbed is not None:
                 absorbed.setdefault(id(b), []).append(a)
-    return [p for p in parents if id(p) not in dropped]
+    kept = [p for p in parents if id(p) not in dropped]
+    return _fold_into_own_projection(kept, reads, absorbed)
 
 
 def _elide_single_parent_passthrough(node: StrategyNode) -> StrategyNode:
