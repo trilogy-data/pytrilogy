@@ -91,6 +91,14 @@ query '''select 1 as fun, 2 as gone''';
             [("a1", "x", 3), ("a2", "y", 4), ("a3", "x", 5)],
             id="a_join_takes_the_columns_projected_off_its_scan",
         ),
+        pytest.param(
+            """select tree_id, sum(height) by city, tree_form as v
+            where max(height) by species - sum(height) by city, tree_form < 0
+            having count(tree_id) by species >= 2;""",
+            7,
+            [("a1", 12), ("a2", 12)],
+            id="a_total_pairs_on_the_key_the_rows_determine",
+        ),
     ],
 )
 def test_held_rows_are_not_joined_back(
