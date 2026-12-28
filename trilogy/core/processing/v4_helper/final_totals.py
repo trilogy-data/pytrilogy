@@ -93,6 +93,8 @@ def beside_totals(
 ) -> StrategyNode:
     if len(totals) == 1 and not rows:
         return totals[0]
+    if rows and environment.rows_only:
+        return join_onto(rows[0], rows[1:], totals, outputs, environment)
     return join_onto(totals[0], rows, totals[1:], outputs, environment)
 
 
@@ -123,8 +125,13 @@ def join_onto(
 ) -> StrategyNode:
     """`base`'s row, the one-row values beside it and the rows, each NULL where
     it has none; `full` where `base` may have no row either."""
-    padded = [(p, JoinType.FULL if full else JoinType.LEFT_OUTER) for p in rows]
-    left = [(p, JoinType.LEFT_OUTER) for p in beside]
+    outer = JoinType.LEFT_OUTER
+    padded = [(p, JoinType.FULL if full else outer) for p in rows]
+    left = [
+        # a build writes a total it can never lack as never NULL
+        (p, JoinType.INNER if environment.rows_only and _one_row(p) else outer)
+        for p in beside
+    ]
     joined = [*padded, *left] if full else [*left, *padded]
     parents = [base, *(p for p, _ in joined)]
     own = _apart(base, parents[1:])
@@ -144,7 +151,12 @@ def join_onto(
             [c for p in parents for c in p.partial_concepts], "address"
         ),
         nullable_concepts=unique(
-            [c for p in parents[0 if full else 1 :] for c in p.usable_outputs],
+            [
+                c
+                for p in ([base] if full else [])
+                + [p for p, how in joined if how is not JoinType.INNER]
+                for c in p.usable_outputs
+            ],
             "address",
         ),
         preserve_parents=True,

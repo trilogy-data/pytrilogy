@@ -10,6 +10,9 @@ aggregates and nothing above the join can drop the row but the HAVING:
 - a scalar or a constant with no total: joined to the condition set, so it is
   shown exactly where the WHERE kept a row.
 
+A build (`rows_only`) writes the select's rows alone: the one-row values are
+joined onto them, so where there are none it writes none.
+
 The optimizer drops the constant where a side always has its row
 (`drop_constant_base`).
 """
@@ -422,6 +425,17 @@ def _search_sides(
         if info.strategy_node is None:
             return info
         rows = [info.strategy_node]
+    if sides.rows and search.environment.rows_only:
+        return BuildInfo(
+            strategy_node=join_onto(
+                rows[0],
+                [],
+                [*totals, *beside],
+                outputs,
+                search.environment,
+                search.depth,
+            )
+        )
     if beside and not sides.totals and sides.kept is None:
         # neither side surely has a row
         return BuildInfo(
