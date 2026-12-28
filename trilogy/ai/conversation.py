@@ -11,6 +11,7 @@ from trilogy.ai.prompts import (
     create_query_request_options,
 )
 from trilogy.ai.providers.base import LLMProvider, ProviderError
+from trilogy.constants import agent_parsing
 from trilogy.core.exceptions import (
     InvalidSyntaxException,
     NoDatasourceException,
@@ -86,7 +87,7 @@ class Conversation:
     ) -> tuple[str, str | None]:
         normalized = self._normalize_query(query)
         try:
-            _, raw = environment.parse(normalized)
+            _, raw = environment.parse(normalized, parse_config=agent_parsing())
             process_query(statement=raw[-1], environment=environment)
             return (
                 "The query is syntactically valid and resolves against the environment.",

@@ -152,6 +152,33 @@ def test_a_padded_key_is_refused_beside_a_total():
 
 
 @pytest.mark.parametrize(
+    "target",
+    [
+        (
+            "datasource o (z: z, total: total) grain (z) address out_t"
+            " where z is not null; persist o where x > 1000;"
+        ),
+        (
+            "persist o into out_t from where x > 1000 select z, total"
+            " having z is not null;"
+        ),
+    ],
+    ids=["datasource where", "select having"],
+)
+def test_the_filters_the_refusal_names_build_no_row(target):
+    assert _build("(1, 10, 5)", target) == []
+
+
+def test_the_refusal_says_the_selects_where_does_not_help():
+    with pytest.raises(DatasourceAssertionError, match="own `where` keeps the padded"):
+        _build(
+            "(1, 10, 5)",
+            "persist o into out_t from where x > 1000 and z is not null"
+            " select z, total;",
+        )
+
+
+@pytest.mark.parametrize(
     "rows, expected", [("where false", [(0,)]), ("", [(1,)])], ids=["empty", "rows"]
 )
 def test_refresh_of_a_global_count_writes_its_one_row(

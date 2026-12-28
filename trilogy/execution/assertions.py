@@ -513,7 +513,8 @@ def check_grain_keys(
     own is a value the model may hold (a tree with no planting year), and so is
     a NULL group of rows the select kept (`_selects_keys`). Refused,
     never filtered, so the select keeps its meaning; a model that means to drop
-    such a row says so (`where tree_id is not null`)."""
+    such a row says so: a `where tree_id is not null` on the datasource, or a
+    `having` on the select, whose own WHERE keeps the padded row."""
     keys = [_render(ConceptRef(address=a)) for a in sorted(datasource.grain.components)]
     if not keys:
         return
@@ -530,8 +531,10 @@ def check_grain_keys(
             [
                 (
                     f"a row is NULL on every grain key ({', '.join(keys)}): a value "
-                    "selected beside empty rows padded it. Filter the key "
-                    f"(`where {keys[0]} is not null`) to build no row there."
+                    "selected beside empty rows padded it. To build no row there, "
+                    f"add `where {keys[0]} is not null` to the datasource or "
+                    f"`having {keys[0]} is not null` to the select; the select's "
+                    "own `where` keeps the padded row."
                 )
             ],
         )

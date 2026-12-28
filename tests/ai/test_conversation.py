@@ -226,3 +226,23 @@ def test_generate_query_raises_after_attempt_limit():
         )
 
     assert provider.call_count == 2
+
+
+def test_generate_query_refuses_a_count_of_a_constant():
+    environment, _ = Environment(working_path=env_path).parse("""import flight;""")
+    provider = ScriptedProvider(
+        responses=[
+            make_response(
+                make_tool_call(TRILOGY_QUERY_TOOL.name, "select count(1) as n")
+            ),
+            make_response(make_tool_call(TRILOGY_QUERY_TOOL.name, VALID_QUERY)),
+        ]
+    )
+
+    conversation = Conversation.create(provider=provider)
+    response = conversation.generate_query(
+        user_input="number of flights", environment=environment
+    )
+
+    assert response == f"{VALID_QUERY};"
+    assert any("does not identify rows" in m for m in user_messages(conversation))

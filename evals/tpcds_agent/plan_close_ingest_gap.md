@@ -151,7 +151,7 @@ shapes because it lacks the pre-solved models):
     Side finding from the control leg (r04 fail): apparent "pinned aggregate in
     WHERE doesn't filter". PROBED 2026-08-15, verdict NOT-A-BUG
     (bug_where_pinned_aggregate_ignored.md): the pin is honored; WHERE gates on the
-    POPULATION-scope value by design (where_scope_normalization.py), and the
+    POPULATION-scope value by design (`WHERE_SCOPE_SALT`, cross_row.py), and the
     population count made the predicate vacuously true. The WHERE form (233) matched
     official TPC-DS q16; the agent's inline-`?` rewrite (178) regressed a correct
     answer. Real follow-ups: (a) planner crash `select k, count(x ? pinned_agg > n)
