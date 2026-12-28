@@ -138,7 +138,7 @@ class Join(Generic[NodeT]):
     # (`join_rows.narrow_covered_joins`)
     covers: frozenset[tuple[str, str]] = frozenset()
     # planning only: a keyless outer join stated for the row it keeps where the
-    # other side has none (a total beside no rows, `spine._joined`)
+    # other side has none (a total beside no rows, `final_totals.join_onto`)
     keeps_row: bool = False
 
     def __post_init__(self):

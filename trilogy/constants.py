@@ -1,7 +1,7 @@
 import os
 import random
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from logging import getLogger
 from typing import Any
@@ -211,3 +211,10 @@ class Config:
 CONFIG = Config()
 
 CONFIG.set_random_seed(42)
+
+
+def agent_parsing() -> Parsing:
+    """The settings for a query an agent wrote, whatever mode the process runs in."""
+    if CONFIG.parsing.reject_constant_count is None:
+        return replace(CONFIG.parsing, reject_constant_count=True)
+    return CONFIG.parsing
