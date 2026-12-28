@@ -6,7 +6,10 @@ from trilogy.core.enums import Derivation, Granularity
 from trilogy.core.exceptions import DisconnectedConceptsException
 from trilogy.core.models.build.condition_null_proofs import padding_disjuncts
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.processing.discovery_utility import _output_is_rootless
+from trilogy.core.processing.discovery_utility import (
+    _output_is_rootless,
+    tests_stored_scalars,
+)
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 
 from .constants import DepthLabel, EdgeKind
@@ -17,6 +20,7 @@ from .placement_base import (
     _EMITS_GROUP_BY,
     ConditionPlacement,
     PlacementReason,
+    _is_global,
     _PlacementScope,
     _producer_groups,
 )
@@ -118,6 +122,26 @@ def _row_ancestors(gid: str, scope: _PlacementScope) -> set[str]:
     return nx.ancestors(rows, gid)
 
 
+def _gated_totals(
+    atom: BoolExpr, candidates: list[str], scope: _PlacementScope
+) -> list[str]:
+    """The totals that read a gate of one-row values, where they are all that is
+    shown: each is one row whatever the gate keeps, so it aggregates none."""
+    if not tests_stored_scalars(atom):
+        return []
+    totals = {
+        reader
+        for gid in candidates
+        for reader in {gid, *scope.group_graph.successors(gid)} & scope.main_lineage
+        if reader in scope.buckets
+        and scope.buckets[reader].derivation == Derivation.AGGREGATE
+        and _is_global(scope.buckets[reader])
+    }
+    held = {m for gid in totals for m in scope.buckets[gid].primary_members}
+    shown = {c.address for c in scope.mandatory_list}
+    return sorted(totals) if shown <= held else []
+
+
 def _disconnected_gate(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -137,6 +161,10 @@ def _disconnected_gate(
     # a 0/1-row EXISTS gate). Restricted to rootless outputs: a disconnected
     # filter beside a real datasource output is a missing join and already
     # raised at the connectivity pre-gate, so it never reaches here.
+    if totals := _gated_totals(atom, candidates, scope):
+        return [
+            ConditionPlacement(atom, tuple(totals), PlacementReason.DISCONNECTED_GATE)
+        ]
     if (
         mandatory_list
         and candidates

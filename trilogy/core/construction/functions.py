@@ -484,7 +484,10 @@ def comparison_to_concept(
             metadata=fmetadata,
             derivation=Derivation.BASIC,
             granularity=(
-                Granularity.MULTI_ROW if concrete_args else Granularity.SINGLE_ROW
+                Granularity.SINGLE_ROW
+                if (grain.abstract and lineage_has_inline_aggregate(parent))
+                or all(x.granularity == Granularity.SINGLE_ROW for x in concrete_args)
+                else Granularity.MULTI_ROW
             ),
         )
         return r

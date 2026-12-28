@@ -8,6 +8,7 @@ from dataclasses import replace as dc_replace
 
 from trilogy.constants import MagicConstants, logger
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
@@ -52,6 +53,7 @@ from .edges import (
     feeds_existence,
 )
 from .existence_wiring import _wire_existence
+from .extent_ownership import aggregates_nothing_on
 from .group_merge import _merge_parents
 from .group_parents import _group_inputs, _shaped_parents
 from .group_parts import (
@@ -168,6 +170,7 @@ def _group_span_scope(
     attrs: dict[str, GroupAttrs],
     parent_reads: frozenset[str],
     group_graph: nx.DiGraph,
+    environment: BuildEnvironment,
 ) -> SpanScope:
     """The scope a group builds under. A region domain is the FINAL's own
     rows and reads every holder, as its every reader sees it there; any other
@@ -179,14 +182,74 @@ def _group_span_scope(
     if group.extent_spans:
         return scope
     own = ownership.holders.get(gid, frozenset())
+    valued = _valued_spans(scope, group, environment)
+    # a total's one row joins none on a span: no other group makes its rows
+    held_spans = frozenset[str]() if _is_total_group(group) else ownership.held_spans
     return dc_replace(
         scope,
-        held=scope.held | (ownership.held_spans - own - parent_reads),
-        reads=(ownership.held_spans & parent_reads),
-        unextended=scope.unextended
+        held=scope.held | (held_spans - own - parent_reads - valued),
+        reads=held_spans & parent_reads,
+        unextended=_unextended(scope, attrs, gid, group_graph, valued)
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
+        totalled=scope.totalled | valued,
     )
+
+
+def _is_total_group(group: GroupAttrs) -> bool:
+    return group.derivation == Derivation.AGGREGATE and group.grain_components <= {
+        ALL_ROWS_ADDRESS
+    }
+
+
+def _unextended(
+    scope: SpanScope,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    group_graph: nx.DiGraph,
+    valued: frozenset[str],
+) -> frozenset[str]:
+    """The statement's, less what a total counts for a group only totals read.
+    One the rows read too stays theirs, and the total reads a slice of its own
+    (`group_parent_slices._counted_spans`)."""
+    if not scope.totalled:
+        return scope.unextended
+    if _feeds_rows(gid, attrs, group_graph):
+        return scope.unextended - (scope.totalled & valued)
+    return scope.unextended - scope.totalled
+
+
+def _valued_spans(
+    scope: SpanScope, group: GroupAttrs, environment: BuildEnvironment
+) -> frozenset[str]:
+    """The spans whose missing members a WHERE's aggregate has a value for:
+    `sum(coalesce(x, 9)) by city` is 9 for the city with no trees, not the 0
+    or NULL its absence reads as. The rows join it on that key, so a member
+    they lack adds none."""
+    if not group.is_condition or group.derivation != Derivation.AGGREGATE:
+        return frozenset()
+    tested = [
+        concept
+        for member in group.primary_members
+        if (concept := environment.concepts.get(member)) is not None
+    ]
+    return frozenset().union(
+        *(
+            region.spans
+            for region in scope.keyspace.live_regions
+            for concept in tested
+            if region.has_own_rows
+            and not aggregates_nothing_on(concept, region, scope.keyspace, environment)
+        )
+    )
+
+
+def _feeds_rows(
+    gid: str, attrs: dict[str, GroupAttrs], group_graph: nx.DiGraph
+) -> bool:
+    if gid == FINAL_NODE_ID or _is_total_group(attrs[gid]):
+        return gid == FINAL_NODE_ID
+    return any(_feeds_rows(g, attrs, group_graph) for g in group_graph.successors(gid))
 
 
 def _lookup_spans(
@@ -591,6 +654,48 @@ def _finished_group_node(
     return node
 
 
+def _own_merge(
+    parents: list[StrategyNode], parent_builds: list[ParentBuild]
+) -> MergeNode | None:
+    """The merge a group built of its parents, which no other group reads."""
+    if len(parents) != 1 or any(parents[0] is b.node for b in parent_builds):
+        return None
+    return parents[0] if isinstance(parents[0], MergeNode) else None
+
+
+def _keep_rejected_rows(
+    parents: list[StrategyNode], parent_builds: list[ParentBuild]
+) -> None:
+    """The rows a scalar hands FINAL past the filter its aggregates apply."""
+    merge = _own_merge(parents, parent_builds)
+    if merge is not None:
+        merge.force_join_type = JoinType.LEFT_OUTER
+        merge.rebuild_cache()
+
+
+def _filtered_on_merge(
+    condition: BuildWhereClause | None,
+    parents: list[StrategyNode],
+    parent_builds: list[ParentBuild],
+) -> BuildWhereClause | None:
+    """Apply a scalar's own filter on the merge of its parents, whose joins read
+    it: the rows it rejects pair with none of an aggregate over the rows it
+    keeps. Returns what is left to apply."""
+    merge = _own_merge(parents, parent_builds)
+    if (
+        condition is None
+        or merge is None
+        or merge.conditions is not None
+        or has_existence_args(condition.conditional)
+        or not {c.address for c in condition_row_args(condition)}
+        <= {c.address for c in merge.usable_outputs}
+    ):
+        return condition
+    merge.conditions = condition.conditional
+    merge.rebuild_cache()
+    return None
+
+
 def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     """Build one group of the plan with explicit parent nodes, under the
     group's span scope. None when it builds nothing (`ctx.unbuilt` says what
@@ -653,6 +758,10 @@ def _build_group(gid: str, ctx: _GroupBuild) -> StrategyNode | None:
     outputs, parents, condition, at_grain = _shaped_parents(
         inputs, ctx, outputs, parents
     )
+    if derivation == Derivation.BASIC:
+        condition = _filtered_on_merge(condition, parents, inputs.parent_builds)
+        if ctx.attrs[gid].keeps_rejected_rows:
+            _keep_rejected_rows(parents, inputs.parent_builds)
     node = _generated_group_node(
         inputs, ctx, outputs, parents, condition, at_grain, element_filters
     )
@@ -696,6 +805,7 @@ def _build_groups(
                 attrs,
                 _parent_reads(group_graph, built, gid),
                 group_graph,
+                ctx.environment,
             ),
         ):
             node = _build_group(gid, ctx)

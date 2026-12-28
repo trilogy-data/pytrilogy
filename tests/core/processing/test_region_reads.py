@@ -9,6 +9,7 @@ from trilogy.core.processing.v4_helper import region_reads
 
 QUERY = """select customer_id,
     sum(cast(delivery_date is null as int)) as n_undelivered,
+    sum(len(concat('n', cast(amount as string)))) as width,
     sum(amount) as total,
     count(order_id) by * as n_orders,
     count(customer_id) by * as n_customers;"""
@@ -24,8 +25,10 @@ def planned():
 @pytest.mark.parametrize(
     "address, expected",
     [
-        # IS NULL answers true on a padded row, where no row at all is NULL
-        ("local.n_undelivered", True),
+        # concat() skips the NULL a padded row holds
+        ("local.width", True),
+        # a null test is pinned to the aggregate's keys: a concept, not inline
+        ("local.n_undelivered", False),
         # a plain concept argument is NULL on the padding
         ("local.total", False),
         ("local.customer_id", False),

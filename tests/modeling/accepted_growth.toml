@@ -60,3 +60,6 @@ reason = "A window is no longer re-derived inline in a FINAL sibling over anothe
 
 ["tpc_ds_duckdb/zquery68.log"]
 reason = "Rowset FDs reach the planner: the customer scan takes a semi-join pushdown from the ticket rowset, a longer plan that reads fewer customer rows"
+
+["tpc_ds_duckdb/zquery44.log"]
+reason = "Same CTEs and joins: a value the WHERE tests has its own name (`_wscope`), so the per-item average is written for the test and for the rank, and the generated CTE names are longer (#1369)"

@@ -69,11 +69,13 @@ class FunctionFactory:
         self,
         environment: Environment | None = None,
         type_lookup: Callable[[str], CustomType | None] | None = None,
+        reject_constant_count: bool = False,
     ):
         # type_lookup lets parse-time callers resolve custom types staged in
         # the current document but not yet committed to environment.data_types.
         self.environment = environment
         self.type_lookup = type_lookup
+        self.reject_constant_count = reject_constant_count
 
     def _resolve_type(self, name: str) -> CustomType | None:
         if self.type_lookup is not None:
@@ -120,7 +122,8 @@ class FunctionFactory:
         if read is not None:
             return self._read_text(full_args[0], read, meta)
         if (
-            operator == FunctionType.COUNT
+            self.reject_constant_count
+            and operator == FunctionType.COUNT
             and full_args
             and self.environment is not None
             and _is_constant_count_argument(full_args[0], self.environment)

@@ -18,7 +18,7 @@ from .edges import EdgeMap
 from .existence_wiring import _CleanFeederCache
 from .extent_ownership import takes_a_value_on_padding
 from .group_graph_base import read_row_parents
-from .group_parent_slices import _parent_for_consumer, _ParentReads
+from .group_parent_slices import _counted_spans, _parent_for_consumer, _ParentReads
 from .group_parts import ParentBuild, RootRequest
 from .history import V4History
 from .models import GroupAttrs
@@ -195,6 +195,19 @@ def _covers(
     )
 
 
+def _counts_its_own_rows(reads: _ParentReads, pgid: str, node: StrategyNode) -> bool:
+    """A total reads `pgid` for members the select's rows leave out: a WHERE's
+    aggregate by the same key holds the column and not those members."""
+    return bool(
+        reads.slices_roots
+        and _counted_spans(
+            reads.root_requests.get(pgid),
+            _provides(reads, pgid, node),
+            reads.environment.span_scope,
+        )
+    )
+
+
 def _covered_by_descendant(
     reads: _ParentReads,
     gid: str,
@@ -303,5 +316,6 @@ def _parent_nodes_for(
     return [
         ParentBuild(pgid, _parent_for_consumer(reads, pgid, node))
         for pgid, node in candidates
-        if not _covered_by_descendant(reads, gid, pgid, node, candidates)
+        if _counts_its_own_rows(reads, pgid, node)
+        or not _covered_by_descendant(reads, gid, pgid, node, candidates)
     ]

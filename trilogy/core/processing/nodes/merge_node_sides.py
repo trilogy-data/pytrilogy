@@ -9,6 +9,7 @@ from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.models.execute.datasource import QueryDatasource
+from trilogy.core.processing.group_required import feeds_only_existence
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.join_sides import held_region_spans
 from trilogy.core.processing.nodes.base_node import NodeJoin, StrategyNode
@@ -25,9 +26,13 @@ def _limited(source: QueryDatasource) -> bool:
 
 
 def _has_applied_condition(source: QueryDatasource | BuildDatasource) -> bool:
+    """Whether a condition dropped some of its rows. One under a set it only
+    tests membership in restricts the set, and is not wired until late."""
     if isinstance(source, QueryDatasource):
         return bool(source.condition) or any(
-            _has_applied_condition(parent) for parent in source.datasources
+            _has_applied_condition(parent)
+            for parent in source.datasources
+            if not feeds_only_existence(parent, source)
         )
     # a `complete where` binding holds only the rows its clause selects
     return bool(source.where or source.non_partial_for)
@@ -312,7 +317,9 @@ class MergeNodeSides(MergeNodeJoins):
         # never good enough for the unified axis. Both skip the short-circuits.
         can_drop_merge = self.force_group is not True and not self.preserve_parents
         dropped = (
-            self._dropped_merge(merged, final_datasets) if can_drop_merge else None
+            self._dropped_merge(merged, list(joined_sources.values()))
+            if can_drop_merge
+            else None
         )
         if dropped is not None:
             return dropped
@@ -331,16 +338,18 @@ class MergeNodeSides(MergeNodeJoins):
         dict[str, QueryDatasource], dict[str, frozenset[str] | None], _SourceKeys
     ]:
         """Parents by source identifier, the planned groups each holds (None
-        for rows no planned group's) and which are lookups, rows or gates."""
+        for rows no planned group's) and which are lookups, rows or gates. A
+        source read for its own rows too (`sum(sum(x) by k) by *` under a WHERE
+        testing `sum(x) by k`) is no gate."""
         merged: dict[str, QueryDatasource] = {}
         held: dict[str, frozenset[str] | None] = {}
         keys = _SourceKeys()
+        read_for_rows: set[str] = set()
         for parent, source in zip(self.parents, parent_sources):
             elsewhere = _supplied_elsewhere(source, parent_sources)
             key = source.identifier
             (keys.lookups if id(parent) in self.lookups else keys.rows).add(key)
-            if id(parent) in self.gates:
-                keys.gates.add(key)
+            (keys.gates if id(parent) in self.gates else read_for_rows).add(key)
             held[key] = _held_groups(
                 held.get(key, frozenset()),
                 parent,
@@ -354,14 +363,16 @@ class MergeNodeSides(MergeNodeJoins):
                 merged[key] = merged[key] + source
             else:
                 merged[key] = source
+        keys.gates -= read_for_rows
         return merged, held, keys
 
     def _dropped_merge(
         self,
         merged: dict[str, QueryDatasource],
-        final_datasets: list[QueryDatasource],
+        row_sources: list[QueryDatasource],
     ) -> QueryDatasource | None:
-        """A parent that already answers this merge, which then drops."""
+        """A parent that already answers this merge, which then drops. A set's
+        filter restricts none of its rows."""
         if len(merged.keys()) == 1:
             final: QueryDatasource = next(iter(merged.values()))
             if (
@@ -377,10 +388,10 @@ class MergeNodeSides(MergeNodeJoins):
                 final.ordering = self.ordering
                 return final
 
-        for dataset in final_datasets:
+        for dataset in sorted(row_sources, key=lambda source: source.identifier):
             if any(
                 other.identifier != dataset.identifier and _has_applied_condition(other)
-                for other in final_datasets
+                for other in row_sources
             ):
                 continue
             withheld = {x.address for x in dataset.partial_concepts}

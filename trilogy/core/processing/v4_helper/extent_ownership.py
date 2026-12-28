@@ -37,6 +37,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_null_proofs import concepts_implied_non_null
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
     BuildFilterItem,
     BuildFunction,
     is_grain_pinned,
@@ -177,6 +178,19 @@ def _null_on_padding(
         null_on_padding(environment.concepts[address], region, keyspace, environment)
         for address in concepts_implied_non_null(value, per_group=True)
         if address in environment.concepts
+    )
+
+
+def aggregates_nothing_on(
+    concept: BuildConcept,
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """An aggregate of a `region` row alone is 0 or NULL, as no row reads."""
+    return isinstance(concept.lineage, BuildAggregateWrapper) and all(
+        null_on_padding(arg, region, keyspace, environment)
+        for arg in concept.lineage.function.arguments
     )
 
 

@@ -38,8 +38,8 @@ from trilogy.core.processing.v4_helper.history import (
     NestedBuildKey,
     V4History,
 )
+from trilogy.core.processing.v4_node_generators.one_row_select import search_select
 
-from .common import search_parent
 from .condition_sources import resolve_and_inject_condition
 
 
@@ -262,6 +262,7 @@ def _search_body(
     history: V4History,
     depth: int,
     inherited: frozenset[str],
+    arm: bool,
 ) -> StrategyNode | None:
     """Search the select's outputs; the hidden set is lifted after it."""
     # A nested select's own `then where` stages ride its built lineage; thread
@@ -270,15 +271,17 @@ def _search_body(
         built.where_clauses or None if isinstance(built, BuildSelectLineage) else None
     )
     try:
-        return search_parent(
+        return search_select(
+            built,
             body_mandatory(built, env),
-            env,
-            history,
-            graph,
+            history=history,
+            environment=env,
             depth=depth + 1,
+            g=graph,
             conditions=[where] if where else [],
             staged_conditions=staged,
-        )
+            stacked=arm,
+        ).strategy_node
     finally:
         history.nested_exclusions = inherited
 
@@ -373,7 +376,9 @@ def plan_nested_select(
     # HAVING sub-plan too, whose connectivity check must see this select's
     # own outputs.
     try:
-        node = _search_body(built, env, where, graph, history, depth, inherited)
+        # a merge or union arm has no derived concepts
+        arm = exclude_derived is None
+        node = _search_body(built, env, where, graph, history, depth, inherited, arm)
         if node is None:
             logger.info(
                 f"{depth_to_prefix(depth)}{LOGGER_PREFIX} {label} "

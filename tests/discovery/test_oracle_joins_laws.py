@@ -42,6 +42,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     REJECTED,
     THRESHOLDS,
     both,
+    is_total,
     lit,
     same_rows,
 )
@@ -306,6 +307,12 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r)
+    if not group and not kept:
+        groups[()] = []
+    # beside a total, no kept row is one padded row (`padded_survives_beside_total`)
+    padded = not groups and any(is_total(o) for o in outputs)
+    if padded:
+        groups[(None,) * len(group)] = []
     ranks = {
         i: rank_values(t, group, groups)
         for i, t in enumerate(targets)
@@ -316,7 +323,7 @@ def joined_select(rng, column, r_keys, r_names, r_rows, t_keys, t_names, t_rows)
         values = []
         for i, t in enumerate(targets):
             if t[0] == "rank":
-                values.append(ranks[i][key])
+                values.append(None if padded else ranks[i][key])
                 continue
             pool = members
             if t[3] is not None:
@@ -358,6 +365,7 @@ FOUND_SEEDS: list[int] = [
     463,
     1388,
     1672,
+    1730,
     2316,
     2334,
     2493,
@@ -657,6 +665,9 @@ FOUND_SEEDS: list[int] = [
     257759,
     259234,
     259271,
+    # beside an empty population (#1374)
+    965,
+    1807,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

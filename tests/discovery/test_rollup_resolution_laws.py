@@ -257,6 +257,13 @@ def test_having_on_own_grain_aggregate_reads_output(
     )
 
 
+@pytest.mark.parametrize("where", ["v0 > 8", "sum(height) by species > 8"])
+def test_filter_on_the_shown_total_sums_the_summary_once(where: str):
+    _assert_same_answer(
+        f"select species, sum(height) as v0 where {where};", served=True
+    )
+
+
 @pytest.mark.parametrize("name", sorted(NESTED))
 def test_nested_aggregate_rolls_up(name: str):
     _assert_same_answer(NESTED[name], served=True)
@@ -389,9 +396,8 @@ def test_coarse_group_value_filter_reads_summary(grain: str, gate: str, aggregat
 # holding each partial to the node holding its re-sum on the value itself, so a
 # group whose partials differ from their total (`broadleaf` in both cities) or
 # are NULL lost its row. They join on the group key alone
-# (`Rollup.resum_lookup_exact`). A count beside a bare total reads the base
-# rows under a WHERE, as in `MIXED_GRAINS`; without one the total is rolled
-# up from the summary in its own group (`Rollup.total_gate_from_summary`).
+# (`Rollup.resum_lookup_exact`). A bare total beside a count is rolled up
+# from the summary in its own group (`Rollup.total_gate_from_summary`).
 BESIDE_SELECTS = {
     "form": "tree_form",
     "species": "species",
@@ -419,8 +425,7 @@ def test_resum_beside_other_grain_keeps_every_group(
         f"{AGGREGATES[aggregate]}, {BESIDE_VALUES[value]} as w",
         FILTERS[where],
     )
-    served = (value, aggregate) != ("total", "count") or where == "none"
-    _assert_same_answer(query, served=served)
+    _assert_same_answer(query, served=True)
 
 
 # A membership whose key the summary's grain holds widens the scan to that key;
@@ -527,13 +532,15 @@ def test_partial_of_argument_does_not_answer_its_expression():
 
 
 @pytest.mark.parametrize("aggregate", sorted(AGGREGATES))
-def test_empty_summary_grand_total_is_no_row(aggregate: str):
+def test_empty_summary_grand_total_is_its_row_over_nothing(aggregate: str):
+    """`Rollup.grand_total_count`: re-summed off an empty summary, the total
+    is still the select's one row, a count 0 and the rest NULL."""
     model = BASE.replace(TREES, TREES + " limit 0") + SUMMARY.replace(
         "group by all", "group by all limit 0"
     )
     sql, rows = _run(model, f"select {AGGREGATES[aggregate]};")
     assert "tree_summary" in sql, sql
-    assert rows == []
+    assert rows == [(0 if aggregate == "count" else None,)]
 
 
 # `Rollup.avg_of_parts_exact`: a summary storing `sum(height)` and
@@ -625,7 +632,8 @@ def _oracle_rows(
     grains: list[list[str]], aggregate: str, where: str | None
 ) -> list[tuple]:
     """Each grain grouped from the base rows on its own, joined on the coarser
-    grain's columns."""
+    grain's columns; a total beside no rows is one row of NULL keys
+    (`padded_survives_beside_total`)."""
     expression = aggregate.removesuffix(" as v")
     base = (
         f"with base as (select * from ({TREES}) t left join ({ENRICHMENT}) e"
@@ -652,9 +660,12 @@ def _oracle_rows(
     )
     sql = f"{base}, {', '.join(tables)} select {select} from g0{joins}"
     executor = Dialects.DUCK_DB.default_executor()
-    return sorted(
-        (tuple(r) for r in executor.execute_raw_sql(sql).fetchall()), key=repr
-    )
+    rows = [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()]
+    if not rows and not grains[-1]:
+        empty = executor.execute_raw_sql(f"{base} select {expression} from base")
+        value = empty.fetchone()[0]
+        rows = [(*[None] * len(names[0]), *[value] * len(grains))]
+    return sorted(rows, key=repr)
 
 
 def _partial_select(grains: list[list[str]], aggregate: str, where: str | None) -> str:
@@ -733,6 +744,8 @@ MIXED_GRAINS = {
 MIXED_GRAINS_SERVED = {
     "nested_total_beside_inner",
     "share_of_city",
+    "total_count_beside_city_sum",
+    "total_count_beside_form_sum",
     "total_count_by_form",
 }
 

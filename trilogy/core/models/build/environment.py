@@ -152,6 +152,10 @@ class SpanScope:
     # already holding every member (`group_build._lookup_spans`), whoever
     # holds their rows
     unextended: frozenset[str] = frozenset()
+    # the spans whose every member is counted, shown or not: by a total
+    # (`count(city) by *`), or (a group's) by a WHERE's aggregate with a value
+    # on no record (`group_build._valued_spans`)
+    totalled: frozenset[str] = frozenset()
     # holder spans the group reads through a parent it is built from: a merge
     # extends one only where it joins the holder's rows (`merge_node_joins.joined_scope`)
     reads: frozenset[str] = frozenset()
@@ -232,6 +236,9 @@ class BuildEnvironment:
     # plans (a rollup arm, `gen_rollup_select`): the pass is the select's, and
     # every aggregate at its keys computes in it.
     grouping: BuildGroupingSets | None = None
+    # A build's select: its keyed rows alone, no padded row to show a total
+    # beside none. Set by `get_query_node`; a rowset body's own is unset.
+    rows_only: bool = False
     # A delta materialization's baseline (`Factory.build_environment_delta`):
     # its classes carry over while every name matches the baseline's.
     class_baseline: "BuildEnvironment | None" = field(

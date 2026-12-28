@@ -124,7 +124,7 @@ def test_literal_aggregate_under_where_is_gated(select, expected):
     assert [tuple(row) for row in rows] == expected
     query = "where sdate > '2100-01-01'::date select max(5) as m;"
     empty = engine.execute_text(query)[0].fetchall()
-    assert empty == []
+    assert empty == [(None,)]
 
 
 def test_per_island_inline_filter_is_the_working_spelling():

@@ -51,9 +51,6 @@ from trilogy.core.processing.concept_strategies_v4 import (
     V4History,
     append_existence_check,
 )
-from trilogy.core.processing.concept_strategies_v4 import (
-    search_concepts as search_concepts_v4,
-)
 from trilogy.core.processing.consumer_proofs import narrow_for_consumers
 from trilogy.core.processing.disconnected_components import connectivity_map
 from trilogy.core.processing.disconnected_errors import (
@@ -70,6 +67,7 @@ from trilogy.core.processing.node_generators.select_helpers.datasource_injection
 )
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.statement_scope import generate_scope_graph
+from trilogy.core.processing.v4_node_generators.one_row_select import search_select
 from trilogy.core.query_build_caches import (
     _baseline_factory,
     _session_build_caches,
@@ -558,8 +556,9 @@ def _plan_query_node(
     # The WHERE path needs no such step: its condition args already enter the
     # concept graph.
     having_probes = having_presence_probes(build_statement, build_environment)
-    info = search_concepts_v4(
-        mandatory_list=list(build_statement.output_components) + having_probes,
+    info = search_select(
+        build_statement,
+        list(build_statement.output_components) + having_probes,
         history=v4_history,
         environment=build_environment,
         depth=0,
@@ -587,6 +586,7 @@ def get_query_node(
     build_lineage_sink: (
         list[BuildSelectLineage | BuildMultiSelectLineage] | None
     ) = None,
+    rows_only: bool = False,
 ) -> StrategyNode:
     if not statement.output_components:
         raise ValueError(f"Statement has no output components {statement}")
@@ -619,6 +619,7 @@ def get_query_node(
         datasource_build_cache=caches.datasource_build_cache,
         scoped_joins=caches.scoped_joins,
     )
+    build_environment.rows_only = rows_only
     if isinstance(build_statement, BuildSelectLineage):
         build_environment.partial_sources = elect_partials(
             build_statement.output_components,
@@ -654,6 +655,7 @@ def get_query_datasources(
     build_lineage_sink: (
         list[BuildSelectLineage | BuildMultiSelectLineage] | None
     ) = None,
+    rows_only: bool = False,
 ) -> QueryDatasource:
     join_clauses = (
         statement.join_clauses if isinstance(statement, SelectStatement) else []
@@ -666,6 +668,7 @@ def get_query_datasources(
         statement.as_lineage(environment),
         scoped_joins=scoped_joins,
         build_lineage_sink=build_lineage_sink,
+        rows_only=rows_only,
     )
 
     final_qds = ds.resolve()

@@ -31,6 +31,7 @@ from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
 from trilogy.core.processing.aggregate_rollup import pending_rollups
+from trilogy.core.processing.discovery_utility import reads_one_row
 from trilogy.core.processing.null_provenance import (
     NullProvenance,
     provenance,
@@ -484,6 +485,7 @@ def _side_facts(
         ),
         hosts=_hosts_domain(datasource, canon_node, host_canon, nodes.own_partials),
         one_row=bool(keys.concepts) and all(_computes_one_row(c) for c in visible),
+        scalar=bool(keys.concepts) and all(reads_one_row(c) for c in visible),
         arm=_reads_arm(datasource),
         held_spans=_held_spans(datasource, canon_node, held),
         filters=tuple(applied_atoms(datasource)),

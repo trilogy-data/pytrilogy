@@ -30,6 +30,7 @@ from trilogy.core.models.build.functional_dependency import strict_fd_determines
 
 from .concept_graph_aggregates import (
     _constrain_aggregates_by_root_conditions,
+    _feed_scalars_beside_rows,
     _host_outputs_on_row_preserving_aggregates,
 )
 from .concept_graph_alternatives import resolve_alternatives
@@ -165,12 +166,31 @@ def build_concept_graph(
             attrs[n].coarse_rolled = True
     nodes_by_scope_phase = _add_constraint_edges(uses.row_args, walk)
     _constrain_aggregates_by_root_conditions(walk, uses.row_args)
+    _feed_scalars_beside_rows(mandatory_list, walk, conditions)
     _add_existence_edges(uses.existence_pairs, staged_labels, walk)
     _backfill_condition_edges(
         mandatory_list, nodes_by_scope_phase.get(("", True), []), uses, walk
     )
     _stamp_datasource_bindings(walk)
     return graph, attrs, edges
+
+
+def _joined_datasources(
+    datasources: Sequence[BuildDatasource],
+) -> dict[str, frozenset[str]]:
+    """Each datasource's component under joins on shared keys."""
+    joins = nx.Graph()
+    for ds in datasources:
+        joins.add_node(ds.identifier)
+        for out in ds.output_concepts:
+            if out.purpose == Purpose.KEY:
+                joins.add_edge(ds.identifier, f"key~{out.address}")
+    names = {ds.identifier for ds in datasources}
+    return {
+        name: frozenset(component & names)
+        for component in nx.connected_components(joins)
+        for name in component & names
+    }
 
 
 def _stamp_datasource_bindings(walk: _Walk) -> None:
@@ -184,6 +204,7 @@ def _stamp_datasource_bindings(walk: _Walk) -> None:
         columns[ds.identifier] = frozenset(o.address for o in ds.output_concepts)
         for out in ds.output_concepts:
             binding_map[out.address].add(ds.identifier)
+    joined = _joined_datasources(walk.datasources)
     for n in walk.graph.nodes:
         node_attrs = walk.attrs[n]
         bound_concept = walk.environment.concepts.get(node_attrs.address)
@@ -196,4 +217,7 @@ def _stamp_datasource_bindings(walk: _Walk) -> None:
             node_attrs.datasource_bindings = frozenset(bindings)
             node_attrs.datasource_columns = frozenset().union(
                 *(columns[b] for b in bindings)
+            )
+            node_attrs.joined_datasources = frozenset().union(
+                *(joined[b] for b in bindings)
             )

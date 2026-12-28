@@ -1,6 +1,7 @@
 """A group's inputs and outputs: the concepts each group reads and publishes."""
 
 from trilogy.core import graph as nx
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.condition_implication import _pinned_values
 from trilogy.core.models.build.conditions import BoolExpr
@@ -306,6 +307,13 @@ def _group_outputs(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
     if fact.derivation in GROUPING_DERIVATIONS:
         outs |= fact.grain & cap_gid
         _grain_axis_mate_outputs(fact, cap_gid, outs, ctx.demand)
+    if outs <= {ALL_ROWS_ADDRESS}:
+        # a gate read for its row alone shows what it tests: a literal has none
+        outs |= {
+            arg.address
+            for atom in attrs[gid].condition_atoms
+            for arg in atom.row_arguments
+        } & cap_gid
     return outs
 
 

@@ -24,7 +24,7 @@ class FactoryLineage(FactoryExpressions):
     """Building a select's and a multi-select's lineage, and a datasource."""
 
     def _build_select_lineage(self, base: SelectLineage) -> BuildSelectLineage:
-        from trilogy.core.where_scope_normalization import WHERE_SCOPE_SALT
+        from trilogy.core.cross_row import WHERE_SCOPE_SALT
 
         base, anchors = self._normalized_select(base)
         materialized: dict[str, BuildConcept] = {}
@@ -35,10 +35,7 @@ class FactoryLineage(FactoryExpressions):
             local_concepts=materialized,
             select_grouping=base.grouping,
         )
-        where_scope_twins = self._where_scope_twins(base)
         for k, v in base.local_concepts.items():
-            if k in where_scope_twins:
-                continue
             materialized[k] = factory.build(v)
         where_factory = self._select_scope_factory(
             base,
@@ -52,14 +49,8 @@ class FactoryLineage(FactoryExpressions):
             # cross-row virtuals in the WHERE are population-scope gates and
             # must not share addresses with select-scope twins
             virtual_scope_salt=WHERE_SCOPE_SALT,
+            statement_concepts=base.local_concepts,
         )
-        # Build the WHERE-scope twins here so their refs resolve — in this
-        # factory, like their inline equivalents, so bare aggregates co-grain
-        # identically and nested cross-row virtuals get salted addresses.
-        for k in where_scope_twins:
-            where_factory.local_concepts[k] = where_factory.build(
-                base.local_concepts[k]
-            )
         where_clause = (
             where_factory.build(base.where_clause) if base.where_clause else None
         )
@@ -103,16 +94,12 @@ class FactoryLineage(FactoryExpressions):
         """Resolve non-output HAVING references (hidden aggregate promotion,
         finer-dim grain-key semijoin) before building. Runs here — not at
         parse — so the authored statement and environment stay untouched;
-        minted concepts ride the returned copy's local_concepts. Then split
-        dual-scope WHERE references (a cross-row select output also used as a
-        row gate) into a minted WHERE-scope twin, and pin each output to its
-        row keys."""
+        minted concepts ride the returned copy's local_concepts. Then pin each
+        output to its row keys."""
         from trilogy.core.grain_pin import select_anchors
         from trilogy.core.having_normalization.normalize import normalize_select_having
-        from trilogy.core.where_scope_normalization import normalize_select_where_scope
 
         base = normalize_select_having(base, self.environment)
-        base = normalize_select_where_scope(base, self.environment)
         anchors = select_anchors(
             base,
             self.environment,
@@ -144,23 +131,6 @@ class FactoryLineage(FactoryExpressions):
             select_where=base.where_clause,
             **scope,
         )
-
-    def _where_scope_twins(self, base: SelectLineage) -> set[str]:
-        """WHERE-scope twins (normalize_select_where_scope) are the local
-        concepts referenced by the WHERE but absent from the environment.
-        They build ONLY in the where factory (whose salt scope-splits their
-        nested cross-row virtuals); building them here too would put a
-        second, select-scoped variant of the same address into play."""
-        if not base.where_clause:
-            return set()
-        where_refs = {r.address for r in base.where_clause.row_arguments} | {
-            r.address for group in base.where_clause.existence_arguments for r in group
-        }
-        return {
-            k
-            for k in base.local_concepts
-            if k in where_refs and k not in self.environment.concepts
-        }
 
     def _build_multi_select_lineage(
         self,

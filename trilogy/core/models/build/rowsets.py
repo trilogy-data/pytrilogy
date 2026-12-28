@@ -63,7 +63,9 @@ def body_address(handle: BuildConcept) -> str | None:
         return None
     lineage = content.lineage
     if isinstance(lineage, BuildFunction) and lineage.operator == FunctionType.ALIAS:
-        return lineage.concept_arguments[0].address
+        # an alias of a constant holds its value, not a column
+        aliased = lineage.concept_arguments
+        return aliased[0].address if aliased else content.address
     return content.address
 
 

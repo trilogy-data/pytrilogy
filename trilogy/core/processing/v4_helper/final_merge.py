@@ -3,7 +3,7 @@ re-sourced ROOTs, the merge itself and its output projection."""
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity, Purpose
@@ -39,6 +39,7 @@ from .final_parts import (
 )
 from .grain_contract import _forced_dedup, _resolved_grain
 from .planned_key_sides import (
+    _origin_group,
     _origin_singleton,
     _planned_join,
     _planned_side,
@@ -195,9 +196,30 @@ def _merged_final(
     parents = _shaped_final_sides(fa, parents)
     parents = _joined_final_bridges(fa, parents)
     _raise_if_rowset_islanded(parents, mandatory_list, fa.environment, graph)
+    if fa.apart:
+        fa, parents = _without_totals(fa, parents)
     shown = _final_outputs(fa, parents)
     parents = _joined_final_gates(fa, parents, shown)
     return _final_merge(fa, parents, shown)
+
+
+def _without_totals(
+    fa: _FinalAssembly, parents: list[StrategyNode]
+) -> tuple[_FinalAssembly, list[StrategyNode]]:
+    """The assembly of the rows beside the totals `apart`. One the WHERE tests
+    the rows against stays a side, unshown."""
+    conditions = fa.final_conditions
+    read = {c.address for c in conditions.row_arguments} if conditions else set()
+    totals = {c.address for held in fa.apart.values() for c in held}
+    dropped = {
+        gid for gid, held in fa.apart.items() if not read & {c.address for c in held}
+    }
+    rows = replace(
+        fa,
+        mandatory_list=[c for c in fa.mandatory_list if c.address not in totals],
+        filter_only_addrs=fa.filter_only_addrs | (read & totals),
+    )
+    return rows, [p for p in parents if _origin_group(p, fa.origin) not in dropped]
 
 
 @dataclass

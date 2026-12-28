@@ -48,7 +48,13 @@ def _parent_covers_condition(
             or _branch_constraint_implies(branch, condition)
             for branch in parent.internal_ctes
         )
-    if condition_contains_atom(condition, parent.condition):
+    # a total's WHERE filters the rows it reads, never its own row
+    applied = (
+        parent.condition_placement.having
+        if parent.aggregates_all_rows
+        else parent.condition
+    )
+    if condition_contains_atom(condition, applied):
         return not feeders or not any(
             _feeds_another_set(a.address, feeders, parent)
             for group in (
@@ -171,6 +177,7 @@ def _pushdown_removal(cte: CTE, condition) -> _Removal | None:
     if (
         all(
             _parent_enforces(cte, parent, condition)
+            and not _parent_nullable_in_cte(cte, parent.name)
             for parent in parents
             if parent.name not in existence_only
         )

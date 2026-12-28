@@ -93,6 +93,11 @@ class BuildRowsetItem(DataTyped, BuildConceptArgs):
     def concept_arguments(self):
         return [self.content]
 
+    @property
+    def reads_total(self) -> bool:
+        """A body's column is its row's, whatever the body read."""
+        return False
+
 
 def get_grouped_aggregate_wrapper(
     concept: BuildConcept,

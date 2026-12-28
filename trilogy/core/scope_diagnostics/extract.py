@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 from trilogy.constants import VIRTUAL_CONCEPT_PREFIX
 from trilogy.core.constants import ALL_ROWS_ADDRESS, rowset_alias_prefix
+from trilogy.core.cross_row import WHERE_SCOPE_SALT
 from trilogy.core.enums import BooleanOperator, Derivation, FunctionClass, FunctionType
 from trilogy.core.models.author.concept import Concept, ConceptArgs, ConceptRef
 from trilogy.core.models.author.conditions import Conditional
@@ -67,7 +68,6 @@ from trilogy.core.scope_diagnostics.scopes import (
     _short,
 )
 from trilogy.core.statements.author import SelectJoin
-from trilogy.core.where_scope_normalization import WHERE_SCOPE_SALT
 
 _WSCOPE_SUFFIX = f"_{WHERE_SCOPE_SALT}"
 

@@ -332,10 +332,11 @@ def filters_above_a_resum(
     a summary's partials to (`city = 'B'` over counts summed by species):
     filtered above, each kept group still counts the rows the WHERE rejects
     (`Rollup.filter_above_resum_keeps_rejected`)."""
-    # a gate splits groups by its own grain; a total (`by *`) splits none
+    # a gate splits groups by its own grain; a one-row value splits none
     args = frozenset(
         address
         for c in condition_row_args(conditions)
+        if c.granularity != Granularity.SINGLE_ROW
         for address in (
             pairing_keys(c.grain.components) if c.is_aggregate else (c.address,)
         )

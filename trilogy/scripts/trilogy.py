@@ -1,5 +1,6 @@
 import io
 import sys
+from functools import partial
 
 import click
 
@@ -112,10 +113,11 @@ COMMAND_ALIASES: dict[str, str] = {
     is_flag=True,
     default=None,
     help=(
-        "Declare that a program, not a person, is reading this output. "
-        "Conditions a human would only be warned about — chiefly a run that "
-        "executed nothing — become errors, so a no-op cannot pass as a "
-        "success. Overrides the TRILOGY_AGENT_MODE env var."
+        "Declare that a program, not a person, writes these queries and reads "
+        "this output. Conditions a human would only be warned about — chiefly "
+        "a run that executed nothing — become errors, so a no-op cannot pass "
+        "as a success, and so does `count(1)`, which counts one record and "
+        "not rows. Overrides the TRILOGY_AGENT_MODE env var."
     ),
 )
 @click.option(
@@ -152,6 +154,7 @@ def cli(
     # (set transparently by the agent subprocess) stand.
     set_output_format(output_format)
     set_agent_mode(agent_mode)
+    ctx.call_on_close(partial(set_agent_mode, None))
 
     ctx.ensure_object(dict)
     ctx.obj["DEBUG"] = debug or bool(debug_file)

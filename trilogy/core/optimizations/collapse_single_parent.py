@@ -101,10 +101,25 @@ def is_filtered_projection(cte: CTE, parent: CTE) -> bool:
     references, so the rows it keeps are the same."""
     if cte.condition is None or not is_projection_shape(cte):
         return False
-    if computes_sensitive_derivation(parent):
+    if computes_sensitive_derivation(parent) or tests_total_as_rows(cte, parent):
         return False
     parent_outputs = parent.output_lcl
     return all(column.address in parent_outputs for column in cte.output_columns)
+
+
+def tests_total_as_rows(cte: CTE, parent: CTE) -> bool:
+    """A filter on a keyless total's one row that reads none of its aggregates:
+    folded, it renders as the parent's WHERE, and the total over no rows is
+    still a row where the filter dropped it."""
+    if parent.grain.components or not is_grouped_cte(parent) or cte.condition is None:
+        return False
+    aggregated = {
+        c.address for c in parent.output_columns if c.derivation == Derivation.AGGREGATE
+    }
+    return any(
+        not {c.address for c in atom.concept_arguments} & aggregated
+        for atom in decompose_condition(cte.condition)
+    )
 
 
 def renders_off_parent_output(

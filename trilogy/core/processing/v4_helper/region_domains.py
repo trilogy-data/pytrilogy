@@ -16,9 +16,13 @@ that pads it (`CTE.zero_fills_count`).
 """
 
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.keyspace import Keyspace
+from trilogy.core.models.keyspace import Keyspace, Region
+from trilogy.core.processing.condition_absence import args_holding_on_absent
 
+from .extent_ownership import aggregates_nothing_on
 from .models import ConceptAttrs, GroupBucket
 from .region_domain_base import RegionDomain, _region_is_demanded
 from .region_domain_scope import _region_domain
@@ -43,9 +47,65 @@ def undemanded_spans(
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(region, keyspace, concept_attrs, environment):
+        if not _region_is_demanded(
+            region, keyspace, concept_attrs, environment, totals=True
+        ):
             out |= region.spans
     return frozenset(out)
+
+
+def _gated_out(
+    region: Region,
+    conditions: list[BuildWhereClause],
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """Whether the WHERE tests an aggregate no row of `region` passes:
+    `sum(x) by city > 4` drops the city with no trees, `count(tree) by city
+    < 2` keeps it."""
+    return any(
+        arg.address not in args_holding_on_absent(atom)
+        and region.spans <= arg.grain.components
+        and aggregates_nothing_on(arg, region, keyspace, environment)
+        for clause in conditions
+        for atom in decompose_condition(clause.conditional)
+        for arg in atom.row_arguments
+    )
+
+
+def totalled_spans(
+    keyspace: Keyspace,
+    concept_attrs: dict[str, ConceptAttrs],
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """The spans only a total asks rows of: `select tree, count(city) by *`
+    counts the city with no trees and shows no row for it."""
+    shown: set[str] = set()
+    totalled: set[str] = set()
+    for region in keyspace.live_regions:
+        if not region.has_own_rows:
+            continue
+        asked = (region, keyspace, concept_attrs, environment)
+        if _region_is_demanded(*asked):
+            shown |= region.spans
+        elif _region_is_demanded(*asked, totals=True):
+            totalled |= region.spans
+    coalescing = environment.domain_graph.coalescing_relation_members()
+    return frozenset(totalled - shown - coalescing)
+
+
+def gated_out_spans(
+    spans: frozenset[str],
+    conditions: list[BuildWhereClause],
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> frozenset[str]:
+    """Those of `spans` whose every region the WHERE's aggregates empty."""
+    regions = [r for r in keyspace.live_regions if r.has_own_rows and r.spans & spans]
+    kept = [
+        r.spans for r in regions if not _gated_out(r, conditions, keyspace, environment)
+    ]
+    return spans.difference(*kept)
 
 
 def decide_region_domains(

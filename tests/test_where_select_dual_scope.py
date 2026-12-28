@@ -7,8 +7,9 @@ The inline spelling has always done this — an inline WHERE aggregate/window is
 minted as its own virtual concept, distinct from the select output. The aliased
 and named-concept spellings shared one address for both roles, so the
 population value silently leaked into the projection (`sx` showed 12 where the
-inline twin showed 2). Build-time normalization now rewrites the WHERE
-reference to a minted twin, converging every spelling on inline semantics.
+inline twin showed 2). The WHERE builds what a name stands for in its own
+scope, so every spelling is two values; where a gate keeps groups whole the
+optimizer reads both off one grouping.
 """
 
 from typing import Any
@@ -64,6 +65,12 @@ def _rows(model: str, query: str) -> list[tuple[Any, ...]]:
         (tuple(r) for r in executor.execute_query(query).fetchall()),  # type: ignore[union-attr]
         key=str,
     )
+
+
+def _one_scan(sql: str, table: str) -> bool:
+    """`sql` reads `table` once and joins nothing back on a key."""
+    joins = sql.count(" JOIN ") - sql.count(" on 1=1")
+    return sql.count(f'as "{table}"') == 1 and joins == 0
 
 
 def _sql(model: str, query: str) -> str:
@@ -220,21 +227,20 @@ def test_diamond_reference_inlines_on_every_path():
     assert rows == [(1, 6, 2), (2, 300, 100)], rows
 
 
-def test_window_prefix_gate_keeps_single_instance():
+def test_window_prefix_gate_reads_one_scan():
     # `r <= k` admits a prefix of the window's own ordering: recomputing over
-    # the admitted rows reproduces the population values (C1, B2), so no twin
-    # is minted and the window is computed exactly once.
+    # the admitted rows reproduces the population values (C1, B2).
     model = WINDOW_SCHEMA
     query = f"select vehicle_name, {RANK} as r where r <= 2;"
     assert _rows(model, query) == [("B", 2), ("C", 1)]
-    assert _sql(model, query).count("rank() over") == 1
+    assert _one_scan(_sql(model, query), "launches")
 
 
-def test_window_eq_one_gate_keeps_single_instance():
+def test_window_eq_one_gate_reads_one_scan():
     model = WINDOW_SCHEMA + f"auto r <- {RANK};\n"
     query = "where r = 1 select vehicle_name, r;"
     assert _rows(model, query) == [("C", 1)]
-    assert _sql(model, query).count("rank() over") == 1
+    assert _one_scan(_sql(model, query), "launches")
 
 
 def test_window_prefix_gate_with_row_level_peer_still_splits():
@@ -354,7 +360,7 @@ def test_window_mirrored_literal_prefix_gate():
     model = WINDOW_SCHEMA
     query = f"select vehicle_name, {RANK} as r where 2 >= r;"
     assert _rows(model, query) == [("B", 2), ("C", 1)]
-    assert _sql(model, query).count("rank() over") == 1
+    assert _one_scan(_sql(model, query), "launches")
 
 
 def test_window_literal_first_eq_one_gate():
@@ -362,7 +368,7 @@ def test_window_literal_first_eq_one_gate():
     model = WINDOW_SCHEMA
     query = f"select vehicle_name, {RANK} as r where 1 = r;"
     assert _rows(model, query) == [("C", 1)]
-    assert _sql(model, query).count("rank() over") == 1
+    assert _one_scan(_sql(model, query), "launches")
 
 
 def test_window_or_gate_splits():
@@ -508,11 +514,10 @@ def test_duplicate_reference_inlines_once():
     assert rows == [(1, 6), (2, 300)], rows
 
 
-def test_constant_universe_stays_shared():
+def test_constant_universe_gated_by_its_rank():
     # Every concept under the rank is constant/unnest-derived: row identity
-    # for such universes is regenerated rather than carried, so a twin cannot
-    # gate it (pre-existing hole shared with the inline spelling). No mint —
-    # the shared instance keeps population ranks.
+    # for such universes is regenerated rather than carried, so the shown rank
+    # keeps population values.
     model = (
         "auto nums <- unnest([1,2,3,4]);\n"
         "auto doubled <- nums * 2;\n"
@@ -520,7 +525,6 @@ def test_constant_universe_stays_shared():
     )
     query = "where cr >= 2 select doubled, cr;"
     assert _rows(model, query) == [(2, 4), (4, 3), (6, 2)]
-    assert _sql(model, query).count("rank() over") == 1
 
 
 def test_macro_partition_key_in_where_built_twin():
@@ -714,20 +718,61 @@ def test_a_rejoin_retried_without_its_correlation_keys_without_it(monkeypatch):
     assert keys == {"local.id"}
 
 
-def test_single_row_peer_in_group_gate_keeps_single_instance():
+def test_single_row_peer_in_group_gate_reads_one_grouping():
     # A one-row value is constant across every group, so the gate keeps or
-    # drops whole x groups and the population and select sums coincide: no
-    # twin, one `sum(z) by x` beside the total.
+    # drops whole x groups and the population and select sums coincide: the
+    # one grouping by x makes both, beside the total.
     model = AGG_SCHEMA + "rowset t <- select sum(z) as total;\n"
     query = "where sx > 0.01 * t.total select x, sum(z) by x as sx;"
     assert _rows(model, query) == [(1, 12), (2, 100)]
-    assert _sql(model, query).count("sum(") == 2
+    sql = _sql(model, query)
+    assert _one_scan(sql, "d")
+    assert sql.count("GROUP BY") == 1
 
 
-def test_global_aggregate_peer_in_group_gate_keeps_single_instance():
+def test_global_aggregate_peer_in_group_gate_reads_one_grouping():
     # The same gate over a `by *` aggregate of the same rows, its output
     # renamed: the gate hosts where the total is joined in, not on the rename.
     model = AGG_SCHEMA + "auto tot <- sum(z) by *;\nauto sx <- sum(z) by x;\n"
     query = "where sx > 0.2 * tot select x, sx -> shown;"
     assert _rows(model, query) == [(2, 100)]
-    assert _sql(model, query).count("sum(") == 2
+    sql = _sql(model, query)
+    assert _one_scan(sql, "d")
+    assert sql.count("GROUP BY") == 1
+
+
+def test_named_gate_over_a_re_summed_table_reads_every_row():
+    """`v0` read a table of sums by (x, z) in both roles, unsummed."""
+    model = AGG_SCHEMA + (
+        "auto by_xz <- sum(z) by x, f;\n"
+        "datasource s (x, f, by_xz) grain (x, f)\n"
+        "query '''select 1 as x, 1 as f, 2 as by_xz union all select 1, 0, 10"
+        " union all select 2, 1, 100''';\n"
+    )
+    query = "select x, sum(z) as v0 where v0 > 11;"
+    assert _rows(model, query) == [(1, 12), (2, 100)]
+
+
+def test_unnested_key_gated_by_its_rank():
+    model = "const n <- unnest([1,2,3]);\nauto r <- rank n order by n desc;\n"
+    inline = "select n where (rank n order by n desc) = 1;"
+    assert _rows(model, "select n, r where r = 1;") == [(3, 1)]
+    assert _rows(model, "select n + 1 as m, r where r = 1;") == [(4, 1)]
+    assert _rows(model, inline) == [(3,)]
+
+
+COMPLETE_WHERE = AGG_SCHEMA + (
+    "auto sx <- sum(z) by x;\n"
+    "datasource big (x: ~x, sx) grain (x) complete where sx > 50\n"
+    "query '''select 2 as x, 100 as sx''';\n"
+)
+
+
+def test_gate_reads_the_table_filtered_on_it():
+    for query in (
+        "where sx > 50 select x, sx;",
+        "where sum(z) by x > 50 select x, sum(z) as total;",
+    ):
+        assert _rows(COMPLETE_WHERE, query) == [(2, 100)]
+        assert 'as "d"' not in _sql(COMPLETE_WHERE, query)
+    assert _rows(COMPLETE_WHERE, "where sx > 11 select x, sx;") == [(1, 12), (2, 100)]

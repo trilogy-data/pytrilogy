@@ -57,6 +57,7 @@ class EnvironmentTrace:
 @dataclass(frozen=True)
 class SpanScopeTrace:
     unextended: list[str]
+    totalled: list[str]
     held: list[str]
     reads: list[str] = field(default_factory=list)
 

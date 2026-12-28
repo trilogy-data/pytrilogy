@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from trilogy.core.enums import Purpose
 from trilogy.core.graph_models import datasource_to_node
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import condition_meets
 from trilogy.core.models.build.condition_utility import is_scalar_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
@@ -277,9 +277,7 @@ def _plan_complete_where_source(request: SourceRequest) -> StrategyNode | None:
         # KeyError; leave it to the union planner.
         if datasource_to_node(ds) not in request.graph.datasources:
             continue
-        if not condition_implies(
-            conditions.conditional, ds.non_partial_for.conditional
-        ):
+        if not condition_meets(conditions.conditional, ds.non_partial_for.conditional):
             continue
         ds_canonicals = {c.canonical_address for c in ds.output_concepts}
         if not output_canonicals.issubset(ds_canonicals):
@@ -290,7 +288,7 @@ def _plan_complete_where_source(request: SourceRequest) -> StrategyNode | None:
         # equivalent). Then the datasource is pre-filtered to exactly the
         # requested rows, there is no residual WHERE, and the filter columns
         # need not be bound.
-        residual_free = condition_implies(
+        residual_free = condition_meets(
             ds.non_partial_for.conditional, conditions.conditional
         )
         if not residual_free and not condition_canonicals.issubset(ds_canonicals):

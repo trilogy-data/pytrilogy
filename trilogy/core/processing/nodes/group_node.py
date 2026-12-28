@@ -1,9 +1,10 @@
 from trilogy.constants import logger
 from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
+    Derivation,
     SourceType,
 )
-from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_null_proofs import (
     condition_proves_non_null,
     propagates_argument_nulls,
@@ -188,6 +189,7 @@ class GroupNode(StrategyNode):
         if (
             not grains.required
             and grouping_sets is None
+            and not self._totals_stored(target_grain)
             and (
                 self.force_group is not True
                 or is_identity_group(
@@ -209,6 +211,18 @@ class GroupNode(StrategyNode):
             f" delta: {comp_grain - target_grain}"
         )
         return SourceType.GROUP
+
+    def _totals_stored(self, grain: BuildGrain) -> bool:
+        """A total over a stored scalar is a group, though its source already
+        sits at its grain: the total's row is not that source's."""
+        inputs = {c.address for c in self.input_concepts}
+        return (
+            not grain.components
+            and any(c.derivation == Derivation.ROOT for c in self.input_concepts)
+            and any(
+                c.is_aggregate and c.address not in inputs for c in self.output_concepts
+            )
+        )
 
     def _group_source_map(
         self, parent_sources: list[QueryDatasource]

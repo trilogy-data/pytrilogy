@@ -38,6 +38,7 @@ from tests.discovery.test_oracle_sweep_laws import (
     THRESHOLDS,
     aggregate,
     both,
+    is_total,
     lit,
     same_rows,
 )
@@ -324,6 +325,12 @@ def read_select(rng, keys, names, rows, prefix: str = "r", member=None, label="o
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in kept:
         groups[tuple(r[g] for g in group)].append(r)
+    if not group and not kept:
+        groups[()] = []
+    # beside a total, no kept row is one padded row (`padded_survives_beside_total`)
+    padded = not groups and any(is_total(o) for o in outputs)
+    if padded:
+        groups[(None,) * len(group)] = []
     ranks = {
         i: rank_values(t, group, groups)
         for i, t in enumerate(targets)
@@ -334,7 +341,7 @@ def read_select(rng, keys, names, rows, prefix: str = "r", member=None, label="o
         values = []
         for i, t in enumerate(targets):
             if t[0] == "rank":
-                values.append(ranks[i][key])
+                values.append(None if padded else ranks[i][key])
                 continue
             pool = members
             if t[3] is not None:
@@ -411,6 +418,15 @@ FOUND_SEEDS: list[int] = [
     1210,
     # an avg over an avg column: the oracle's avg is exact until compared
     29554,
+    # #1366: a reader's WHERE beside a body's padded total filters its row
+    *(563, 921, 1477),
+    # beside an empty population (#1374)
+    1024,
+    1100,
+    1120,
+    1604,
+    1797,
+    965,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 

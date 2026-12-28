@@ -49,7 +49,7 @@ CASES = [
             "with r as select species, count(tree_id) by * as v0 where height > 100;"
             "\nwith s as select r.v0, count(r.species) as o0;\nselect s.o0;"
         ),
-        [],
+        [(0,)],
     ),
     (
         (

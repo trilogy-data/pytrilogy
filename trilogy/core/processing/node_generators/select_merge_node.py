@@ -28,6 +28,7 @@ from trilogy.core.processing.node_generators.select_helpers.source_scoring impor
 from trilogy.core.processing.node_generators.select_merge_parents import (
     _condition_remaining_after_parents,
     _joint_plan,
+    _merge_condition_routing,
     _merge_over_parents,
     _RequestSplit,
 )
@@ -130,13 +131,17 @@ def _abstract_only_node(
         return None
     if len(abstract_nodes) == 1:
         return abstract_nodes[0]
+    preexisting, merge_condition, _ = _merge_condition_routing(
+        abstract_nodes, abstract_props, conditions
+    )
     return MergeNode(
         output_concepts=abstract_props,
         input_concepts=abstract_props,
         environment=environment,
         depth=depth,
         parents=abstract_nodes,
-        preexisting_conditions=None,
+        conditions=merge_condition,
+        preexisting_conditions=preexisting,
         planned_pairs=_joint_plan(abstract_searches),
     )
 

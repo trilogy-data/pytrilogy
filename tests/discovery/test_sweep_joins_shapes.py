@@ -1346,7 +1346,7 @@ CASES += [
             "select r.tree_id, r.tag, t.w0, sum(r.v0) as p0, max(t.w1) by * as p1 "
             "union join r.tree_id = t.tree_id where min(t.w1) by r.tag < 0;"
         ),
-        [],
+        [(None, None, None, None, None)],
     ),
     # 138254: a total of a `subset` side over no rows is NULL beside the others
     (
@@ -1765,7 +1765,7 @@ READ_ONCE = [
             "r.tag = t.tag where r.tag = 'zz';"
         ),
         2,
-        [],
+        [(None, None, None, None)],
     ),
     (
         (

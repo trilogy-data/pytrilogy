@@ -1,8 +1,7 @@
 """A WHERE over a value derived from an aggregate (`order_status` of
 `min(amount) by user_id`) keeps exactly the rows the unfiltered select shows it
-holding on. The aggregate is decided before the WHERE, so the atom never
-filters its input, and a group re-deriving the value below the atom's host
-reads rows the host never filtered, so it tests the atom too."""
+holding on, and the select shows the value over the rows kept: user 1's later
+order, kept alone, is that user's first. HAVING tests the value shown."""
 
 import pytest
 
@@ -45,14 +44,27 @@ def forked() -> Executor:
     return executor_for(_FORKED)
 
 
+def _over_kept(columns: list[str], row: tuple) -> tuple:
+    """User 1's later order (70), its first order (50) filtered out."""
+    alone = {"order_status": "FIRST", "label": "base", "user_first_amount": 70}
+    shown = dict(zip(columns, row))
+    if shown.get("user_id", 1) == 1:
+        shown |= {c: v for c, v in alone.items() if c in shown}
+    return tuple(shown.values())
+
+
 def _agrees(
     executor: Executor, select: str, where: str, holds, value: str = "order_status"
 ) -> None:
-    status = [c.strip() for c in select.removeprefix("select").split(",")].index(value)
-    expected = [
-        row for row in sorted_rows(executor, f"{select};") if holds(row[status])
+    columns = [c.strip() for c in select.removeprefix("select").split(",")]
+    kept = [
+        row
+        for row in sorted_rows(executor, f"{select};")
+        if holds(row[columns.index(value)])
     ]
-    assert sorted_rows(executor, f"{select} where {where};") == expected
+    if value in ("order_status", "label") and not holds("FIRST"):
+        kept = [_over_kept(columns, row) for row in kept]
+    assert sorted_rows(executor, f"{select} where {where};") == kept
 
 
 @pytest.mark.parametrize("where, holds", _WHERES)
@@ -130,7 +142,11 @@ def test_a_row_value_beside_an_aggregate_is_absent_on_the_extension_row(
     )
 
 
-def test_a_user_with_a_later_order_shows_only_it(plain: Executor):
-    assert sorted_rows(
-        plain, "select user_id, order_status where order_status = 'LATER';"
-    ) == [(1, "LATER")]
+def test_having_filters_the_value_shown(plain: Executor):
+    select = "select user_id, order_status"
+    assert sorted_rows(plain, f"{select} where order_status = 'LATER';") == [
+        (1, "FIRST")
+    ]
+    assert sorted_rows(plain, f"{select} having order_status = 'LATER';") == [
+        (1, "LATER")
+    ]

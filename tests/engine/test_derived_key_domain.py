@@ -438,8 +438,10 @@ def test_materialization_invariance(
 @pytest.mark.parametrize(
     "query,expected",
     [
-        ("select name where undelivered is null", [("cat",)]),
-        ("select customer_id, name where undelivered is null", [(3, "cat")]),
+        ("select name where undelivered", [("ann",), ("cat",)]),
+        ("select customer_id, name where undelivered", [(1, "ann"), (3, "cat")]),
+        ("select customer_id, name where not undelivered", [(1, "ann"), (2, "bob")]),
+        ("select customer_id, name where undelivered is null", []),
     ],
 )
 def test_condition_over_an_absent_value_keeps_the_orderless_customer(
@@ -747,7 +749,7 @@ def test_a_set_pushed_below_drops_its_feeder():
     [
         (
             "select customer_id, name where count(order_id) by customer_id < 2 and undelivered",
-            [],
+            [(3, "cat")],
         ),
         (
             "select customer_id, name where sum(amount) by customer_id is null and status is null",
@@ -1339,7 +1341,7 @@ query '''select 1 as o, 10 as i, 1 as ro''';
                 (1, "ann", 1, 10, True),
                 (2, "bob", 2, 10, False),
                 (2, "bob", 2, 11, False),
-                (3, "cat", None, None, None),
+                (3, "cat", None, None, False),
             ],
         ),
         (
@@ -1547,8 +1549,8 @@ def materialized_cities() -> Executor:
             [(1, 1), (1, 2), (2, 1), (3, None)],
         ),
         (
-            "select customer_id, status where count(customer_id) by * > 2 and undelivered is null",
-            [(3, "in-transit")],
+            "select customer_id, status where count(customer_id) by * > 2 and undelivered",
+            [(1, "in-transit"), (3, "in-transit")],
         ),
         (
             "select customer_id, name where count(customer_id) by * > 2 and name = 'zed'",

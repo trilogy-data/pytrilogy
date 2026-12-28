@@ -118,15 +118,19 @@ def _own_aggregate_definition(cte: "CTE | UnionCTE", c: BuildConcept) -> BuildCo
     return c
 
 
+def _is_total(cte: "CTE | UnionCTE") -> bool:
+    return isinstance(cte, CTE) and cte.aggregates_all_rows
+
+
 def _aggregate_collapses(cte: "CTE | UnionCTE", lineage: BuildAggregateWrapper) -> bool:
     """The aggregate renders as its single-row formula over its bare
     arguments, not as an aggregation."""
     if not cte.group_to_grain:
-        return _aggregate_collapse_safe(cte, lineage)
+        return _aggregate_collapse_safe(cte, lineage) and not _is_total(cte)
     return (
         _aggregate_over_collapsed_filter(cte, lineage)
         or _aggregate_over_rollup(cte, lineage)
-        or _aggregates_a_constant(lineage.function)
+        or (_aggregates_a_constant(lineage.function) and not _is_total(cte))
     )
 
 
@@ -413,9 +417,11 @@ class ConceptRenderer(ExpressionRenderer):
             return summed
         summed = self.FUNCTION_MAP[rollup_reaggregate(c)]([rolled], [])
         # a pre-aggregated COUNT rolled up through a join that padded it
-        # (a sparse summary table beside its dimension): the group of one
-        # padded row counts nothing, 0, as the granular path says
-        if isinstance(cte, CTE) and cte.zero_fills_count(c):
+        # (a sparse summary table beside its dimension), or into a total over
+        # no partials: the group counts nothing, 0, as the granular path says
+        if isinstance(cte, CTE) and (
+            cte.zero_fills_count(c) or (c.zero_on_empty and not cte.grain.components)
+        ):
             return self.FUNCTION_MAP[FunctionType.COALESCE]([summed, "0"], [])
         return summed
 
@@ -522,7 +528,7 @@ class ConceptRenderer(ExpressionRenderer):
             # at (or beyond) the aggregate's grain: agg(x) == x (the
             # single-row collapse formula per operator).
             return self.FUNCTION_GRAIN_MATCH_MAP[operator](bare, [])
-        if not cte.group_to_grain:
+        if not cte.group_to_grain and not _is_total(cte):
             # A global (`by *`) aggregate in a keyed, non-grouping CTE:
             # the collapse would silently turn it into each row's own
             # value. Fail loudly instead.

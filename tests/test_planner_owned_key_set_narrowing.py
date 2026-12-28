@@ -57,7 +57,7 @@ def _joins_and_rows(model: str, query: str) -> tuple[list[str], list[tuple]]:
 
 def test_a_disjunction_of_null_rejecting_gates_covers_its_totals():
     joins, rows = _joins_and_rows(BASE, OR_GATE)
-    assert joins == ["INNER"] * 6
+    assert joins == ["INNER"] * 5
     assert rows == [
         ("A", "broadleaf", None, 8),
         ("B", "broadleaf", None, 9),

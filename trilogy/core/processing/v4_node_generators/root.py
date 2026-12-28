@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import NamedTuple, cast
 
-from trilogy.core.enums import Derivation, Purpose
+from trilogy.core.enums import Derivation, Granularity, Purpose
 from trilogy.core.exceptions import UnresolvableQueryException
 from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept
@@ -82,8 +82,11 @@ def _condition_source_search_outputs(
 def _condition_source_uses_aggregate_contract(
     row_args: list[BuildConcept],
 ) -> bool:
-    return bool(row_args) and all(
-        concept.derivation == Derivation.AGGREGATE for concept in row_args
+    """Aggregates, and one-row values beside them: neither needs a key of the
+    rows it gates beyond its own grain."""
+    return any(c.derivation == Derivation.AGGREGATE for c in row_args) and all(
+        c.derivation == Derivation.AGGREGATE or c.granularity == Granularity.SINGLE_ROW
+        for c in row_args
     )
 
 

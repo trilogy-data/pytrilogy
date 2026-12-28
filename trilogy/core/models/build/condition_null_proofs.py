@@ -12,6 +12,7 @@ from trilogy.core.enums import (
     ComparisonOperator,
     Derivation,
     FunctionType,
+    WindowType,
 )
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import (
@@ -33,6 +34,7 @@ from trilogy.core.models.build.conditions import (
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildFunction,
+    BuildNavigationWindowItem,
     is_grain_pinned,
 )
 from trilogy.core.models.core import ListWrapper, TupleWrapper
@@ -210,10 +212,7 @@ def _forced_true_proofs(value: object) -> set[str]:
     satisfied, so everything THAT condition proves non-null holds too, both
     for an inline condition and for a concept whose lineage is one (a flag
     defined as ``x is not null`` proves ``x`` non-null when forced TRUE)."""
-    while isinstance(value, BuildParenthetical):
-        value = value.content  # type: ignore[assignment]
-    if isinstance(value, BuildConcept) and isinstance(value.lineage, CONDITION_TYPES):
-        return condition_proves_non_null(value.lineage)
+    value = _named_expression(value)
     if isinstance(value, CONDITION_TYPES):
         return condition_proves_non_null(value)
     return set()
@@ -233,10 +232,20 @@ def _unwrap_parens(value: object) -> object:
     return value
 
 
+def _named_expression(value: object) -> object:
+    """What a flag tests, its grain pin's expression included."""
+    value = _unwrap_parens(value)
+    if isinstance(value, BuildConcept) and value.lineage is not None:
+        value = value.lineage
+    if isinstance(value, BuildFunction) and is_grain_pinned(value):
+        value = value.arguments[0]
+    return _unwrap_parens(value)
+
+
 def _forced_false_proofs(value: object) -> set[str]:
     """`not (x is null)` reads `coalesce(x is null, False) = False`: forcing
     the null test FALSE forces `x` non-null."""
-    value = _unwrap_parens(value)
+    value = _named_expression(value)
     if (
         isinstance(value, BuildFunction)
         and value.operator == FunctionType.COALESCE
@@ -509,3 +518,24 @@ def propagates_argument_nulls(concept: BuildConcept) -> bool:
     if not isinstance(lineage, BuildFunction):
         return False
     return lineage.operator not in NULL_SUPPRESSING_FUNCTIONS
+
+
+def _counts_window(concept: BuildConcept) -> bool:
+    return isinstance(
+        concept.lineage, BuildNavigationWindowItem
+    ) and concept.lineage.type in (WindowType.COUNT, WindowType.COUNT_DISTINCT)
+
+
+def zero_unmatched(concept: object) -> bool:
+    """0 on the row its side leaves unmatched and never NULL on another: a
+    count, or a product of them."""
+    if not isinstance(concept, BuildConcept):
+        return False
+    lineage = concept.lineage
+    if concept.derivation == Derivation.BASIC:
+        return (
+            isinstance(lineage, BuildFunction)
+            and lineage.operator == FunctionType.MULTIPLY
+            and all(zero_unmatched(a) for a in lineage.arguments)
+        )
+    return concept.zero_on_empty or _counts_window(concept)

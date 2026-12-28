@@ -178,6 +178,48 @@ def _fold_distinct_rewritable_buckets(
     return distinct_by_key
 
 
+def _key_streams(
+    layer: list[NodeItem],
+    concept_graph: nx.DiGraph,
+    concept_edges: EdgeMap,
+    concept_attrs: dict[str, ConceptAttrs],
+) -> list[list[NodeItem]]:
+    """`layer`, less the aggregates of a key that a sibling's rows hold in part:
+    a total of another aggregate reads that aggregate's rows, which lack a key
+    its source binds `~` and has no row for (`count(city) by *` beside `sum(x)
+    by *` and `sum(x) by city`)."""
+    below = {
+        node: [
+            concept_attrs[pred]
+            for pred in lineage_predecessors(concept_graph, concept_edges, node)
+        ]
+        for node, _ in layer
+    }
+    totals = {
+        node
+        for node, reads in below.items()
+        if any(r.derivation == Derivation.AGGREGATE for r in reads)
+    }
+    partial = {
+        address
+        for node in totals
+        for read in below[node]
+        if read.derivation == Derivation.AGGREGATE
+        for address in read.aggregate_partial_keys
+    }
+    keyed = {
+        node
+        for node, reads in below.items()
+        if node not in totals and any(r.address in partial for r in reads)
+    }
+    if not keyed:
+        return [layer]
+    return [
+        [(n, d) for n, d in layer if n not in keyed],
+        [(n, d) for n, d in layer if n in keyed],
+    ]
+
+
 def _partition_standard_aggregates(
     items: list[NodeItem],
     concept_graph: nx.DiGraph,
@@ -202,7 +244,11 @@ def _partition_standard_aggregates(
         (key, layer_index, layer)
         for key, members in entries.items()
         for layer_index, layer in enumerate(
-            _lineage_layers(members, concept_graph, concept_edges)
+            stream
+            for whole in _lineage_layers(members, concept_graph, concept_edges)
+            for stream in _key_streams(
+                whole, concept_graph, concept_edges, concept_attrs
+            )
         )
     ]
     buckets: list[GroupBucket] = []

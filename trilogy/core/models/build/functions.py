@@ -447,6 +447,10 @@ class BuildAggregateWrapper(BuildConceptArgs, DataTyped):
     def as_aggregate(self) -> BuildAggregateWrapper:
         return self
 
+    @property
+    def reads_total(self) -> bool:
+        return any(b.address == ALL_ROWS_ADDRESS for b in self.by)
+
     def canonical_str(self) -> str:
         if self.by:
             grain_str = (

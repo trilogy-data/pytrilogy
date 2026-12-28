@@ -16,6 +16,7 @@ from trilogy.constants import (
     BUILT_THROUGH_METADATA,
     CONFIG,
     MagicConstants,
+    Parsing,
     Rendering,
     logger,
 )
@@ -1761,9 +1762,17 @@ class Executor:
         raise FileNotFoundError(f"File {file} not found")
 
     def parse_text(
-        self, command: str, persist: bool = False, root: Path | None = None
+        self,
+        command: str,
+        persist: bool = False,
+        root: Path | None = None,
+        parse_config: Parsing | None = None,
     ) -> list[PROCESSED_STATEMENT_TYPES]:
-        return list(self.parse_text_generator(command, persist=persist, root=root))
+        return list(
+            self.parse_text_generator(
+                command, persist=persist, root=root, parse_config=parse_config
+            )
+        )
 
     def _apply_datasource_transform(self, parsed: Sequence[Any]) -> None:
         """Run the installed physical-address rewrite over everything a parse
@@ -1805,7 +1814,11 @@ class Executor:
         return queries, definitions
 
     def parse_text_generator(
-        self, command: str, persist: bool = False, root: Path | None = None
+        self,
+        command: str,
+        persist: bool = False,
+        root: Path | None = None,
+        parse_config: Parsing | None = None,
     ) -> Generator[
         PROCESSED_STATEMENT_TYPES,
         None,
@@ -1813,7 +1826,9 @@ class Executor:
     ]:
         """Process a preql text command"""
         with span("parse", Operation.PARSE):
-            _, parsed = parse_text(command, self.environment, root=root)
+            _, parsed = parse_text(
+                command, self.environment, root=root, parse_config=parse_config
+            )
         self._apply_datasource_transform(parsed)
         generatable = [x for x in parsed if isinstance(x, GENERATABLE_STATEMENT_TYPES)]
         while generatable:

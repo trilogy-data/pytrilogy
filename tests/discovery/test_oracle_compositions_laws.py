@@ -11,7 +11,6 @@ membership matches by identity, so a NULL is in a set that holds NULL; `x / 0`
 is NULL; a window ranks the groups the WHERE kept, before HAVING."""
 
 import random
-from collections import defaultdict
 
 import pytest
 
@@ -44,8 +43,11 @@ from tests.discovery.test_oracle_sweep_laws import (
     aggregate,
     both,
     executor,
+    first,
     group_values,
+    grouped,
     lit,
+    padded,
     same_rows,
 )
 
@@ -245,14 +247,19 @@ def rank(t, keys: list[str], groups: dict) -> dict:
 
 def oracle(keys, targets, where, hv, order, limit):
     kept = [r for r in ROWS3 if where is None or cond_eval(where, r, ROWS3) is True]
-    groups: dict[tuple, list[dict]] = defaultdict(list)
-    for r in kept:
-        groups[tuple(r[k] for k in keys)].append(r)
+    groups = grouped(kept, keys) or padded(
+        keys, [target_text(t, keys) for t in targets]
+    )
     ranks = {i: rank(t, keys, groups) for i, t in enumerate(targets) if t[0] == "rank"}
+    pad = bool(keys) and not kept  # a padded row reads no window
     out = []
     for key, group in groups.items():
         values = [
-            ranks[i][key] if i in ranks else target_eval(t, group, kept, group[0])
+            (
+                (None if pad else ranks[i][key])
+                if i in ranks
+                else target_eval(t, group, kept, first(group))
+            )
             for i, t in enumerate(targets)
         ]
         if hv and compare(hv[1], values[hv[0]], hv[2]) is not True:
@@ -377,6 +384,12 @@ FOUND_SEEDS = [
     192180, 193722,
     # 200,000-260,000 leads 0.3.527 fixed
     203313, 227275, 234282,
+    # #1366: a total grouped by its WHERE's one-row values keeps its row
+    1797,
+    # beside an empty population (#1374)
+    611,
+    1755,
+    837,
 ]  # fmt: skip
 # leads, failing on main too (docs/handoff_formalization_next.md, area 1):
 # what the planner raises, or None for wrong rows

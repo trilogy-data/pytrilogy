@@ -71,7 +71,7 @@ def test_abstract_property_cross_joins_instead_of_rekeying():
     query = "select pageview_id, event_date, pages_per_session, updated_through;"
     sql = executor.generate_sql(query)[-1]
     *_, scalar_cte = re.findall(r'"(\w+)"\."updated_through" as "updated_through"', sql)
-    assert f'JOIN "{scalar_cte}" on 1=1' in sql
+    assert re.search(rf'FROM\s+"{scalar_cte}"\s+FULL JOIN "\w+" on 1=1', sql), sql
     assert sorted(_rows(query)) == [
         (f"a:{i}", date(2026, 10, 20), 2.0, UPDATED) for i in (1, 2, 3)
     ]

@@ -8,6 +8,7 @@ from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     Derivation,
+    Granularity,
 )
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -277,6 +278,10 @@ def _backfill_condition_edges(
     backfill, through_condition = _backfill_sources(
         outer_condition_nodes, mandatory_blank_ids, conditioned, uses, walk
     )
+    for src, dst in _rows_beside_aggregates(
+        outer_condition_nodes, mandatory_blank_ids, uses, walk
+    ):
+        add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
     unkeyed = _unkeyed_constants(mandatory_blank_ids, backfill, walk)
     for src in backfill:
         # a scalar output whose grain lacks a condition's key has nothing to
@@ -302,6 +307,53 @@ def _backfill_condition_edges(
             if _constraint_crosses_rowset(attrs, src, dst):
                 continue
             add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)
+
+
+def _read_attrs(
+    graph: nx.DiGraph, edges: EdgeMap, attrs: dict[str, ConceptAttrs], nid: str
+) -> list[ConceptAttrs]:
+    return [attrs[s] for s in _scalar_row_sources(graph, edges, attrs, nid)]
+
+
+def _reads_across_rows(read: list[ConceptAttrs]) -> bool:
+    return any(r.derivation in (Derivation.AGGREGATE, Derivation.WINDOW) for r in read)
+
+
+def _row_column(read: ConceptAttrs) -> bool:
+    return (
+        read.derivation == Derivation.ROOT
+        and read.granularity != Granularity.SINGLE_ROW
+    )
+
+
+def _rows_beside_aggregates(
+    outer_condition_nodes: list[str],
+    mandatory_blank_ids: dict[str, None],
+    uses: _AtomUses,
+    walk: _Walk,
+) -> list[tuple[str, str]]:
+    """Each aggregate, window or scalar of one the WHERE tests, to each shown
+    scalar reading a row's column and an aggregate (`amount - min(amount) by
+    user_id`): the aggregate carries the condition to the groups it keeps, not
+    to the scalar's rows."""
+    graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    tested = [
+        n
+        for n in outer_condition_nodes
+        if attrs[n].address in uses.row_args
+        and _reads_across_rows(_read_attrs(graph, edges, attrs, n))
+    ]
+    shown = [
+        n
+        for n in mandatory_blank_ids
+        if n in graph
+        and attrs[n].derivation == Derivation.BASIC
+        and _reads_across_rows(read := _read_attrs(graph, edges, attrs, n))
+        and (attrs[n].grain_pin_anchors or any(map(_row_column, read)))
+    ]
+    return [
+        (src, dst) for src in tested for dst in shown if not graph.has_edge(src, dst)
+    ]
 
 
 def _backfill_sources(

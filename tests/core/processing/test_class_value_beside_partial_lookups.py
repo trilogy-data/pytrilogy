@@ -163,7 +163,7 @@ def test_rare_reads_the_kept_trees(executor) -> None:
     [
         ("select sum(pred_h) as v;", [(810.0,)]),
         (f"select count(pred_c) as v{WHERE};", [(6,)]),
-        ("select max(pred_c) as v where dbh > 100;", []),
+        ("select max(pred_c) as v where dbh > 100;", [(None,)]),
     ],
 )
 def test_a_total_over_the_predictions(executor, query: str, expected) -> None:
@@ -208,8 +208,8 @@ auto pred <- dbh * conifer_a;
         # a value of the total beside the kept rows: the total reads its table
         ("select tree_id, pred where dbh > 15;", [("t2", 80.0), ("t3", 120.0)], True),
         ("select sum(pred) as v where dbh > 15;", [(200.0,)], True),
-        # the total alone: the WHERE gates it on whether it kept a row
-        ("select conifer_a where dbh > 100;", [], False),
+        # the total alone is the select's one row, over the rows the WHERE kept
+        ("select conifer_a where dbh > 100;", [(None,)], False),
         ("select conifer_a where dbh > 15;", [(4.0,)], False),
     ],
 )

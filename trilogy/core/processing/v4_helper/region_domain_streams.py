@@ -179,7 +179,7 @@ def detach_final_span_domain_producers(
             gid
             for p in placements
             if str(p.atom) == str(placement.atom)
-            for gid in p.group_ids
+            for gid in (*p.group_ids, *p.carried_by)
         }
         for gid, bucket in buckets.items():
             if not inputs & set(bucket.primary_members):

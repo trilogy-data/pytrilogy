@@ -58,10 +58,24 @@ def _aggregates_rows(cte: Any) -> bool:
 
 def _drops_empty_groups(cte: CTE, group_by: list[str] | None) -> bool:
     """A group formed from no rows (a grand total, or the `()` set of a
-    rollup/cube) is no row, not one NULL (or 0) row."""
+    rollup/cube) of a keyed select is no row, not one NULL (or 0) row: its keys
+    render as constants or drop from the GROUP BY."""
     spec = cte.grouping_sets
-    return _aggregates_rows(cte) and (
+    return (_aggregates_rows(cte) and not cte.aggregates_all_rows) and (
         not group_by or (spec is not None and spec.has_empty_set)
+    )
+
+
+def _shows_no_aggregate(cte: CTE, group_by: list[str] | None) -> bool:
+    """A total read for its one row alone: no column it renders aggregates."""
+    return (
+        not group_by
+        and cte.aggregates_all_rows
+        and not any(
+            cte.computes_total(c)
+            for c in cte.output_columns
+            if c.address not in cte.hidden_concepts
+        )
     )
 
 
@@ -301,6 +315,8 @@ class CTERenderer(GroupByRenderer):
             rendered_having = " and ".join(
                 ([f"({rendered_having})"] if rendered_having else []) + ["count(*) > 0"]
             )
+        elif _shows_no_aggregate(cte, group_by):
+            rendered_having = rendered_having or "count(*) >= 0"
         logger.debug(f"{LOGGER_PREFIX} {len(final_joins)} joins for cte {cte.name}")
         return CompiledCTE(
             name=cte.name,

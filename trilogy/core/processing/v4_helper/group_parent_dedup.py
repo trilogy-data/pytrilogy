@@ -3,6 +3,7 @@ the parents already at that grain and the row-preserving test."""
 
 from collections.abc import Mapping
 
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -318,6 +319,14 @@ def _dedup_columns(
                 ),
                 None,
             )
+        if (
+            concept_match is None
+            and addr == ALL_ROWS_ADDRESS
+            and not aggregate_arg_addrs
+        ):
+            # a total of literals: the parents' rows are one
+            concept_match = environment.concepts[addr]
+            widen_projection(parents[0], [concept_match])
         if concept_match is None and addr in aggregate_arg_addrs:
             # An aggregate argument the parent never materialized (a
             # filter virtual the plan meant to re-derive at the

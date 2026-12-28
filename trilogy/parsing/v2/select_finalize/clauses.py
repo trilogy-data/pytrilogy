@@ -8,6 +8,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from trilogy.core.construction.concepts import arbitrary_to_concept
+from trilogy.core.cross_row import collect_cross_row_parts
 from trilogy.core.enums import FunctionClass, FunctionType, Purpose
 from trilogy.core.exceptions import InvalidSyntaxException
 from trilogy.core.having_normalization.aggregates import (
@@ -44,7 +45,6 @@ from trilogy.core.models.author.functions import (
 from trilogy.core.models.author.lineage import OrderBy
 from trilogy.core.models.core import StructType, arg_to_datatype
 from trilogy.core.statements.author import ConceptTransform, SelectStatement
-from trilogy.core.where_scope_normalization import collect_cross_row_parts
 from trilogy.parsing.v2.rules_context import RuleContext
 from trilogy.parsing.v2.select_finalize.aliases import _alias_rename_map
 from trilogy.parsing.v2.select_finalize.undefined import (

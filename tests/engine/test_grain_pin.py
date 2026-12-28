@@ -69,15 +69,18 @@ def _release_executors():
                 (3, None, "in-transit", 0),
             ],
         ),
-        # a comparison sibling at the reads' grain must not share the pinned
-        # value's bucket, which `solid_groups` keeps off the padded rows
+        # a missing order is undelivered, so `not undelivered` drops it
+        ("where not undelivered select customer_id", [(1,), (2,)]),
+        ("where undelivered = false select customer_id", [(1,), (2,)]),
+        ("where undelivered select customer_id", [(1,), (3,)]),
+        # a null test pins like the CASE that spells it
         (
             "select customer_id, status, undelivered",
             [
                 (1, "delivered", False),
                 (1, "in-transit", True),
                 (2, "delivered", False),
-                (3, "in-transit", None),
+                (3, "in-transit", True),
             ],
         ),
         (

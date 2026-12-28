@@ -257,8 +257,8 @@ with combined as intersect(
 ) -> (k, c);
 select count(combined.k) -> total;
 """
-    # the intersect is empty, and a count over no rows is no row
-    assert _rows(executor, query) == []
+    # the intersect is empty, and a count over no rows is 0
+    assert _rows(executor, query) == [(0,)]
 
 
 def test_union_subset_consumer_still_prunes():

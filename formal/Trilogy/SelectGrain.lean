@@ -650,15 +650,16 @@ theorem value_pair_drops_null_group :
 
 /-! ## A guard conjoined to a disjunction is parenthesized
 
-A grand total is no row when no row was kept, so its HAVING gains `count(*) >
-0`. Appended to `a or b` without parentheses it read `a or (b and guard)`. -/
+The empty group of a keyed select is no row, so its HAVING gains `count(*) >
+0` (a select with no keys is one row: there the guard is `count(*) >= 0`).
+Appended to `a or b` without parentheses it read `a or (b and guard)`. -/
 
 /-- **The guard holds of the whole HAVING** (`guard_conjoins_having`). -/
 theorem guard_conjoins_having (h g : Bool) : (h && g) = true ↔ h = true ∧ g = true := by
   simp
 
 /-- `a = true`, `b = false`, no rows kept: `a or (b and guard)` emits the empty
-total; `(a or b) and guard` does not (`guard_precedence_emits_empty_total`). -/
+group; `(a or b) and guard` does not (`guard_precedence_emits_empty_total`). -/
 theorem guard_precedence_emits_empty_total :
     let a := true
     let b := false
@@ -1404,15 +1405,14 @@ theorem widening_outlives_its_padding :
       paired.filter trees.contains = [(1, 1), (2, 1), (1, 2), (2, 3)] := by
   decide
 
-/-! ## A WHERE's total is no group of the select
+/-! ## A WHERE's total is one row of the select
 
 `select count(min(x) by city, species) as v0 where count_distinct(tag) by * =
-2 and sum(x) by city < 2`: the select's total is the `()` group of the rows
-the WHERE keeps, and no city passes, so there is no group and no row. The
-`by *` gate is a total over every row, read before the WHERE, so it holds a
-row either way. Two select totals joined on nothing stay FULL (each is the
-group of its own rows); the gate was taken for one, padded the missing count,
-and the count's zero fill returned `(0,)`. -/
+2 and sum(x) by city < 2`: the select has no keys, so it is one row, its
+aggregates over the rows the WHERE keeps, and no city passes: the count is 0.
+The `by *` gate is a total over every row, read before the WHERE, so it holds
+a row either way; cross-joined INNER to the count's empty group, it returned
+no row. -/
 
 /-- A one-row side joined INNER on nothing keeps the other side's rows. -/
 theorem one_row_cross_keeps_rows (g : Int) (rows : List Int) :
@@ -1421,10 +1421,10 @@ theorem one_row_cross_keeps_rows (g : Int) (rows : List Int) :
   | nil => rfl
   | cons _ _ ih => simp [List.flatMap_cons, ih]
 
-/-- The gate holds `2`; the WHERE keeps no row, so the count has no group. FULL
-on nothing pads the gate's row and fills the count with 0; INNER returns none
-(`gate_total_is_no_group`). -/
-theorem gate_total_is_no_group :
+/-- The gate holds `2`; the WHERE keeps no row, so the count's group is
+empty. FULL on nothing pads the gate's row and fills the count with 0, the
+select's one row; INNER returns none (`where_total_over_no_rows`). -/
+theorem where_total_over_no_rows :
     let gate : List Int := [2]
     let counts : List Int := []
     let full := gate.flatMap fun g =>

@@ -10,9 +10,9 @@ from trilogy.core.models.build.functional_dependency import (
     strict_fd_determines,
 )
 
-from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS, EdgeKind
-from .edges import EdgeMap, edge_kind
-from .group_graph_base import Demand
+from .constants import FINAL_NODE_ID, GROUPING_DERIVATIONS
+from .edges import EdgeMap
+from .group_graph_base import Demand, read_row_parents
 from .group_graph_set_records import GroupFacts, GroupIOPlan
 from .models import ConceptAttrs, GroupAttrs
 
@@ -132,13 +132,9 @@ def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> se
     # its grain; a pointwise child of that scan carries it, as the axis
     # every FINAL feeder pairs the region's rows on
     pointwise = fact.derivation not in GROUPING_DERIVATIONS
-    for pgid in cp.group_graph.predecessors(gid):
-        # a set feeds no rows: nothing is preserved through it
-        if (
-            pgid == FINAL_NODE_ID
-            or edge_kind(cp.group_edges, pgid, gid) == EdgeKind.EXISTENCE
-        ):
-            continue
+    # nothing is preserved through a set, or a condition stream `gid` skips: it
+    # would compute that stream's value over its own rows
+    for pgid in read_row_parents(cp.group_graph, cp.group_edges, cp.attrs, gid):
         hidden_spans = (
             set(cp.attrs[pgid].carried_spans)
             if pointwise and cp.facts[pgid].derivation == Derivation.ROOT

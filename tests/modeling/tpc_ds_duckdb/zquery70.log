@@ -1,5 +1,5 @@
 query_id = "70"
-gen_length = 2867
+gen_length = 3047
 preql_size = 1054
 comp_size = 1258
 generated_sql = """
@@ -20,7 +20,7 @@ WHERE
 thoughtful as (
 SELECT
     \"cheerful\".\"ss_store_state\" as \"ss_store_state\",
-    sum(\"cheerful\".\"ss_net_profit\") as \"state_total\"
+    sum(\"cheerful\".\"ss_net_profit\") as \"_virt_agg_sum_1705566463686330_wscope\"
 FROM
     \"cheerful\"
 GROUP BY
@@ -28,12 +28,12 @@ GROUP BY
 cooperative as (
 SELECT
     \"thoughtful\".\"ss_store_state\" as \"ss_store_state\",
-    rank() over (order by \"thoughtful\".\"state_total\" desc ) as \"state_rnk\"
+    rank() over (order by \"thoughtful\".\"_virt_agg_sum_1705566463686330_wscope\" desc ) as \"_virt_window_rank_4071701478257934_wscope\"
 FROM
     \"thoughtful\"),
 questionable as (
 SELECT
-    \"cooperative\".\"state_rnk\" as \"state_rnk\",
+    \"cooperative\".\"_virt_window_rank_4071701478257934_wscope\" as \"_virt_window_rank_4071701478257934_wscope\",
     \"cheerful\".\"ss_net_profit\" as \"ss_net_profit\",
     \"cheerful\".\"ss_store_county\" as \"ss_store_county\",
     \"cheerful\".\"ss_store_state\" as \"ss_store_state\"
@@ -48,7 +48,7 @@ SELECT
 FROM
     \"questionable\"
 WHERE
-    \"questionable\".\"state_rnk\" <= 5
+    \"questionable\".\"_virt_window_rank_4071701478257934_wscope\" <= 5
 ),
 yummy as (
 SELECT

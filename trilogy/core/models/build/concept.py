@@ -4,8 +4,8 @@ arguments read off them."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
@@ -82,6 +82,12 @@ class BuildConceptArgs:
     def as_aggregate(self) -> BuildAggregateWrapper | None:
         """This lineage as an aggregate, if it is one."""
         return None
+
+    @property
+    def reads_total(self) -> bool:
+        """Whether a concept with this lineage is a `by *` aggregate, or a
+        value over one: what its `grain.total` says."""
+        return any(c.grain.total for c in self.concept_arguments)
 
     @property
     def concept_arguments_are_sources(self) -> bool:
@@ -223,13 +229,15 @@ def _relevant_uncached(
         return True
     if concept.derivation in (Derivation.BASIC,):
         return any(
-            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo)
+            for c in concept.concept_arguments
         )
     if concept.derivation == Derivation.WINDOW:
         if all(c in other_addresses for c in concept.grain.components):
             return False
         return any(
-            _concept_is_relevant(c, other_addresses, memo) for c in concept.concept_arguments
+            _concept_is_relevant(c, other_addresses, memo)
+            for c in concept.concept_arguments
         )
     return concept.granularity != Granularity.SINGLE_ROW
 
@@ -362,6 +370,19 @@ class CanonicalBuildConceptList(_BuildConceptSet):
         return concept.canonical_address
 
 
+def _stored_in(
+    read: Callable[[object], list[BuildConcept]], items: Iterable[object]
+) -> list[BuildConcept]:
+    """The columns a written list names (`g in (fun, 9)`); its constants render
+    as their values."""
+    return [
+        c
+        for item in items
+        for c in read(item)
+        if c.derivation != Derivation.CONSTANT
+    ]
+
+
 def get_concept_row_arguments(expr) -> list[BuildConcept]:
     output = []
     if isinstance(expr, BuildConcept):
@@ -369,6 +390,8 @@ def get_concept_row_arguments(expr) -> list[BuildConcept]:
 
     elif isinstance(expr, BuildConceptArgs):
         output += expr.row_arguments
+    elif isinstance(expr, (tuple, list)):
+        output += _stored_in(get_concept_row_arguments, expr)
     return output
 
 
@@ -382,6 +405,8 @@ def get_concept_arguments(expr) -> list[BuildConcept]:
         BuildConceptArgs,
     ):
         output += expr.concept_arguments
+    elif isinstance(expr, (tuple, list)):
+        output += _stored_in(get_concept_arguments, expr)
     return output
 
 
@@ -422,6 +447,8 @@ class BuildParamaterizedConceptReference(DataTyped):
 class BuildGrain:
     components: set[str] = field(default_factory=set)
     where_clause: BuildWhereClause | None = None
+    # see `Grain.total`; a `BuildConcept` sets it off what its lineage reads
+    total: bool = False
     _str: str | None = field(default=None, repr=False)
     _str_no_condition: str = field(init=False)
     abstract: bool = field(init=False)
@@ -569,6 +596,9 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         )
         if isinstance(self.lineage, BuildConceptArgs):
             self.pseudonyms.update(arg.address for arg in self.lineage.alias_arguments)
+        total = isinstance(self.lineage, BuildConceptArgs) and self.lineage.reads_total
+        if self.grain is not None and self.grain.total != total:
+            self.grain = replace(self.grain, total=total)
 
     @property
     def is_aggregate(self) -> bool:
@@ -576,18 +606,13 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
 
     @property
     def zero_on_empty(self) -> bool:
-        """An aggregate whose value over no rows is 0, not NULL. A sum of such
-        partials is too: a group it has no partial for is a group of no rows."""
+        """An aggregate whose value over no rows is 0, not NULL. A sum of
+        counts is not: over no groups it is NULL."""
         aggregate = self.aggregate_lineage
         if not aggregate:
             return False
         function = aggregate.function
-        if function.operator in ZERO_ON_EMPTY_AGGREGATES:
-            return True
-        return function.operator == FunctionType.SUM and any(
-            isinstance(arg, BuildConcept) and arg.zero_on_empty
-            for arg in function.arguments
-        )
+        return function.operator in ZERO_ON_EMPTY_AGGREGATES
 
     @property
     def is_nullable(self) -> bool:

@@ -45,9 +45,11 @@ from tests.discovery.test_oracle_sweep_laws import (
     REJECTED,
     THRESHOLDS,
     lit,
+    padded,
     same_rows,
 )
 from tests.discovery.test_oracle_windows_laws import (
+    _window_of_none,
     scoped_eval,
     target_eval,
     target_text,
@@ -168,7 +170,17 @@ def having_holds(h, values: list) -> bool:
     return (values[h[1]] is None) == h[2]
 
 
-def oracle(keys, targets, where, hv, order, limit, alone: bool):
+def _padded_value(t, kept: list[dict]):
+    """A target on the row padded beside a total: an aggregate over nothing,
+    NULL where it reads the row."""
+    if t[0] == "win":
+        return _window_of_none(t)
+    if t[0] in ("fcol", "fagg"):
+        return None
+    return target_eval(t, [], kept, {})
+
+
+def oracle(keys, targets, where, hv, order, limit, alone: bool, texts: list[str]):
     kept = [r for r in ROWS3 if where is None or scoped_eval(where, r, ROWS3) is True]
     columns = [i for i, t in enumerate(targets) if t[0] == "fcol"]
     passes = {
@@ -192,6 +204,11 @@ def oracle(keys, targets, where, hv, order, limit, alone: bool):
         for i, t in enumerate(targets)
         if t[0] == "win"
     }
+    if not groups and padded(keys, texts):
+        values = [_padded_value(t, kept) for t in targets]
+        if hv is not None and not having_holds(hv, values):
+            return []
+        return [(None,) * len(keys) + tuple(values)]
     out = []
     for key, group in groups.items():
         values = []
@@ -254,7 +271,7 @@ def shape6(seed: int) -> tuple[str, list[tuple]]:
             for i, d, nf in order
         )
         q += f" limit {limit}"
-    return q + ";", oracle(keys, targets, where, hv, order, limit, alone)
+    return q + ";", oracle(keys, targets, where, hv, order, limit, alone, texts)
 
 
 SEEDS = 400

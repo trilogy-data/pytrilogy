@@ -234,6 +234,9 @@ def _query(
     keys = rng.choice(GROUP_KEYS)
     agg, measure = rng.choice(AGGS), rng.choice(["pred_h", "pred_c"])
     groups = defaultdict(list)
+    if not keys:
+        # a select with no keys is one row, its aggregate over the rows kept
+        groups[()] = []
     for r in kept:
         groups[tuple(r[k] for k in keys)].append(r[measure])
     expected = [key + (_aggregate(agg, values),) for key, values in groups.items()]

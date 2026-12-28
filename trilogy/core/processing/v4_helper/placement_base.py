@@ -77,6 +77,8 @@ class ConditionPlacement:
     atom: BoolExpr
     group_ids: tuple[str, ...]
     reason: PlacementReason
+    # the scalars handing FINAL the value tested, on rows the atom has not cut
+    carried_by: tuple[str, ...] = ()
 
 
 def _emits_group_by(gid: str, buckets: dict[str, GroupBucket]) -> bool:
@@ -202,20 +204,30 @@ def _rows_filtered_by(
             else None
         )
     )
-    feeding = (
-        [p for p in preds if arguments & set(buckets[p].primary_members)]
-        if arguments
-        else []
-    )
     # a re-sum of a partial (`count(x) by *` over `count(x)` per key) reads
     # the partial's rows, never the columns it names
-    if arguments and not feeding:
+    partials = [
+        p
+        for p in preds
+        if buckets[p].derivation in _EMITS_GROUP_BY
+        and buckets[p].depth_label not in NESTED_DEPTHS
+    ]
+    feeding: list[str] = []
+    if arguments:
+        # a total's, whichever other group holds the column too
+        resummed = {
+            p: arguments
+            & (_aggregated_arguments(buckets[p], scope.environment) or set())
+            for p in partials
+            if _is_global(bucket)
+            and buckets[p].grain_components == bucket.aggregate_input_grain
+        }
+        read = arguments.difference(*resummed.values())
         feeding = [
             p
             for p in preds
-            if buckets[p].derivation in _EMITS_GROUP_BY
-            and buckets[p].depth_label not in NESTED_DEPTHS
-        ]
+            if resummed.get(p) or read & set(buckets[p].primary_members)
+        ] or partials
     if feeding:
         result = all(_rows_filtered_by(p, chosen, scope, memo) for p in feeding)
     else:

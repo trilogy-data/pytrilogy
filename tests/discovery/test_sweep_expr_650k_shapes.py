@@ -54,7 +54,7 @@ CASES = [
             "select count(tree_id) by * as v0, max(height) by * / count(tree_id) as v1"
             " where count_distinct(tag) by * > sum(height) by *;"
         ),
-        [],
+        [(0, None)],
     ),
     # spellings 7067
     (

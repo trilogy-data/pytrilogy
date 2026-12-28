@@ -28,7 +28,9 @@ from trilogy.core.models.execute.cte import UnionCTE
 from trilogy.core.processing.utility import unrenderable_outputs
 from trilogy.core.processing.v4_helper.staged_where import CROSS_ROW_DERIVATIONS
 from trilogy.core.query_processor import process_query
-from trilogy.core.statements.author import PersistStatement
+from trilogy.core.statements.author import (
+    PersistStatement,
+)
 from trilogy.core.statements.execute import (
     MaterializedDataset,
     ProcessedQuery,
@@ -211,7 +213,10 @@ def process_persist(
     try:
         ds.status = DatasourceState.UNPUBLISHED
         select = process_query(
-            environment=environment, statement=select_stmt, hooks=hooks
+            environment=environment,
+            statement=select_stmt,
+            hooks=hooks,
+            rows_only=True,
         )
     finally:
         ds.status = original_status

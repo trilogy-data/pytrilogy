@@ -81,6 +81,8 @@ class SideFacts:
     # every column is a one-row value computed here (a `by *` total, a
     # constant): never empty beside rows, as a stored one may be
     one_row: bool = False
+    # every column is a stored one-row value or computed off one: at most a row
+    scalar: bool = False
     # reads one datasource partial on its own grain (an arm of a union): its
     # rows are a subset of a whole relation's, so its partials bind no key
     arm: bool = False

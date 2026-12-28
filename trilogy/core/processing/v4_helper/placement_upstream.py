@@ -14,8 +14,10 @@ from trilogy.core.models.build.functional_dependency import (
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 
-from .constants import FINAL_NODE_ID, IN_SET_PLAN
-from .models import GroupBucket, pairing_keys
+from .constants import FINAL_NODE_ID, IN_SET_PLAN, EdgeKind
+from .edges import edge_kind
+from .group_graph_base import tests_beside_grouping
+from .models import pairing_keys
 from .placement_base import (
     _EMITS_GROUP_BY,
     ConditionPlacement,
@@ -61,6 +63,50 @@ def _set_keyed_by_its_groups(gid: str, scope: "_PlacementScope") -> bool:
     )
 
 
+def _joins_gated_rows(
+    gid: str, hosts: tuple[str, ...], atom: BoolExpr | None, scope: "_PlacementScope"
+) -> bool:
+    """A scalar joins a relation a host filtered, one row or one whole group of
+    which the gate keeps or drops: what it rejects has no row to join."""
+    if atom is None or any(atom.existence_arguments):
+        return False
+    memo: dict[str, bool] = {}
+    return any(
+        h in scope.buckets
+        and edge_kind(scope.group_edges, h, gid) == EdgeKind.LINEAGE
+        and _rows_filtered_by(h, hosts, scope, memo)
+        and (_same_rows(gid, h, scope) or _decides(h, atom, scope))
+        for h in scope.group_graph.predecessors(gid)
+    )
+
+
+def _same_rows(gid: str, window: str, scope: "_PlacementScope") -> bool:
+    bucket = scope.buckets[window]
+    return (
+        bucket.derivation == Derivation.WINDOW
+        and bool(bucket.grain_components)
+        and bucket.grain_components == scope.buckets[gid].grain_components
+    )
+
+
+def _decides(gid: str, atom: BoolExpr, scope: "_PlacementScope") -> bool:
+    """Every row of a group of the aggregate `gid` gets one answer of `atom`."""
+    bucket = scope.buckets[gid]
+    return (
+        _emits_group_by(gid, scope.buckets)
+        and not _is_global(bucket)
+        and all(
+            c.is_aggregate or c.derivation == Derivation.ROOT
+            for c in atom.row_arguments
+        )
+        and build_fd_determines_all(
+            scope.environment,
+            bucket.grain_components,
+            _aggregate_keys(atom) | _row_columns(atom),
+        )
+    )
+
+
 def _hosts_reading_unfiltered_rows(
     chosen: tuple[str, ...],
     candidates: list[str],
@@ -83,7 +129,6 @@ def _hosts_reading_unfiltered_rows(
     if not any(_emits_group_by(gid, buckets) for gid in chosen):
         return ()
     below = set().union(*(nx.descendants(host_graph, gid) for gid in chosen))
-    row_inputs = {c.address for c in atom.row_arguments} if atom else set()
     pool = [
         gid
         for gid in candidates
@@ -92,7 +137,9 @@ def _hosts_reading_unfiltered_rows(
             gid in below
             and (
                 buckets[gid].derivation in _EMITS_GROUP_BY
-                or _derives_atom_input(buckets[gid], row_inputs)
+                or tests_beside_grouping(
+                    scope.group_graph, scope.group_edges, buckets, gid
+                )
             )
             or (windows or _reads_stored_aggregate(gid, scope))
             and _window_over_rows(gid, scope)
@@ -124,7 +171,15 @@ def _hosts_reading_unfiltered_rows(
     # an added host filters only what reads through it: re-check the rest
     while True:
         memo: dict[str, bool] = {}
-        extra = [gid for gid in pool if not _rows_filtered_by(gid, hosts, scope, memo)]
+        extra = [
+            gid
+            for gid in pool
+            if not _rows_filtered_by(gid, hosts, scope, memo)
+            and not (
+                buckets[gid].derivation == Derivation.BASIC
+                and _joins_gated_rows(gid, hosts, atom, scope)
+            )
+        ]
         if not extra:
             # gated on the row scan they read, which joins the atom's
             # aggregates as columns
@@ -140,16 +195,6 @@ def _hosts_reading_unfiltered_rows(
         if not extra:
             return hosts[len(chosen) :]
         hosts += tuple(_upstream_most(extra, host_graph))
-
-
-def _derives_atom_input(bucket: GroupBucket, row_inputs: set[str]) -> bool:
-    """A scalar group recomputing what the atom reads: below a GROUP BY host it
-    reads the host's values beside rows the host never filtered, so the value
-    it shows is the unfiltered one (`order_status` of `min(amount) by user_id`
-    hosted at that aggregate)."""
-    return bucket.derivation == Derivation.BASIC and bool(
-        row_inputs & set(bucket.primary_members)
-    )
 
 
 def _row_scans(gid: str, scope: "_PlacementScope") -> list[str]:

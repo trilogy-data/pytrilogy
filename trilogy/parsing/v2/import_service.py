@@ -526,6 +526,7 @@ class ImportHydrationService:
             closure_stack=self.closure_stack,
             local_closures=self.local_closures,
             in_stdlib=request.is_stdlib or self.in_stdlib,
+            imported=True,
         )
         NativeHydrator(child_context).parse(document)
         return new_env

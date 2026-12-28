@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from trilogy import Dialects, Environment, Executor
+from trilogy.constants import agent_parsing
 from trilogy.core.models.datasource.address import Address
 from trilogy.core.models.execute.datasource import QueryDatasource
 from trilogy.core.statements.execute import ProcessedQuery
@@ -240,7 +241,7 @@ class ModelSession:
         executor.environment = base.duplicate()
         try:
             mark = time.perf_counter()
-            statements = executor.parse_text(query)
+            statements = executor.parse_text(query, parse_config=agent_parsing())
             record["plan_ms"] = _elapsed_ms(mark)
             scripts = script_sources(statements)
             record["scripts"] = scripts

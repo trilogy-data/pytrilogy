@@ -95,6 +95,11 @@ def test_run_query_without_rows(session: ModelSession):
     }
 
 
+def test_run_query_refuses_a_count_of_a_constant(session: ModelSession):
+    with pytest.raises(ToolError, match="does not identify rows"):
+        session.run_query("import items; select count(1) as n;")
+
+
 def test_get_syntax(session: ModelSession):
     assert "get_syntax(example=<name>)" in session.get_syntax()
     with pytest.raises(ToolError, match="No example"):

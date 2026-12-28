@@ -1079,10 +1079,10 @@ theorem total_makes_no_rowset_finer :
       ((fullJoin 0 0 rPadKeys []).filter (·.2.isSome)).length = 0 := by
   decide
 
-/-- A total over no rows is no row. `subset join t.k = r.k`: `r` keeps a row
-`t` lacks, so `avg(t.w) by *` over `t`'s kept rows may be empty while the
-select has rows. Cross-joined INNER, the empty total dropped them all;
-LEFT-joined, the row reads NULL (138254). -/
+/-- A total over no rows is NULL beside the rows. `subset join t.k = r.k`:
+`r` keeps a row `t` lacks, so `avg(t.w) by *` over `t`'s kept rows may be
+empty while the select has rows. Cross-joined INNER, the empty total dropped
+them all; LEFT-joined, the row reads NULL (138254). -/
 theorem empty_total_pads_subset_rows :
     (rPadKeys.flatMap fun r => ([] : List Row).map fun t => (r, t)).length = 0 ∧
       (rPadKeys.map fun r => (r, (none : Option Row))).length = 2 := by

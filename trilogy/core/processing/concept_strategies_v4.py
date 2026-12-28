@@ -153,6 +153,8 @@ def _search_concepts(
     conditions: list[BuildWhereClause],
     complete_partials: bool,
     staged_conditions: list[BuildWhereClause] | None = None,
+    shown_totals: frozenset[str] = frozenset(),
+    read_stored: bool = True,
 ) -> BuildInfo:
     # A top-level multiselect (merge/align) isn't a single source graph; its
     # arms are independent sub-plans joined on the alignment concept. Resolve
@@ -167,8 +169,10 @@ def _search_concepts(
     # materializes at grain. If treating those as roots can't be sourced (the
     # summary doesn't combine with the rest of the query), fall back to the
     # derive-from-base plan: try the direct source first.
-    materialized_roots = first_materialized_roots(
-        mandatory_list, environment, conditions, g
+    materialized_roots = (
+        first_materialized_roots(mandatory_list, environment, conditions, g)
+        if read_stored
+        else frozenset()
     )
     info = _build_from_graph(
         mandatory_list,
@@ -180,6 +184,7 @@ def _search_concepts(
         complete_partials,
         staged_conditions,
         depth=depth,
+        shown_totals=shown_totals,
     )
     if not materialized_roots or info.strategy_node is not None:
         return info
@@ -195,6 +200,7 @@ def _search_concepts(
             complete_partials,
             staged_conditions,
             depth=depth,
+            shown_totals=shown_totals,
         )
         if info.strategy_node is not None:
             break
@@ -210,6 +216,8 @@ def search_concepts(
     conditions: list[BuildWhereClause] | None = None,
     complete_partials: bool = True,
     staged_conditions: list[BuildWhereClause] | None = None,
+    shown_totals: frozenset[str] = frozenset(),
+    read_stored: bool = True,
 ) -> BuildInfo:
     """Run the v4 planner against `mandatory_list` under `conditions`. Cached
     per `(mandatory_list, conditions)` via `history`.
@@ -220,13 +228,17 @@ def search_concepts(
 
     The network search prices partial bindings per binding. ``complete_partials``
     controls whether requested partial keys are subsequently completed against
-    their authoritative datasources."""
+    their authoritative datasources. ``shown_totals`` are the totals whose one
+    row FINAL keeps whatever ``conditions`` leave. Without ``read_stored`` no
+    summary is read: every aggregate is computed."""
     conditions = conditions or []
     hist = history.get_build_history(
         search=mandatory_list,
         conditions=conditions,
         complete_partials=complete_partials,
         staged_conditions=staged_conditions,
+        shown_totals=shown_totals,
+        read_stored=read_stored,
     )
     if hist is not False:
         logger.info(
@@ -255,6 +267,8 @@ def search_concepts(
         conditions=conditions,
         complete_partials=complete_partials,
         staged_conditions=staged_conditions,
+        shown_totals=shown_totals,
+        read_stored=read_stored,
     )
     # a node may be mutated after being cached; always store a copy
     history.build_to_history(
@@ -263,5 +277,7 @@ def search_concepts(
         conditions=conditions,
         complete_partials=complete_partials,
         staged_conditions=staged_conditions,
+        shown_totals=shown_totals,
+        read_stored=read_stored,
     )
     return result

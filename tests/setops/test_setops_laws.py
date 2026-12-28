@@ -96,7 +96,7 @@ def test_set_operators_are_null_safe_sets(engine: Dialects, seed: int) -> None:
             assert fetch(engine, seed, head + "select c.k;") == sorted(
                 ((x,) for x in expected), key=lambda t: (t[0] is None, t[0] or 0)
             ), (head, values)
-            counted = [(len(expected - {None}),)] if expected else []
+            counted = [(len(expected - {None}),)]
             assert fetch(engine, seed, head + "select count(c.k) as n;") == counted, (
                 head,
                 values,

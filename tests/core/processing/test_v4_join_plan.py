@@ -90,10 +90,10 @@ def test_root_carries_only_the_key_its_sibling_pairs_on(plans):
 
 def test_global_scalar_beside_rows_is_a_scalar_pairing(plans):
     rows = _run(
-        "select customer_id, sum(amount) -> total, sum(amount) by * -> grand "
-        "order by customer_id;"
+        "auto rest <- (sum(amount) by *) - (sum(amount) by customer_id);"
+        "select customer_id, rest order by customer_id;"
     )
-    assert rows == [(10, 12.0, 13.0), (11, 1.0, 13.0)]
+    assert rows == [(10, 1.0), (11, 12.0)]
     merge = plans[-1]
     scalar = [p for p in merge.pairings if p.kind == PairingKind.SCALAR]
     assert scalar

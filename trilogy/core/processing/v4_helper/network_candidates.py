@@ -12,7 +12,7 @@ from trilogy.core.graph_models import (
     datasource_has_filter_sensitive_aggregate,
 )
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import condition_meets
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -48,7 +48,7 @@ def _condition_fit(
     if conditions is None:
         return ConditionFit.NEUTRAL
     non_partial_for = datasource.non_partial_for
-    if non_partial_for is not None and condition_implies(
+    if non_partial_for is not None and condition_meets(
         conditions.conditional, non_partial_for.conditional
     ):
         return ConditionFit.IMPLIED_EXACT

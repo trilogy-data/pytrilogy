@@ -6,9 +6,11 @@ broke them (0.3.562).
 
 Semantics: the body holds one row per distinct tuple of its keys among the
 rows its WHERE kept (one row when it has no key and kept any, none when it kept
-none), then its HAVING and `limit`; a constant column is the same on each. A
+none, but one when it has no key and an aggregate, which is over the rows
+kept), then its HAVING and `limit`; a constant column is the same on each. A
 read of the rowset is a select over those rows: a select of columns is their
-distinct tuples, an aggregate with no `by` reads them all."""
+distinct tuples, an aggregate with no `by` reads them all, and is one row over
+none."""
 
 import itertools
 from collections.abc import Callable
@@ -64,11 +66,13 @@ READS = [
 ]
 
 
-def body_rows(keys: tuple[str, ...], kept: list[Row], tail: str) -> list:
+def body_rows(
+    keys: tuple[str, ...], kept: list[Row], tail: str, aggregates: bool
+) -> list:
     """The body's rows, each its `city` (None where it is no key)."""
-    if not kept:
+    if not kept and (keys or not aggregates):
         return []
-    groups = sorted({tuple(r[k] for k in keys) for r in kept}, key=repr)
+    groups = sorted({tuple(r[k] for k in keys) for r in kept}, key=repr) or [()]
     rows = [dict(zip(keys, g)) for g in groups]
     if "having" in tail:
         return []
@@ -80,7 +84,7 @@ def body_rows(keys: tuple[str, ...], kept: list[Row], tail: str) -> list:
 def expected(v0: int, rows: list, read: str) -> list[tuple]:
     """The read over the body's rows, each its `city` (None where no key)."""
     if not rows:
-        return []
+        return [(None,)] if read.startswith("select max") else []
     if read == "select r.v0;":
         return [(v0,)]
     if read.startswith("select r.v0 + 1"):
@@ -100,7 +104,7 @@ def cases():
             continue
         query = f"with r as select {text}{where}{tail}; {read}"
         v0 = 2 if text.startswith("1 + 1") else 1
-        rows = body_rows(keys, keep(ROWS), tail)
+        rows = body_rows(keys, keep(ROWS), tail, "count(" in text)
         yield pytest.param(query, expected(v0, rows, read), id=query)
 
 

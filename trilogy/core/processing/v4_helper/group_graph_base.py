@@ -25,6 +25,7 @@ from .concept_graph_relations import computed_origin_relation_members
 from .constants import (
     FINAL_NODE_ID,
     GROUPING_DERIVATIONS,
+    ROW_SHAPE_BARRIER_DERIVATIONS,
     DepthLabel,
     EdgeKind,
 )
@@ -125,6 +126,26 @@ def read_row_parents(
             )
         )
     ]
+
+
+def tests_beside_grouping(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: Mapping[str, GroupAttrs | GroupBucket],
+    gid: str,
+) -> bool:
+    """`gid` is a scalar reading an aggregate or a window beside a value the
+    WHERE tests, so it applies the test on its own rows."""
+    feeders = [p for p in group_graph.predecessors(gid) if p in attrs]
+    return (
+        attrs[gid].derivation == Derivation.BASIC
+        and any(edge_kind(group_edges, p, gid) == EdgeKind.CONSTRAINT for p in feeders)
+        and any(
+            edge_kind(group_edges, p, gid) == EdgeKind.LINEAGE
+            and attrs[p].derivation in ROW_SHAPE_BARRIER_DERIVATIONS
+            for p in feeders
+        )
+    )
 
 
 def _thinned_past(

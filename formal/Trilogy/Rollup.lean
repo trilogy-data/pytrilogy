@@ -258,45 +258,24 @@ theorem Rollup.count_group (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
   revert hc hn
   cases sqlSum (storedAll g ks (keep g q rows) (countAgg v)) <;> simp [coalesce0]
 
-/-- A grand total under Trilogy's rule that a group formed from no rows is
-no row (`HAVING count(*) > 0`): present only when it read a row. -/
-def total {β : Type} (read : List β) (x : Option Int) : Option (Option Int) :=
-  if read = [] then none else some x
-
-/-- **A COUNT grand total rolls up**, row presence included, once the re-sum
-carries the same no-rows guard as the direct aggregate. -/
+/-- **A COUNT grand total rolls up.** A select with no keys is one row
+whatever its WHERE keeps, so its count is 0 over no rows: the re-sum of the
+stored counts is that count once coalesced, the summary holding no partial
+for a group of no rows. -/
 theorem Rollup.grand_total_count (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
     (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks)
     (v : α → Option Int) (q : κ → Bool) :
-    total (stored g ks rows (countAgg v) q) (sqlSum (stored g ks rows (countAgg v) q)) =
-      total (keep g q rows) (countAgg v (keep g q rows)) := by
-  have hcov' : ∀ r ∈ keep g q rows, g r ∈ ks :=
-    fun r hr => hcov r (List.mem_filter.mp hr).1
-  by_cases hk : keep g q rows = []
-  · have hs : stored g ks rows (countAgg v) q = [] := by
-      rw [stored_keep]; exact (storedAll_nil_iff g ks _ hcov' _).mpr hk
-    simp [total, hs, hk]
-  · have hs : stored g ks rows (countAgg v) q ≠ [] := by
-      rw [stored_keep]; exact fun e => hk ((storedAll_nil_iff g ks _ hcov' _).mp e)
-    simp [total, hs, hk, Rollup.count_group g ks hnd rows hcov v q hk, countAgg]
+    coalesce0 (sqlSum (stored g ks rows (countAgg v) q)) =
+      countAgg v (keep g q rows) := by
+  simpa [countAgg] using Rollup.count_coalesce g ks hnd rows hcov v q
 
-theorem Rollup.grand_total_sum (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
-    (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks)
-    (v : α → Option Int) (q : κ → Bool) :
-    total (stored g ks rows (sumAgg v) q) (sqlSum (stored g ks rows (sumAgg v) q)) =
-      total (keep g q rows) (sumAgg v (keep g q rows)) := by
-  have hcov' : ∀ r ∈ keep g q rows, g r ∈ ks :=
-    fun r hr => hcov r (List.mem_filter.mp hr).1
-  have he : stored g ks rows (sumAgg v) q = [] ↔ keep g q rows = [] := by
-    rw [stored_keep]; exact storedAll_nil_iff g ks _ hcov' _
-  simp only [total, he, Rollup.sum_exact g ks hnd rows hcov v q]
-
-/-- Without the guard, a grand total that matches no row differs: COUNT reads
-no row, a bare `sum(n)` over the summary reads one NULL. -/
+/-- Without the coalesce, a count grand total that matches no row differs:
+COUNT reads 0 over no rows, a bare `sum(n)` over the summary one NULL. -/
 theorem Rollup.bare_sum_of_count_null :
     sqlSum (stored (fun r : Nat × Nat => r.1) [1] [(1, 7)] (countAgg (fun r => some r.2))
         (fun _ => false)) = none ∧
-      total (keep (fun r : Nat × Nat => r.1) (fun _ => false) [(1, 7)]) (some 0) = none := by
+      countAgg (fun r : Nat × Nat => some r.2)
+        (keep (fun r : Nat × Nat => r.1) (fun _ => false) [(1, 7)]) = some 0 := by
   decide
 
 /-- A filter on a column the summary's grain does not determine cannot be
@@ -452,26 +431,6 @@ theorem Rollup.max_exact (g : α → κ) (ks : List κ) (rows : List α)
       stored g ks rows (minAgg (fun r => negOpt (v r))) q := by
     simp only [stored, List.map_map, Function.comp_def, negOpt_maxAgg]
   rw [sqlMax, hneg, Rollup.min_exact g ks rows hcov, ← negOpt_maxAgg, negOpt_negOpt]
-
-theorem Rollup.grand_total_min (g : α → κ) (ks : List κ) (rows : List α)
-    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) (q : κ → Bool) :
-    total (stored g ks rows (minAgg v) q) (sqlMin (stored g ks rows (minAgg v) q)) =
-      total (keep g q rows) (minAgg v (keep g q rows)) := by
-  have hcov' : ∀ r ∈ keep g q rows, g r ∈ ks :=
-    fun r hr => hcov r (List.mem_filter.mp hr).1
-  have he : stored g ks rows (minAgg v) q = [] ↔ keep g q rows = [] := by
-    rw [stored_keep]; exact storedAll_nil_iff g ks _ hcov' _
-  simp only [total, he, Rollup.min_exact g ks rows hcov v q]
-
-theorem Rollup.grand_total_max (g : α → κ) (ks : List κ) (rows : List α)
-    (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int) (q : κ → Bool) :
-    total (stored g ks rows (maxAgg v) q) (sqlMax (stored g ks rows (maxAgg v) q)) =
-      total (keep g q rows) (maxAgg v (keep g q rows)) := by
-  have hcov' : ∀ r ∈ keep g q rows, g r ∈ ks :=
-    fun r hr => hcov r (List.mem_filter.mp hr).1
-  have he : stored g ks rows (maxAgg v) q = [] ↔ keep g q rows = [] := by
-    rw [stored_keep]; exact storedAll_nil_iff g ks _ hcov' _
-  simp only [total, he, Rollup.max_exact g ks rows hcov v q]
 
 /-- AVG does not re-aggregate: the average of per-group averages weighs each
 group once, whatever its row count. -/
@@ -1017,28 +976,28 @@ theorem keep_true (g : α → κ) (rows : List α) : keep g (fun _ => true) rows
   simp [keep]
 
 /-- **A total gate reads the summary** (`SUM`): any row predicate `p` beside a
-test `t` of the guarded total keeps the same rows whether the total is the
-re-sum of the stored partials or the sum over the rows. -/
+test `t` of the total keeps the same rows whether the total is the re-sum of
+the stored partials or the sum over the rows. -/
 theorem Rollup.total_gate_from_summary (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
     (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int)
-    (p : α → Bool) (t : Option (Option Int) → Bool) :
+    (p : α → Bool) (t : Option Int → Bool) :
     let s := stored g ks rows (sumAgg v) (fun _ => true)
-    rows.filter (fun r => p r && t (total s (sqlSum s))) =
-      rows.filter (fun r => p r && t (total rows (sumAgg v rows))) := by
+    rows.filter (fun r => p r && t (sqlSum s)) =
+      rows.filter (fun r => p r && t (sumAgg v rows)) := by
   intro s
-  have h := Rollup.grand_total_sum g ks hnd rows hcov v (fun _ => true)
+  have h := Rollup.sum_exact g ks hnd rows hcov v (fun _ => true)
   rw [keep_true] at h
   simp only [s, h]
 
 /-- The same for `MIN`, the total the sweep's seeds gate on. -/
 theorem Rollup.total_gate_from_summary_min (g : α → κ) (ks : List κ)
     (rows : List α) (hcov : ∀ r ∈ rows, g r ∈ ks) (v : α → Option Int)
-    (p : α → Bool) (t : Option (Option Int) → Bool) :
+    (p : α → Bool) (t : Option Int → Bool) :
     let s := stored g ks rows (minAgg v) (fun _ => true)
-    rows.filter (fun r => p r && t (total s (sqlMin s))) =
-      rows.filter (fun r => p r && t (total rows (minAgg v rows))) := by
+    rows.filter (fun r => p r && t (sqlMin s)) =
+      rows.filter (fun r => p r && t (minAgg v rows)) := by
   intro s
-  have h := Rollup.grand_total_min g ks rows hcov v (fun _ => true)
+  have h := Rollup.min_exact g ks rows hcov v (fun _ => true)
   rw [keep_true] at h
   simp only [s, h]
 

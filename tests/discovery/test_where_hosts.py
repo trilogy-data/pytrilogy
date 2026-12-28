@@ -1,9 +1,9 @@
 """`formal/Trilogy/SelectGrain.lean` (`where_filters_group_rows`,
 `gate_host_skips_select_rows`, `value_pair_drops_null_group`,
-`guard_precedence_emits_empty_total`): a WHERE filters the rows every
-aggregate reads, not only the group a filtered aggregate's condition reads; a
-value is paired by its grain, never by itself; the empty-total guard conjoins
-the whole HAVING. Rows checked by hand against `ROWS` of
+`where_total_over_no_rows`): a WHERE filters the rows every aggregate reads,
+not only the group a filtered aggregate's condition reads; a value is paired
+by its grain, never by itself; a select with no keys is one row whatever its
+WHERE keeps. Rows checked by hand against `ROWS` of
 `test_oracle_sweep_laws.py`."""
 
 import pytest
@@ -75,7 +75,8 @@ CASES = [
         ),
         [],
     ),
-    # `a or b and count(*) > 0` emitted the empty total
+    # a WHERE keeping nothing leaves the total over no rows, which the HAVING
+    # tests
     (
         (
             "select min(height) as v0, count_distinct(tag) by * as v1 where "
@@ -83,14 +84,14 @@ CASES = [
             "max(height) by city, tree_form and city = 'B')) having count(tree_id) "
             "by * <= 0 or sum(height) by * <= 0;"
         ),
-        [],
+        [(None, 0)],
     ),
     (
         (
             "select bool_or(tall) as v0 where max(height) by tree_form < 0 having "
             "count(tree_id) by * > 6 or count(tree_id) by * != 3;"
         ),
-        [],
+        [(None,)],
     ),
 ]
 

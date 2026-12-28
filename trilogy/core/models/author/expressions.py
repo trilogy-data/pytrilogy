@@ -62,6 +62,19 @@ def _case_or_function_parts(
     return [expr.expr]
 
 
+def inline_parts(expr: Any) -> list[Any]:
+    """The operands a row-level expression is computed from, one level down."""
+    if isinstance(expr, (Function, CaseWhen, CaseSimpleWhen, CaseElse)):
+        return _case_or_function_parts(expr)
+    if isinstance(expr, (Comparison, Conditional)):
+        return [expr.left, expr.right]
+    if isinstance(expr, Between):
+        return [expr.left, expr.low, expr.high]
+    if isinstance(expr, (Parenthetical, FunctionCallWrapper)):
+        return [expr.content]
+    return []
+
+
 @dataclass
 class ArgBinding(Namespaced, DataTyped):
     name: str

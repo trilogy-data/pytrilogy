@@ -1,6 +1,7 @@
+import os
 import random
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from logging import getLogger
 from typing import Any
@@ -56,6 +57,15 @@ class MagicConstants(Enum):
 
 NULL_VALUE = MagicConstants.NULL
 
+AGENT_MODE_ENV = "TRILOGY_AGENT_MODE"
+
+
+def agent_mode_from_env() -> bool:
+    """Whether the environment declares that an agent, not a person, is writing
+    the queries and reading the output."""
+    value = os.environ.get(AGENT_MODE_ENV) or ""
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
 
 @dataclass
 class Optimizations:
@@ -79,6 +89,9 @@ class Optimizations:
     strip_redundant_not_null: bool = True
     drop_identity_group: bool = True
     reuse_parent_lookup: bool = True
+    reuse_grouping: bool = True
+    drop_projection_join: bool = True
+    drop_constant_base: bool = True
     merge_twin_scans: bool = True
     fold_existence_into_aggregate: bool = True
     join_hoist: bool = True
@@ -148,6 +161,16 @@ class Parsing:
 
     strict_name_shadow_enforcement: bool = False
     select_as_definition: bool = True
+    # `count(1)` counts its one record, rarely the rows its author meant: raise
+    # on it in the parsed text (its imports are not checked). None raises in
+    # agent mode only.
+    reject_constant_count: bool | None = None
+
+    @property
+    def rejects_constant_count(self) -> bool:
+        if self.reject_constant_count is None:
+            return CONFIG.agent_mode
+        return self.reject_constant_count
 
 
 class ParserBackend(Enum):
@@ -162,6 +185,8 @@ class Config:
     human_identifiers: bool = True
     randomize_cte_names: bool = False
     validate_missing: bool = True
+    # `--agent` sets it for one CLI run
+    agent_mode: bool = field(default_factory=agent_mode_from_env)
     # Full gc pass when a DuckDB executor closes, so a long-lived process (a
     # server cycling engines) frees DuckDB instances held by reference cycles.
     collect_on_close: bool = True
@@ -186,3 +211,10 @@ class Config:
 CONFIG = Config()
 
 CONFIG.set_random_seed(42)
+
+
+def agent_parsing() -> Parsing:
+    """The settings for a query an agent wrote, whatever mode the process runs in."""
+    if CONFIG.parsing.reject_constant_count is None:
+        return replace(CONFIG.parsing, reject_constant_count=True)
+    return CONFIG.parsing

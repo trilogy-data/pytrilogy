@@ -18,7 +18,7 @@ from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
 from trilogy.core.models.execute.filters import zero_filled_counts
-from trilogy.core.models.execute.joins import Join, ResolvedSource
+from trilogy.core.models.execute.joins import Join, ResolvedSource, mirrors_full_join
 from trilogy.core.models.execute.merges import (
     _merged_partials,
     _merged_sources,
@@ -344,7 +344,17 @@ class QueryDatasource(ResolvedSource):
             existence_source_map=final_existence_source_map,
             datasources=list(merged_datasources.values()),
             grain=self.grain,
-            joins=unique(self.joins + other.joins, "unique_id"),
+            joins=unique(
+                [
+                    *self.joins,
+                    *(
+                        j
+                        for j in other.joins
+                        if not any(mirrors_full_join(j, held) for held in self.joins)
+                    ),
+                ],
+                "unique_id",
+            ),
             condition=self._merged_condition(other),
             source_type=self.source_type,
             # identity: dropping it reverts EXCEPT/INTERSECT to UNION_ALL,

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from weakref import ref
 
-from trilogy.constants import DEFAULT_NAMESPACE, ENV_CACHE_NAME
+from trilogy.constants import DEFAULT_NAMESPACE, ENV_CACHE_NAME, Parsing
 from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.exceptions import FrozenEnvironmentException
 from trilogy.core.models.author.concept import Concept, UndefinedConcept
@@ -264,9 +264,12 @@ class Environment(EnvironmentImports):
         return imps
 
     def parse(
-        self, input: str, namespace: str | None = None, persist: bool = False
+        self,
+        input: str,
+        namespace: str | None = None,
+        persist: bool = False,
+        parse_config: Parsing | None = None,
     ) -> tuple[Environment, list]:
-        from trilogy import parse
         from trilogy.core.query_persist import process_persist
         from trilogy.core.statements.author import (
             MultiSelectStatement,
@@ -274,13 +277,14 @@ class Environment(EnvironmentImports):
             SelectStatement,
             ShowStatement,
         )
+        from trilogy.parser import parse_text
 
         if namespace:
             new = Environment()
-            _, queries = new.parse(input)
+            _, queries = new.parse(input, parse_config=parse_config)
             self.add_import(namespace, new)
             return self, queries
-        _, queries = parse(input, self)
+        _, queries = parse_text(input, self, parse_config=parse_config)
         generatable = [
             x
             for x in queries

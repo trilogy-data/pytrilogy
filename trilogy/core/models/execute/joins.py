@@ -137,6 +137,9 @@ class Join(Generic[NodeT]):
     # a `sup` partner on the keys this join pairs them on
     # (`join_rows.narrow_covered_joins`)
     covers: frozenset[tuple[str, str]] = frozenset()
+    # planning only: a keyless outer join stated for the row it keeps where the
+    # other side has none (a total beside no rows, `final_totals.join_onto`)
+    keeps_row: bool = False
 
     def __post_init__(self):
         key = _node_key(self.right)
@@ -180,6 +183,7 @@ class Join(Generic[NodeT]):
             own_type=self.own_type,
             matched_left=self.matched_left,
             matched_right=self.matched_right,
+            keeps_row=self.keeps_row,
         )
 
     def repoint(self, node_for: Callable[[NodeT], NodeT]) -> None:
@@ -472,3 +476,28 @@ def _fold_pair(join: Join, pair: ConceptPair, joins: list[Join | UnnestJoin]) ->
                 other, Join(right=join.right, join_type=JoinType.INNER, pairs=[pair])
             )
     return False
+
+
+def _full_join_relation(join: Join) -> list:
+    """A FULL join's columns by the source each is of, whichever side states it."""
+    right = _node_key(join.right)
+    return [
+        (
+            {(_node_key(p.node), p.left.address), (right, p.right.address)},
+            set(p.modifiers),
+        )
+        for p in join.pairs
+    ]
+
+
+def mirrors_full_join(join: object, held: object) -> bool:
+    """`join` is `held` stated from its other side (`a FULL b`, `b FULL a`):
+    kept beside it, it would rename the source their readers join to."""
+    return (
+        isinstance(join, Join)
+        and isinstance(held, Join)
+        and join.join_type == held.join_type == JoinType.FULL
+        and bool(join.pairs)
+        and _node_key(join.right) != _node_key(held.right)
+        and _full_join_relation(join) == _full_join_relation(held)
+    )

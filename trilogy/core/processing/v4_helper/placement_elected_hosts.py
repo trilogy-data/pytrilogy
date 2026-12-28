@@ -2,8 +2,11 @@
 row-stream hosts."""
 
 from trilogy.core import graph as nx
-from trilogy.core.enums import Derivation
+from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.enums import Derivation, Granularity
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.processing.discovery_utility import stored_scalar
 
 from .constants import NESTED_DEPTHS
 from .edges import feeds_only_sets
@@ -202,6 +205,75 @@ def _hosts_carrying_condition_grain(
     return carrying or restricted
 
 
+def computed_constant(concept: BuildConcept) -> bool:
+    """A constant, or an expression over constants alone."""
+    if concept.derivation == Derivation.CONSTANT:
+        return True
+    if concept.derivation != Derivation.BASIC or concept.lineage is None:
+        return False
+    arguments = concept.lineage.concept_arguments
+    return bool(arguments) and all(computed_constant(a) for a in arguments)
+
+
+def _reads_only(gid: str, addresses: set[str], scope: _PlacementScope) -> bool:
+    """Every aggregate of `gid` is over one of `addresses`."""
+    arguments = {
+        a.address
+        for m in scope.buckets[gid].primary_members
+        if (concept := scope.environment.concepts.get(m)) and concept.lineage
+        for a in concept.lineage.concept_arguments
+        if a.address != ALL_ROWS_ADDRESS
+    }
+    return bool(arguments) and arguments <= addresses
+
+
+def _shows_rows(scope: _PlacementScope) -> bool:
+    return any(c.granularity != Granularity.SINGLE_ROW for c in scope.mandatory_list)
+
+
+def _total_hosts(producers: set[str], scope: _PlacementScope) -> tuple[str, ...]:
+    """A gate beside a select with no keys filters the rows its outputs
+    aggregate, not the one row they make: tested after them, a gate that
+    keeps nothing would drop the row an aggregate over nothing still is. The
+    groups reading the gate host it when every output is read through one."""
+    if not scope.mandatory_list or _shows_rows(scope):
+        return ()
+    # an aggregate group: a row scan would compute the gate inline over its
+    # own rows, where a summary need not hold the gate's inputs
+    hosts = tuple(
+        sorted(
+            gid
+            for gid in scope.main_lineage
+            if gid in scope.buckets
+            and scope.buckets[gid].derivation == Derivation.AGGREGATE
+            and all(scope.group_graph.has_edge(p, gid) for p in producers)
+        )
+    )
+    reached = set(hosts).union(
+        *(nx.descendants(scope.group_graph, gid) for gid in hosts)
+    )
+    produced = {
+        m
+        for gid in reached
+        if gid in scope.buckets
+        for m in scope.buckets[gid].primary_members
+    }
+    if any(
+        c.address not in produced and not computed_constant(c)
+        for c in scope.mandatory_list
+    ):
+        return ()
+    # one over values another host made reads rows already gated
+    held = {gid: set(scope.buckets[gid].primary_members) for gid in hosts}
+    return tuple(
+        gid
+        for gid in hosts
+        if not _reads_only(
+            gid, set().union(*(m for g, m in held.items() if g != gid)), scope
+        )
+    )
+
+
 def _post_aggregation_hosts(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -218,7 +290,14 @@ def _post_aggregation_hosts(
     # the aggregate inline at the HOSTING group's grain, so a `by *`
     # global gate silently becomes a per-output-grain HAVING.
     lineage_only = scope.lineage_only
-    producer_gids = _post_aggregation_producers(row_inputs, buckets, lineage_only)
+    # Beside rows, a stored scalar is as global as the total an atom compares
+    # it with (`pop > 3 or count(x) by * > 3`).
+    values = {
+        c.address
+        for c in atom.row_arguments
+        if not (stored_scalar(c) and _shows_rows(scope))
+    }
+    producer_gids = _post_aggregation_producers(values, buckets, lineage_only)
     if producer_gids:
         # LINEAGE-only descendants: a CONSTRAINT successor is the
         # d0 consumer the gate must sit ABOVE, not a group that
@@ -230,6 +309,10 @@ def _post_aggregation_hosts(
                 reach |= nx.descendants(lineage_only, gid)
             allowed = reach if allowed is None else (allowed & reach)
         candidates = [gid for gid in candidates if gid in (allowed or set())]
+        if not candidates and (hosts := _total_hosts(producer_gids, scope)):
+            return candidates, [
+                ConditionPlacement(atom, hosts, PlacementReason.UPSTREAM_MOST)
+            ]
         if not candidates:
             # The producers' branches only reconverge at FINAL. Over a
             # region domain, the producer joins nothing below it.

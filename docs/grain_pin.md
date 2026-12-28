@@ -10,14 +10,16 @@ and the key-domain rule defines it on every row the select has.
 
 ## The rule
 
-`coalesce(...)` and a `CASE ... ELSE ...` take a value where their inputs are NULL,
-so where they are evaluated decides what they say on a padded row. A select
-evaluates them on its own row, the way a bare aggregate groups by the select's
-grain: the select's other keys become implicit inputs.
+`coalesce(...)`, a `CASE ... ELSE ...` and a null test (`x is null`, `x is not
+null`) take a value where their inputs are NULL, so where they are evaluated
+decides what they say on a padded row. A select evaluates them on its own row,
+the way a bare aggregate groups by the select's grain: the select's other keys
+become implicit inputs.
 
 ```
 select customer_id, status;          -- cat (no orders): 'in-transit'
 select customer_id, coalesce(amount, 0) as a;   -- cat: 0
+where amount is null select customer_id;        -- cat, and any NULL amount
 select order_id, status;             -- unchanged: the expression's own grain
 ```
 
@@ -25,7 +27,17 @@ select order_id, status;             -- unchanged: the expression's own grain
   inputs and the WHERE read the same pinned value, as they read the same bare
   aggregate: `where status = 'in-transit'` keeps cat, `count(status)` per customer
   counts cat's row, `sum(coalesce(amount, 0))` per customer gives cat 0. An inline
-  expression pins like its named spelling.
+  expression pins like its named spelling, and a null test like the CASE that
+  spells it, on a key as on a property: `where order_id is null select
+  customer_id` is cat. `order_id is not null and amount is null` asks for an
+  order whose amount is NULL.
+- **No anchor, no pin.** `where amount is null select 1` over no orders keeps
+  nothing, and `where order_id is null select order_id` makes up no order: a
+  select with no other key has no row lacking the inputs
+  (`formal/Trilogy/Population.lean`, `Pred.pinned`).
+- **Nothing to absorb, no pin.** A null test of a column the WHERE already
+  proves present says the same on every row kept, so it is left where it is
+  (`grain_pin.present_under`).
 - **An aggregate with a `by` defines its own input rowset:** its inputs pin to
   that `by`, not to the outer select. `sum(coalesce(amount, 0)) by customer_id`
   gives cat 0; `sum(amount_or_zero) by order_id` reads order rows and pins nothing.
@@ -42,8 +54,7 @@ select order_id, status;             -- unchanged: the expression's own grain
 - **Not pinned:** a select with no other key (`select status, count(customer_id)`
   keeps its NULL group); a ROLLUP/CUBE select, whose outputs are grouping keys
   of the subtotal pass; a scope with no `~` binding or coalescing join (nothing
-  pads); `IS [NOT] NULL` alone (it feeds presence probes and null-rejection
-  proofs, so `undelivered` stays NULL on a padded row); a `grain()` hash.
+  pads); a presence probe, which tests its own side of a join; a `grain()` hash.
 - **A rowset is a select:** a value pinned in its body is a real value of its rows.
 
 ## Persistence
@@ -95,7 +106,8 @@ columns, and every query returns the same rows on both.
   a key bound beside the rows) is not, so the roots stay one scan rather than
   sourcing it alone and joining it to the pinned value on nothing
   (`group_rule_roots._relation_splits`).
-- `NULL_ABSORBING_FUNCTIONS` is the registry: another function whose output the
+- `is_null_absorbing` decides what pins, `NULL_ABSORBING_FUNCTIONS` its
+  functions: another function whose output the
   select grain changes is added there, with oracle cases.
 - A pinned value read by a WHERE makes the condition node absorb the region, so
   a value keyed on the solid rows alone (an aggregate by a no-ELSE CASE) can

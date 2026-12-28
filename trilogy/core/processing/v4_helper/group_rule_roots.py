@@ -301,33 +301,21 @@ def _link_shared_bindings(
 
 
 def _link_where_scans(undirected: nx.Graph, main_items: list[NodeItem]) -> None:
-    """A WHERE row argument filters every scan of the select's rows: a root
-    bound beside it is read under it, aggregate or not. Without a shared
-    consumer (a summary serving one aggregate, the trees another) the
-    split would read the other scan unfiltered
-    (`Rollup.where_filters_every_scan`). A dimension's column filters
-    every scan binding its key (`tree_form` the trees, through `species`).
-    So does a WHERE aggregate's key, which pairs the gate with the rows
+    """A WHERE row argument filters every scan of the select's rows: a root it
+    joins to is read under it, aggregate or not. Without a shared consumer (a
+    summary serving one aggregate, the trees another) the split would read
+    the other scan unfiltered (`Rollup.where_filters_every_scan`), whether one
+    table binds both or a table the query never names joins them (`climate`
+    of a region filters the trees, through their cities). So does a WHERE
+    aggregate's key, which pairs the gate with the rows
     (`Filters.gate_keys_tie_the_scans`)."""
-    n = len(main_items)
-    for i in range(n):
-        node_i, data_i = main_items[i]
-        if (
-            not (data_i.where_row_arg or data_i.where_gate_key)
-            or not data_i.datasource_bindings
-        ):
+    for node_i, data_i in main_items:
+        if not (data_i.where_row_arg or data_i.where_gate_key):
             continue
-        determinants = data_i.keys | data_i.determining_key_roots
-        bindings = data_i.datasource_bindings.union(
-            *(
-                data_k.datasource_bindings
-                for _, data_k in main_items
-                if data_k.address in determinants
-            )
-        )
-        for j in range(n):
-            node_j, data_j = main_items[j]
-            if i != j and bindings & data_j.datasource_bindings:
+        for node_j, data_j in main_items:
+            if node_i != node_j and (
+                data_i.joined_datasources & data_j.joined_datasources
+            ):
                 undirected.add_edge(node_i, node_j)
 
 

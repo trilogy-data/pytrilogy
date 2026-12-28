@@ -358,6 +358,8 @@ class TestResolveMultiselect:
             conditions=None,
             complete_partials=True,
             staged_conditions=None,
+            shown_totals=frozenset(),
+            read_stored=True,
         ):
             seen_envs.append(environment)
             return v4.BuildInfo(

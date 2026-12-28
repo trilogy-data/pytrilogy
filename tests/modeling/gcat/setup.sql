@@ -411,7 +411,9 @@ SELECT
     "OpOrbit",
     "OQUAL",
     "AltNames"
-FROM read_parquet('https://storage.googleapis.com/trilogy_public_models/duckdb/launch_report/satcat_three.parquet');
+FROM read_parquet('https://storage.googleapis.com/trilogy_public_models/duckdb/launch_report/satcat_three.parquet')
+-- a catalogue number held for an object not yet described
+WHERE "Piece" != '-';
 
 
 -- OPTIMIZATION

@@ -6,6 +6,7 @@ from functools import partial
 from typing import Any
 
 from trilogy.core import graph as nx
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BuildWhereClause
@@ -42,6 +43,7 @@ from .planned_key_sides import (
     side_members,
 )
 from .strategy_common import (
+    _concepts_at,
     _FinalCover,
     _gate_grain_keys,
     _required_final_contract,
@@ -179,6 +181,14 @@ def _apply_final_conditions(
     mandatory_addresses = {c.address for c in mandatory_list}
     if final_conditions is None:
         return node
+    # a total one of its own gates read is not carried on
+    holds -= {
+        c.address
+        for c in _concepts_at(
+            environment, filter_only_addrs - {o.address for o in node.output_concepts}
+        )
+        if c.derivation == Derivation.AGGREGATE and c.grain.total
+    }
     # Project only the user-requested columns. The merge below may expose
     # extra align inputs (per-arm keys folded into the align key) that
     # aren't mandatory and don't render at this layer.

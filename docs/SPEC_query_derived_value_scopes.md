@@ -296,8 +296,8 @@ final `year = 1999` condition under `output row filters`.
 
 ### Same expression in WHERE and SELECT
 
-WHERE dual-scope normalization may create distinct planned computations from
-one authored-looking expression. If their effective scopes differ, emit two
+A value named in both is two: the WHERE tests the one over every row, the
+select shows the one over the rows the WHERE kept. If their effective scopes differ, emit two
 entries with disambiguated names such as `(filter scope)` and `(output scope)`.
 Do not merge solely because expression text matches.
 

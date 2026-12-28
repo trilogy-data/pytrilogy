@@ -421,8 +421,8 @@ theorem ratio_parts_exact (g : α → κ) (ks : List κ) (hnd : ks.Nodup)
     (hne : keep g (fun k => q k && decide (h k = t)) rows ≠ []) :
     sqlSum (stored g ks rows (countAgg v) (fun k => q k && decide (h k = t))) =
         some (sqlCount ((keep g (fun k => q k && decide (h k = t)) rows).map v)) ∧
-      total (stored g ks rows (countAgg v) q) (sqlSum (stored g ks rows (countAgg v) q)) =
-        total (keep g q rows) (countAgg v (keep g q rows)) :=
+      coalesce0 (sqlSum (stored g ks rows (countAgg v) q)) =
+        countAgg v (keep g q rows) :=
   ⟨Rollup.count_group g ks hnd rows hcov v _ hne,
     Rollup.grand_total_count g ks hnd rows hcov v q⟩
 

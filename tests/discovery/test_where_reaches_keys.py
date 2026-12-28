@@ -120,7 +120,7 @@ SUMMARY_CASES = {
             " where species != 'Tilia' order by species;"
         ),
         [("Acer", 15, 3), ("Quercus", 15, 5), ("Ulmus", 15, None)],
-        False,
+        True,
     ),
     "count_total_beside_summary_read": (
         (

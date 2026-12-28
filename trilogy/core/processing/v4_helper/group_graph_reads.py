@@ -663,6 +663,12 @@ def _inline_window(
     )
     if parent is None or not _renders_inline(attrs, sets, gid, parent):
         return None
+    # a WHERE group's inputs are not stated until its atoms are placed: what it
+    # derives from has to feed the window too
+    if a.depth_label == DepthLabel.D1 and not set(
+        lineage_predecessors(group_graph, group_edges, gid)
+    ) <= nx.ancestors(group_graph, parent) | {parent}:
+        return None
     return parent
 
 

@@ -16,7 +16,7 @@ from trilogy.constants import logger
 from trilogy.core.enums import Derivation, Granularity, JoinType
 from trilogy.core.graph_models import datasource_to_node
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.condition_implication import condition_implies
+from trilogy.core.models.build.condition_implication import condition_meets
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.functional_dependency import strict_fd_closure
@@ -255,7 +255,7 @@ def _bridge_scan_conditions(
         isinstance(ds_obj, BuildDatasource)
         and ds_obj.non_partial_for is not None
         and request.conditions is not None
-        and condition_implies(
+        and condition_meets(
             request.conditions.conditional, ds_obj.non_partial_for.conditional
         )
     ):

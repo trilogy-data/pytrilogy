@@ -85,6 +85,19 @@ FOUND_SEEDS: list[int] = [
     1210,
     # an avg over an avg column: the oracle's avg is exact until compared
     38152,
+    # #1366: a body resolved under its reader pads on its own verdict; a gate
+    # inside a body reaches the total beside it
+    *(712, 1117),
+    # beside an empty population (#1374)
+    132,
+    1167,
+    1860,
+    1024,
+    1100,
+    1581,
+    1604,
+    1797,
+    1976,
 ]
 OPEN: dict[tuple[int, str], str | None] = {}
 
