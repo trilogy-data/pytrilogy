@@ -546,6 +546,19 @@ def render_mod(args: list[str], types: list) -> str:
     return base_render_mod(args)
 
 
+def render_round(args: list[str], types: list) -> str:
+    """`round` reads a negative digit count as 0 here; scale by the power of
+    ten to round to tens and up, as DuckDB does."""
+    value, digits = args[0], args[1]
+    if digits.isdigit():
+        return f"round({value},{digits})"
+    step = f"power(10, -({digits}))"
+    return (
+        f"CASE WHEN {digits} < 0 THEN round(({value}) / {step}) * {step}"
+        f" ELSE round({value},{digits}) END"
+    )
+
+
 MONTH_FACTOR = {"month": 1, "quarter": 3, "year": 12}
 OFFSET_UNIT = {
     "day": ("day", 1),
@@ -661,6 +674,7 @@ FUNCTION_MAP = {
     FunctionType.FORMAT_TIME: lambda x, types: f"strftime({x[1]}, {x[0]})",
     FunctionType.PARSE_TIME: lambda x, types: f"datetime({x[0]})",
     FunctionType.RANDOM: lambda x, types: f"(abs(random()) % {x[0]})",
+    FunctionType.ROUND: render_round,
     FunctionType.MOD: render_mod,
     # the multi-argument max/min are greatest/least, NULL if any argument is
     FunctionType.GREATEST: render_present_extreme("max"),

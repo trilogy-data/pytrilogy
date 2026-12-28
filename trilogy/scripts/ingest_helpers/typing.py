@@ -10,9 +10,10 @@ if TYPE_CHECKING:
 # resolves whole-number columns to either, depending on the source).
 _INT_TYPES = frozenset({DataType.INTEGER, DataType.BIGINT})
 
-# Money is always continuous in a warehouse; an integer column named `*_usd` is
-# far more likely a count of cents (or an id) than an amount, so it stays bare.
-_CURRENCY_TYPES = frozenset(
+# Money and coordinates are continuous in a warehouse; an integer column named
+# `*_usd` is far more likely a count of cents (or an id) than an amount, so it
+# stays bare.
+_FRACTIONAL_TYPES = frozenset(
     {DataType.FLOAT, DataType.DOUBLE, DataType.NUMERIC, DataType.NUMBER}
 )
 # ISO codes we accept as a name token. Restricted to currencies people actually
@@ -50,7 +51,7 @@ _CURRENCY_PATTERNS: dict[str, Any] = {
             "patterns": [rf"(?:^|_){code}(?:$|_)"],
             "import": "std.currency",
             "type_name": code,
-            "base_type": _CURRENCY_TYPES,
+            "base_type": _FRACTIONAL_TYPES,
             "priority": 1,
         }
         for code in _CURRENCY_CODES
@@ -60,7 +61,7 @@ _CURRENCY_PATTERNS: dict[str, Any] = {
             "patterns": [rf"(?:^|_)(?:{word})(?:$|_)" for word in words],
             "import": "std.currency",
             "type_name": code,
-            "base_type": _CURRENCY_TYPES,
+            "base_type": _FRACTIONAL_TYPES,
         }
         for code, words in _CURRENCY_WORDS.items()
     },
@@ -146,7 +147,7 @@ RICH_TYPE_PATTERNS: dict[str, dict[str, Any]] = {
             "patterns": [r"(?:^|_)lat(?:$|_)", r"(?:^|_)latitude(?:$|_)"],
             "import": "std.geography",
             "type_name": "latitude",
-            "base_type": DataType.FLOAT,
+            "base_type": _FRACTIONAL_TYPES,
         },
         "longitude": {
             "patterns": [
@@ -157,7 +158,7 @@ RICH_TYPE_PATTERNS: dict[str, dict[str, Any]] = {
             ],
             "import": "std.geography",
             "type_name": "longitude",
-            "base_type": DataType.FLOAT,
+            "base_type": _FRACTIONAL_TYPES,
         },
         "city": {
             "patterns": [r"(?:^|_)city(?:$|_)"],

@@ -360,6 +360,8 @@ class JobRun(BaseModel):
     job_id: str
     schedule_id: str | None = None
     status: str
+    #: Compiled and checked, wrote nothing; ``output.assets`` holds what it saw.
+    dry_run: bool = False
     started_at: datetime | None = None
     finished_at: datetime | None = None
     output: Any = None
@@ -417,6 +419,8 @@ class Schedule(BaseModel):
 
 class ScheduleExt(Schedule):
     """``routes/schedules.rs::ScheduleExt`` — a schedule plus its bound jobs."""
+
+    parameters: dict[str, Any] | None = None
 
     #: The binding, which is what reconciliation matches on. Defaulted empty
     #: because it postdates the field below: an API that does not send it

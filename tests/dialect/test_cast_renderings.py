@@ -28,6 +28,11 @@ RENDERED = [
         """CASE ("s"."i" > 0) WHEN 1 THEN 'true' WHEN 0 THEN 'false' END""",
     ),
     (Dialects.BIGQUERY, "v::bool", bool_from_text("`s`.`v`")),
+    (
+        Dialects.BIGQUERY,
+        "v::numeric(10,2)",
+        "round(cast(`s`.`v` as NUMERIC), 2)",
+    ),
     (Dialects.PRESTO, "v::bool", bool_from_text('"s"."v"')),
     (Dialects.MYSQL, "v::bool", bool_from_text("`s`.`v`")),
     (

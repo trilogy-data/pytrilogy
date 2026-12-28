@@ -20,11 +20,7 @@ TRILOGY_CONFIG_NAME = "trilogy.toml"
 #: `completed` is the derived-edge rule (run after they succeed, skip if one
 #: failed); `failed` runs only when at least one of them failed — a repair
 #: script; `always` runs once they are all finished, whatever happened.
-#: `stale` is for a platform schedule: `after` names a `state` job, and the
-#: dependent is dispatched only if that job finds it stale. A local run has no
-#: such job to ask, so it orders nothing there.
-STALE_CONDITION = "stale"
-DEPENDENCY_CONDITIONS = ("completed", "failed", "always", STALE_CONDITION)
+DEPENDENCY_CONDITIONS = ("completed", "failed", "always")
 DEFAULT_DEPENDENCY_CONDITION = "completed"
 
 # Directory holding root datasource definitions, relative to the project root.

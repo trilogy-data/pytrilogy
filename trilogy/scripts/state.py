@@ -157,7 +157,7 @@ def _partition_states(
 def _snapshot_from_directory(
     cli_params: CLIRuntimeParams, input_path: PathlibPath, run_id: str | None
 ) -> StateSnapshot:
-    """Directory snapshot via the shared refresh probe (phases 1/2a/2b)."""
+    """Directory snapshot via the shared refresh probe."""
     from trilogy.scripts.refresh import probe_directory_state
 
     probe = probe_directory_state(cli_params, input_path)
@@ -167,10 +167,6 @@ def _snapshot_from_directory(
         for asset in plan.refresh_assets:
             stale_map.setdefault(asset.datasource_id, asset)
     merged_watermarks = _merge_dicts([p.watermarks for _, p in probe.plans_by_node])
-    # Root watermarks are collected in phase 2a and injected into plans, but a
-    # root probed only there should still show its observed values.
-    for ds_id, wm in probe.all_root_watermarks.items():
-        merged_watermarks.setdefault(ds_id, wm)
     merged_concept_max = _merge_dicts(
         [p.concept_max_watermarks for _, p in probe.plans_by_node]
     )

@@ -2,9 +2,11 @@
 
 One process tree answers for thousands of (entrypoint, params) targets, which is
 what an orchestrator needs to skip the runs that would only report "up to date".
-The verdict is ``refresh``'s own plan (``plan_script_refresh``), never a second
-opinion. What is shared is only the cost around it: DuckDB connections with their
-extensions loaded, and python datasource scripts (``dialect/script_pool.py``).
+The verdict is ``refresh``'s own plan, never a second opinion: a file is planned
+by ``plan_script_refresh`` and a directory by ``probe_directory_state``, both
+through one ``SharedReadings`` per process, so no source or asset is read twice for
+the same params. Also shared are DuckDB connections with their extensions loaded,
+and python datasource scripts (``dialect/script_pool.py``).
 
 A verdict of ``unknown``, or no line at all, means "run it".
 """
@@ -27,6 +29,7 @@ from queue import Empty
 from threading import local
 from typing import TYPE_CHECKING, Any
 
+from trilogy.execution.state.readings import SharedReadings
 from trilogy.scripts.common import (
     CLIRuntimeParams,
     RefreshParams,
@@ -97,6 +100,7 @@ class TargetProber:
         self.config = config
         self.edialect = edialect
         self.pool = pool
+        self.readings = SharedReadings()
         self._local = local()
 
     def _open(self, path: Path, params: tuple[str, ...]) -> Executor:
@@ -139,7 +143,6 @@ class TargetProber:
             executor.close()
 
     def _is_fresh(self, target: Target, path: Path) -> tuple[bool, str | None]:
-        from trilogy.execution.state import InMemoryColumnStatsCache
         from trilogy.scripts.single_execution import plan_script_refresh
         from trilogy.utility import safe_open
 
@@ -148,22 +151,22 @@ class TargetProber:
             *(f"{name}={value}" for name, value in target.params.items()),
         )
         if path.is_dir():
-            from trilogy.scripts.refresh import directory_is_fresh
+            from trilogy.scripts.refresh import probe_directory_state
 
-            return (
-                directory_is_fresh(replace(self.cli_params, param=params), path),
-                None,
+            probe = probe_directory_state(
+                replace(self.cli_params, param=params), path, self.readings
             )
-        executor = self._executor(path, params)
-        with safe_open(path) as handle:
-            executor.parse_text(handle.read(), root=path)
-        plan, _ = plan_script_refresh(
-            executor,
-            RefreshParams().policy(path),
-            path,
-            cache=InMemoryColumnStatsCache(),
-        )
-        assets = plan.refresh_assets
+            assets = probe.refresh_assets
+            if not assets:
+                probe.require_a_source_of_truth()
+        else:
+            executor = self._executor(path, params)
+            with safe_open(path) as handle:
+                executor.parse_text(handle.read(), root=path)
+            plan, _ = plan_script_refresh(
+                executor, RefreshParams().policy(path), path, cache=self.readings
+            )
+            assets = plan.refresh_assets
         return not assets, (
             f"{assets[0].datasource_id}: {assets[0].reason}" if assets else None
         )

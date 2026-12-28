@@ -9,7 +9,6 @@ from trilogy.execution.state import StaleAsset
 from trilogy.parsing.exceptions import ParseError
 from trilogy.scripts.project_config import (
     DEFAULT_DEPENDENCY_CONDITION,
-    STALE_CONDITION,
     find_trilogy_config,
     load_declared_dependencies,
 )
@@ -35,15 +34,12 @@ def add_declared_edges(
     A declared edge names two scripts the run manages, or it is a mistake in
     the toml: raising here is what stops a mistyped `after` from silently
     ordering nothing. A declared edge over a derived one keeps its `when` —
-    the declaration is the more specific statement. A `stale` edge is the
-    platform's to apply and adds nothing here.
+    the declaration is the more specific statement.
     """
     config_path = find_trilogy_config(folder)
     if config_path is None:
         return
     for dep in load_declared_dependencies(config_path):
-        if dep.when == STALE_CONDITION:
-            continue
         scripts = dep.select(path_to_key)
         if not scripts:
             raise ValueError(

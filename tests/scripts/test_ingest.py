@@ -2978,3 +2978,11 @@ def test_header_lists_several_imports_one_per_line():
     }
     lines = [c.text for c in _describe_ingested(rec, bindings, [])]
     assert lines[1:] == ["# Imports:", "#   Item via Item,", "#   ship via Ship_Date."]
+
+
+@pytest.mark.parametrize(
+    "datatype", [DataType.FLOAT, DataType.DOUBLE, DataType.NUMERIC]
+)
+def test_coordinates_detected_for_fractional_types(datatype: DataType):
+    assert detect_rich_type("latitude", datatype) == ("std.geography", "latitude")
+    assert detect_rich_type("lon", datatype) == ("std.geography", "longitude")

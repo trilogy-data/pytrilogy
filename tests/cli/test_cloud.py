@@ -1100,6 +1100,36 @@ class TestRunWait:
         ).output
         assert "1 row(s)." in loud
 
+    @pytest.mark.parametrize("dry_run", [True, False])
+    @pytest.mark.parametrize(
+        "command", [("runs", "wait", "run-1"), ("runs", "show", "run-1")]
+    )
+    def test_a_dry_run_prints_the_assets_it_checked(
+        self, logged_in, run_cloud, command, dry_run
+    ):
+        assets = [
+            {"address": "s.orders", "status": "stale", "reason": "forced rebuild"},
+            {"address": "s.items", "status": "fresh", "reason": None},
+        ]
+        logged_in.set(
+            "GET",
+            self.ROUTE,
+            {
+                "id": "run-1",
+                "job_id": "job-1",
+                "job_name": "nightly",
+                "created_at": TS,
+                "status": "completed",
+                "finished_at": TS,
+                "dry_run": dry_run,
+                "output": {"assets": assets},
+            },
+        )
+        out = run_cloud(*command).output
+        assert ("Dry run run-1" in out) is dry_run
+        assert ("stale: s.orders (forced rebuild)" in out) is dry_run
+        assert ("fresh: s.items\n" in out) is dry_run
+
     def test_the_finished_run_is_a_json_event(self, logged_in, run_cloud, json_mode):
         self._progress(logged_in, "completed")
         result = run_cloud("runs", "wait", "run-1", "--poll-seconds", "0")
@@ -1337,6 +1367,10 @@ class TestDeployTokenCommands:
     def test_explicit_verbs_replace_the_default(self, logged_in, run_cloud):
         run_cloud("tokens", "create-deploy", "ci", "-c", "jobs:run", "-c", "jobs:read")
         assert self._body(logged_in)["capabilities"] == ["jobs:read", "jobs:run"]
+
+    def test_cancelling_is_its_own_verb(self, logged_in, run_cloud):
+        run_cloud("tokens", "create-deploy", "ci", "-c", "jobs:cancel")
+        assert self._body(logged_in)["capabilities"] == ["jobs:cancel"]
 
     def test_explicit_verbs_union_with_a_preset(self, logged_in, run_cloud):
         run_cloud(
@@ -2623,6 +2657,15 @@ class TestJobCommands:
         assert result.exit_code == 0
         assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
             "flags": {"skip-validation": ["a", "b"], "include-imports": []}
+        }
+
+    @pytest.mark.parametrize("option", ["--dry-run", "-n"])
+    def test_run_dry_run_sends_a_bare_flag(self, logged_in, run_cloud, option):
+        result = run_cloud("jobs", "run", "nightly", "--force", "orders", option)
+        assert result.exit_code == 0
+        assert logged_in.body_for("POST", f"/orgs/{logged_in.org}/jobs/job-1/run") == {
+            "force": ["orders"],
+            "flags": {"dry-run": []},
         }
 
     def test_run_refuses_a_flag_with_no_name(self, logged_in, run_cloud):
@@ -5366,6 +5409,53 @@ schedule = "0 0 7 * * *"
         ), "the superseded schedule must be removed, not left firing"
         posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
         assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
+
+    def test_pruning_a_job_replaces_the_schedule_it_was_on(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """The old schedule still binds the job being pruned. Read as somebody
+        else's, it stayed beside its replacement and every other job fired
+        twice."""
+        root = self._repo(tmp_path)
+        self._seed(logged_in)
+        key = cloud_mod.discover_projects(root)[0].source_key
+        gone = _job_payload("job-gone", "gone", source_key=f"{key}-gone")
+        logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [gone])
+        logged_in.set("DELETE", f"/orgs/{logged_in.org}/jobs/*", {})
+        old = _schedule_payload("old", "0 0 6 * * *", job_names=[])
+        old["job_ids"] = ["job-refresh", "job-publish", "job-gone"]
+        logged_in.set("GET", f"/orgs/{logged_in.org}/schedules", [old])
+
+        result = run_cloud("sync", str(root), "--prune")
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/schedules"
+        assert logged_in.requests_for("DELETE", f"{path}/sched-1")
+        assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-gone")
+        posted = logged_in.body_for("POST", path)
+        assert set(posted["job_ids"]) == {"job-refresh", "job-publish"}
+
+    @pytest.mark.parametrize("parameters", [None, {"day": "{{ run_date }}"}])
+    def test_an_exact_duplicate_schedule_is_removed(
+        self, logged_in, run_cloud, tmp_path, parameters
+    ):
+        """One with parameters of its own is a different schedule."""
+        root = self._repo(tmp_path)
+        rows = []
+        for i in (1, 2):
+            row = _schedule_payload(f"s{i}", "0 0 6 * * *", job_names=[])
+            row |= {"id": f"sched-{i}", "job_ids": ["job-refresh", "job-publish"]}
+            rows.append(row)
+        rows[1]["parameters"] = parameters
+        self._seed(logged_in, schedules=rows)
+
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/schedules"
+        deleted = [
+            i for i in (1, 2) if logged_in.requests_for("DELETE", f"{path}/sched-{i}")
+        ]
+        assert len(deleted) == (0 if parameters else 1)
+        assert not logged_in.requests_for("POST", path)
 
     def _split_schedule(self, api, tmp_path: Path) -> Path:
         """A repo whose two jobs sit on two crons, over one live schedule that

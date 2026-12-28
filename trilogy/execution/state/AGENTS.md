@@ -17,9 +17,12 @@ are canonical; across environments the bridge is **physical**:
 
 - A snapshot read by a different model re-keys through `WatermarkValue.column`
   (`snapshot._rekey_for`) onto the reader's own addresses.
-- Cross-script root injection (`initial_watermarks`) is keyed by datasource
-  identifier, which only matches when the namespaces — and therefore the inner
-  addresses — match too; a non-matching identifier just re-probes.
+- Scripts of one probe share readings through `SharedReadings` (`readings.py`),
+  held by what a watermark query reads: the evaluated address, the physical
+  column and the kind of question. Two datasources over one script or file share
+  a reading, as do runs whose params leave the address alone. Anything new a
+  watermark query depends on (a datasource's `where`, today ignored) has to join
+  that key. What has no column behind it (a key reached by lineage) is read again.
 
 ### A build of no rows (`freshness by`, parquet, DuckDB)
 
@@ -105,9 +108,10 @@ A directory refresh builds each address through a store of its own, so the
 stores its preview planned with never saw the builds. `_run_one_asset` notes
 each real build or failed build on the `RunStores`; the snapshot's probe picks
 each owner script's planning store up with `catch_up`, which replays those
-notes (`record_build` / `invalidate_address`) before planning, and reuses a
-root address's phase-2a readings unless a root there reads something the run
-changed (`root_readings`). The execute-time check of each node stays live: it
+notes (`record_build` / `invalidate_address`) before planning, so it keeps every
+reading the run left valid, roots included, and shares only what it reads anew.
+A store told of a change drops its `SharedReadings`, which predate it. The
+execute-time check of each node stays live: it
 is what sees a cascade.
 
 A dry run builds nothing, so `_run_one_asset` records nothing for it: counted
