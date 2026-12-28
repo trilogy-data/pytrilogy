@@ -85,11 +85,8 @@ clickhouse = ["clickhouse-sqlalchemy"]
 chdb = ["chdb"]
 ai = ["httpx"]
 cli = ["rich", "plotext<6"]
-# opentelemetry-api 1.46.0 made get_logger's arguments after the name
-# keyword-only, and fastapi 0.165.1 still passes them positionally, so every
-# app fails at its first request. Unpin once fastapi calls it by keyword.
-serve = ["fastapi", "uvicorn", "opentelemetry-api<1.46"]
-mcp = ["fastapi", "uvicorn", "mcp>=2,<3", "opentelemetry-api<1.46"]
+serve = ["fastapi>=0.165.2", "uvicorn", "opentelemetry-api"]
+mcp = ["fastapi>=0.165.2", "uvicorn", "mcp>=2,<3", "opentelemetry-api"]
 analysis = ["altair", "pandas", "vl-convert-python"]
 report = ["markdown", "altair", "pandas", "vl-convert-python", "playwright"]
 # Held to the vgi extension build pinned by VGI_EXTENSION_VERSION (trilogy/dialect/
