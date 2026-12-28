@@ -510,9 +510,11 @@ Reads the summary could serve:
 ### 1b. Cheapest source (`Cost.lean`)
 
 - `source_dominance.dominates` and the network search's `dominated_reads`
-  compare grains by component subset or binding, not the FD closure: a
-  summary at `(city)` is not coarser than a row table at `(tree_id)`, and two
-  rollup bindings at different grains with no arm tie. Sound, incomplete.
+  compare grains by component subset or binding, not the FD closure:
+  `dominates` alone does not see a summary at `(city)` as coarser than a row
+  table at `(tree_id)` (the network search does, the rows bind `city`), and
+  neither sees `(city, form)` as coarser than `(city, species)`. Sound,
+  incomplete.
 
 ### 1c. Summary coverage (`Cover.lean`)
 

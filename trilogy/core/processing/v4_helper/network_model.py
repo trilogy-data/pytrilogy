@@ -502,7 +502,8 @@ class SolutionCost:
     # Sources another candidate reading the same columns holds no more of the
     # query's rows than (`Cost.filtered_dominated_le`): one read in full beside
     # a twin the WHERE pre-filters (IMPLIED_EXACT), or a pre-filtered table
-    # beside a coarser source that applies the same WHERE.
+    # beside a coarser source that applies the same WHERE, or a full read
+    # beside a row-complete one at a coarser grain (`Cost.dominated_le`).
     dominated_reads: int
     # Non-terminal keys a pair needs to connect at all; one a pair joined on a
     # terminal merely shares is not charged.
