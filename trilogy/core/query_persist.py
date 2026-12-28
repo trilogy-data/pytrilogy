@@ -30,8 +30,6 @@ from trilogy.core.processing.v4_helper.staged_where import CROSS_ROW_DERIVATIONS
 from trilogy.core.query_processor import process_query
 from trilogy.core.statements.author import (
     PersistStatement,
-    SelectItem,
-    SelectStatement,
 )
 from trilogy.core.statements.execute import (
     MaterializedDataset,
@@ -186,21 +184,6 @@ def _bind_written_nulls(datasource: Datasource, nullable: set[str]) -> None:
             column.modifiers = [*column.modifiers, Modifier.NULLABLE]
 
 
-def _key_rows(
-    select: SelectStatement, datasource: Datasource
-) -> SelectStatement | None:
-    keys = [
-        SelectItem(content=item.content)
-        for item in select.selection
-        if item.concept.address in datasource.grain.components
-    ]
-    if not keys:
-        return None
-    return replace(
-        select, selection=keys, having_clause=None, order_by=None, limit=None
-    )
-
-
 def process_persist(
     environment: Environment,
     statement: PersistStatement,
@@ -230,7 +213,10 @@ def process_persist(
     try:
         ds.status = DatasourceState.UNPUBLISHED
         select = process_query(
-            environment=environment, statement=select_stmt, hooks=hooks
+            environment=environment,
+            statement=select_stmt,
+            hooks=hooks,
+            rows_only=True,
         )
     finally:
         ds.status = original_status
@@ -255,5 +241,4 @@ def process_persist(
         datasource=statement.datasource,
         partition_types=partition_types,
         create_mode=statement.create_mode,
-        key_rows=_key_rows(select_stmt, statement.datasource),
     )

@@ -276,6 +276,7 @@ def process_query(
     hooks: list[BaseHook] | None = None,
     having_alias: bool = False,
     supports_full_join: bool = True,
+    rows_only: bool = False,
 ) -> ProcessedQuery:
     # `TRILOGY_PLAN_TRACE=<file>`: every top-level statement writes its own
     # plan trace there (a recorder already running, the debugger script's,
@@ -284,13 +285,23 @@ def process_query(
     if trace_path is None or plan_trace.active():
         with gc_paused():
             return _process_query(
-                environment, statement, hooks, having_alias, supports_full_join
+                environment,
+                statement,
+                hooks,
+                having_alias,
+                supports_full_join,
+                rows_only,
             )
     plan_trace.start(str(statement))
     try:
         with gc_paused():
             return _process_query(
-                environment, statement, hooks, having_alias, supports_full_join
+                environment,
+                statement,
+                hooks,
+                having_alias,
+                supports_full_join,
+                rows_only,
             )
     finally:
         trace = plan_trace.stop()
@@ -451,6 +462,7 @@ def _process_query(
     hooks: list[BaseHook] | None,
     having_alias: bool,
     supports_full_join: bool,
+    rows_only: bool,
 ) -> ProcessedQuery:
     hooks = hooks or []
     build_lineage_sink: list[BuildSelectLineage | BuildMultiSelectLineage] = []
@@ -459,6 +471,7 @@ def _process_query(
         statement=statement,
         hooks=hooks,
         build_lineage_sink=build_lineage_sink,
+        rows_only=rows_only,
     )
     for hook in hooks:
         hook.process_root_datasource(root_datasource)

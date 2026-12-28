@@ -236,6 +236,9 @@ class BuildEnvironment:
     # plans (a rollup arm, `gen_rollup_select`): the pass is the select's, and
     # every aggregate at its keys computes in it.
     grouping: BuildGroupingSets | None = None
+    # A build's select: its keyed rows alone, no padded row to show a total
+    # beside none. Set by `get_query_node`; a rowset body's own is unset.
+    rows_only: bool = False
     # A delta materialization's baseline (`Factory.build_environment_delta`):
     # its classes carry over while every name matches the baseline's.
     class_baseline: "BuildEnvironment | None" = field(

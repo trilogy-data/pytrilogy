@@ -28,7 +28,6 @@ from trilogy.core.models.build.environment import (
 )
 from trilogy.core.models.build.functions import BuildFunction
 from trilogy.core.models.core import DataType
-from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.datasource import QueryDatasource, SourceJoin
 from trilogy.core.models.execute.joins import GuardTerm, Join, JoinGuard
 from trilogy.core.models.execute.pairs import ConceptPair, coalesced_key_groups
@@ -873,17 +872,3 @@ def _source_joins(
     ):
         base.guard = guard
     return base_joins
-
-
-def may_pad(ctes: list[CTE | UnionCTE]) -> bool:
-    """A plan that can return a row its rows did not hold: one with an outer
-    join on nothing."""
-    return any(
-        isinstance(join, Join)
-        and join.join_type in OUTER_JOIN_TYPES
-        and not join.pairs
-        and not join.concepts
-        and join.condition is None
-        for cte in ctes
-        for join in (cte.joins if isinstance(cte, CTE) else [])
-    )

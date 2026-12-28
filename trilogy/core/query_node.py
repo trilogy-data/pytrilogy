@@ -586,6 +586,7 @@ def get_query_node(
     build_lineage_sink: (
         list[BuildSelectLineage | BuildMultiSelectLineage] | None
     ) = None,
+    rows_only: bool = False,
 ) -> StrategyNode:
     if not statement.output_components:
         raise ValueError(f"Statement has no output components {statement}")
@@ -618,6 +619,7 @@ def get_query_node(
         datasource_build_cache=caches.datasource_build_cache,
         scoped_joins=caches.scoped_joins,
     )
+    build_environment.rows_only = rows_only
     if isinstance(build_statement, BuildSelectLineage):
         build_environment.partial_sources = elect_partials(
             build_statement.output_components,
@@ -653,6 +655,7 @@ def get_query_datasources(
     build_lineage_sink: (
         list[BuildSelectLineage | BuildMultiSelectLineage] | None
     ) = None,
+    rows_only: bool = False,
 ) -> QueryDatasource:
     join_clauses = (
         statement.join_clauses if isinstance(statement, SelectStatement) else []
@@ -665,6 +668,7 @@ def get_query_datasources(
         statement.as_lineage(environment),
         scoped_joins=scoped_joins,
         build_lineage_sink=build_lineage_sink,
+        rows_only=rows_only,
     )
 
     final_qds = ds.resolve()

@@ -8,7 +8,6 @@ import pytest
 
 from trilogy import Dialects
 from trilogy.core.models.environment.environment import Environment
-from trilogy.execution.assertions import DatasourceAssertionError
 
 THROUGH = datetime(2026, 1, 1)
 
@@ -98,10 +97,8 @@ file `{target}`
     ).fetchall()
 
 
-def test_refresh_refuses_a_padded_null_key(tmp_path: Path):
-    with pytest.raises(DatasourceAssertionError, match="NULL on every grain key"):
-        _refresh(tmp_path, "where false")
-    assert not (tmp_path / "out.parquet").exists()
+def test_refresh_of_no_rows_writes_none(tmp_path: Path):
+    assert _refresh(tmp_path, "where false") == []
 
 
 def test_refresh_with_a_key_filter_builds_no_row(tmp_path: Path):
@@ -143,39 +140,34 @@ def test_a_null_group_of_real_rows_is_built(value, shown, rows, keys):
     assert built == [(k, shown) for k in keys]
 
 
-def test_a_padded_key_is_refused_beside_a_total():
-    with pytest.raises(DatasourceAssertionError, match="NULL on every grain key"):
-        _build(
-            "(1, 10, 5)",
-            "persist o into out_t from where x > 1000 select z, count(id) by * as n;",
-        )
-
-
 @pytest.mark.parametrize(
-    "target",
+    "select",
     [
-        (
-            "datasource o (z: z, total: total) grain (z) address out_t"
-            " where z is not null; persist o where x > 1000;"
-        ),
-        (
-            "persist o into out_t from where x > 1000 select z, total"
-            " having z is not null;"
-        ),
+        "z, total",
+        "z, through",
+        "z, 1 as one",
+        "z, total, through, 1 as one",
+        "z, sum(x) as s, total",
+        "z, coalesce(sum(x), 0) as s, total",
+        "z, total + coalesce(z, 0) as t",
+        "id, x, total",
+        "id, total, rank id by x desc as r",
     ],
-    ids=["datasource where", "select having"],
 )
-def test_the_filters_the_refusal_names_build_no_row(target):
-    assert _build("(1, 10, 5)", target) == []
+def test_a_build_writes_no_padded_row(select: str):
+    build = "persist o into out_t from where x > {x} select {select};"
+    rows = "(1, 10, 5), (2, 20, null)"
+    assert len(_build(rows, build.format(x=0, select=select))) == 2
+    assert _build(rows, build.format(x=1000, select=select)) == []
 
 
-def test_the_refusal_says_the_selects_where_does_not_help():
-    with pytest.raises(DatasourceAssertionError, match="own `where` keeps the padded"):
-        _build(
-            "(1, 10, 5)",
-            "persist o into out_t from where x > 1000 and z is not null"
-            " select z, total;",
-        )
+def test_an_append_of_no_rows_adds_none():
+    built = _build(
+        "(1, 10, 5)",
+        "datasource o (z: z, total: total) grain (z) address out_t; persist o;"
+        " append o where x > 1000;",
+    )
+    assert built == [(5, 1)]
 
 
 @pytest.mark.parametrize(

@@ -82,9 +82,7 @@ class ProcessedQuery:
 
 @dataclass
 class ProcessedQueryPersist(ProcessedQuery, PersistQueryMixin):
-    # The grain keys of the select alone, which pad nothing: no rows here means
-    # an all-NULL key written is padding.
-    key_rows: "SelectStatement | None" = None
+    pass
 
 
 @dataclass
@@ -230,7 +228,7 @@ class ProcessedChartCopyStatement(CopyQueryMixin):
 
 # Import here to avoid circular import
 from trilogy.core.enums import ChartType
-from trilogy.core.statements.author import ChartPlacement, SelectStatement
+from trilogy.core.statements.author import ChartPlacement
 
 PROCESSED_STATEMENT_TYPES = (
     ProcessedCopyStatement

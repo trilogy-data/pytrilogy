@@ -4819,7 +4819,8 @@ test: they run in separate CI jobs and can be re-seeded or narrowed.
   aggregates (a `by *` gate, a summary's fused HAVING, an aggregate of a
   one-row column), so such a select's result is read off one row, and a
   CTE with no keys that filters its one row aggregates instead of collapsing.
-  A refresh that would write a row NULL on every grain key refuses it.
+  A build writes the select's rows alone, never the padded one: a table of
+  keyed rows holds no row for a total beside none.
 - **One-row values are planned apart from the rows** (0.3.607;
   `Population.padded`). The rows above were first kept by rewriting finished
   CTEs. The planner joins them instead (`v4_node_generators/one_row_select.py`):
