@@ -561,8 +561,12 @@ def _grain_wrap(
     environment: BuildEnvironment,
 ) -> StrategyNode:
     """`parent_node` aggregated to one bucket's grain; itself when already
-    there or when it cannot supply the bucket."""
-    if grain_comps == parent_grain_components or not grain_comps:
+    there, when it is one row, or when it cannot supply the bucket."""
+    if (
+        grain_comps == parent_grain_components
+        or not grain_comps
+        or _single_row_node(parent_node)
+    ):
         return parent_node
     if not grain_comps <= parent_outputs:
         return parent_node

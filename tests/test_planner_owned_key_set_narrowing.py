@@ -86,5 +86,5 @@ def test_a_subset_join_the_where_cuts_to_its_subset_side_joins_inner():
 
 def test_a_summary_table_holds_its_fact_tables_groups():
     joins, rows = _joins_and_rows(BASE + SUMMARY, SUMMARY_GROUPS)
-    assert joins == ["INNER"] * 5
+    assert joins == ["INNER"] * 3
     assert rows == [("B", "broadleaf", 7, None, None), ("B", "linden", 2, None, None)]

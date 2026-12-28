@@ -27,10 +27,12 @@ from .models import GroupAttrs, pairing_keys
 from .parent_folds import (
     _derives_from,
     _fold_constant_parents,
+    _fold_into_own_projection,
     _fold_passthrough_parents,
 )
 from .planned_key_lookups import _project_planned_keys
 from .planned_key_sides import (
+    SideOrigins,
     _gates_alone,
     _held_groups,
     _join_elected_bridges,
@@ -148,10 +150,12 @@ def _keyed_parents(
     ctx: _PreMerge,
     absorbed: dict[int, list[StrategyNode]],
     rows_absorbed: dict[int, list[StrategyNode]],
+    reads: Mapping[int, frozenset[str]],
 ) -> tuple[list[StrategyNode], dict[int, list[StrategyNode]]]:
     """The parents carrying, or projected to, the keys the plan joins them
     on, with their lookup sides held; and what each absorbed, by position."""
     environment = ctx.environment
+    stated = parents
     _carry_planned_keys(
         parents,
         origin,
@@ -183,7 +187,13 @@ def _keyed_parents(
             for parent in parents
         ],
     )
-    return parents, _absorbed_by_position(before, parents, rows_absorbed)
+    rows_absorbed = _absorbed_by_position(before, parents, rows_absorbed)
+    folded = _fold_into_own_projection(
+        parents,
+        [reads[id(old)] for old in stated],
+        rows_absorbed,
+    )
+    return folded, rows_absorbed
 
 
 def _bridged_parents(
@@ -324,12 +334,18 @@ def _pre_merge_parents(
     plan = _pre_merge_plan(parents, ctx, rows_absorbed)
     if plan is not None and origin is not None:
         parents, rows_absorbed = _keyed_parents(
-            parents, plan, origin, ctx, absorbed, rows_absorbed
+            parents, plan, origin, ctx, absorbed, rows_absorbed, reads
         )
     # After widening, not before: a parent that has just been handed the join
     # key it was missing needs no bridge.
     if plan is not None and built is not None:
         parents = _bridged_parents(parents, plan, built, ctx)
+    if len(parents) <= 1:
+        if isinstance(origin, SideOrigins):
+            origin.folded[id(parents[0])] = _held_groups(
+                parents[0], origin, rows_absorbed
+            )
+        return parents
     node = _pre_merge_node(
         parents, plan, ctx, rows_absorbed, force_join_type, preexisting_conditions
     )

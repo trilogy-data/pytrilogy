@@ -475,9 +475,20 @@ def test_a_lookup_beside_a_gated_group_pairs_inner_under_a_gate_on_the_group():
     a NULL one, which `<= 10` rejects. So that join drops no row the gate
     keeps, and the `(city, tree_form)` groups over each pair INNER."""
     assert _planned(SWEEP_MODEL, GATED_LOOKUP + ";") == {JoinType.INNER}
+
+
+def test_a_gate_keeping_null_maxima_keeps_their_pairs():
     nullable = GATED_LOOKUP.replace("<= 10", "is null or species = 'Acer'")
-    assert JoinType.INNER in _planned(SWEEP_MODEL, nullable + ";")
-    assert _planned(SWEEP_MODEL, nullable + ";") != {JoinType.INNER}
+    rows = (
+        Dialects.DUCK_DB.default_executor(environment=_env(SWEEP_MODEL))
+        .execute_query(nullable + " order by city, tree_form nulls last;")
+        .fetchall()
+    )
+    assert rows == [
+        ("A", "broadleaf", None),
+        ("A", None, None),
+        ("B", "broadleaf", None),
+    ]
 
 
 def test_a_lookup_beside_a_gated_group_keeps_the_gated_rows():

@@ -290,6 +290,33 @@ def _settled_identity(
     }
 
 
+def _only_gates(sides: _FinalSides, gid: str) -> bool:
+    group = sides.attrs[gid]
+    return (
+        gid not in sides.supplying
+        and group.is_condition
+        and group.derivation in GROUPING_DERIVATIONS
+    )
+
+
+def _reached_keys(
+    sides: _FinalSides, gid: str, identity: dict[str, frozenset[str]]
+) -> frozenset[str]:
+    """`gid`'s keys that lead to a side supplying a column: one it holds, or
+    one its rows determine (`species` beside the trees)."""
+    return identity[gid] & frozenset().union(
+        *(
+            (
+                strict_fd_closure(sides.environment, identity[o])
+                if sides.attrs[o].derivation in _ROW_STREAMS
+                else identity[o]
+            )
+            for o in sides.contributors
+            if o != gid and not _only_gates(sides, o)
+        )
+    )
+
+
 def _grouped_siblings(
     sides: _FinalSides,
     siblings: frozenset[str],
@@ -303,8 +330,11 @@ def _grouped_siblings(
     `fc, v0`: `Filters.pair_on_looked_up_value`). A BASIC sibling's keys
     count too: a value over aggregates at `species` and `tree_form` stands at
     `species`, and a bridge at `tree_form` keys neither side
-    (`SelectGrain.coarse_bridge_fans_out`)."""
+    (`SelectGrain.coarse_bridge_fans_out`). A key shared with a WHERE
+    aggregate's group alone reaches no other side: that group carries nothing
+    past its own keys (`count(tree) by city` gating a count by `region`)."""
     attrs, environment = sides.attrs, sides.environment
+    shared = _reached_keys(sides, gid, identity) & sibling_keys
     grouped_keys = frozenset(
         k
         for o in sides.contributors
@@ -319,7 +349,7 @@ def _grouped_siblings(
     )
     siblings |= (
         grouped_keys & strict_fd_closure(environment, identity[gid])
-    ) - strict_fd_closure(environment, identity[gid] & sibling_keys)
+    ) - strict_fd_closure(environment, shared)
     return siblings | frozenset(
         k
         for o in sides.contributors

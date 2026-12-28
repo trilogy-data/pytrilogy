@@ -390,8 +390,9 @@ def _blend_gaps(
     environment: BuildEnvironment,
     reader_grain: frozenset[str] = frozenset(),
 ) -> Iterator[tuple[Pairing, bool]]:
-    """Each underkeyed blend, and whether an extra bridges both its sides on
-    their identities."""
+    """Each underkeyed blend, and whether another side, elected for it or
+    already there for its own columns, bridges both its sides on their
+    identities."""
     for p in plan.pairings:
         if p.kind != PairingKind.BLEND or not {p.left, p.right} <= plan.suppliers:
             continue
@@ -417,7 +418,7 @@ def _blend_gaps(
         yield p, any(
             _bridges_on_identity(plan, extra, p.left, environment)
             and _bridges_on_identity(plan, extra, p.right, environment)
-            for extra in plan.extras
+            for extra in {*plan.extras, *plan.suppliers} - {p.left, p.right}
         )
 
 

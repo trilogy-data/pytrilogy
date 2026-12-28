@@ -4,7 +4,7 @@ rendered keys."""
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, JoinType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_closure
@@ -129,7 +129,13 @@ def _lookup_merge(
         environment=environment,
         parents=[parent, *(p for p, _ in spokes)],
         planned_pairs=PlannedPairs.star(parent, spokes),
-        # one value looked up per parent row: the rows are the parent's
+        # one value looked up per parent row: the rows are the parent's, and a
+        # stored key's scan holds others (a region no city left names)
+        force_join_type=(
+            JoinType.LEFT_OUTER
+            if any(c.derivation == Derivation.ROOT for c in looked_up)
+            else None
+        ),
         grain=parent.resolve().grain,
     )
 
@@ -188,12 +194,21 @@ def _project_planned_keys(
     return [_with_planned_keys(ks, parent, origin) for parent in parents]
 
 
+def _keyed_by(key: BuildConcept, parent: StrategyNode) -> set[str]:
+    """The columns a scan of `key` is looked up on: its own keys where the
+    parent holds them, else the parent's grain, which determines it (`city`
+    its `region`, and that region's `climate`)."""
+    if key.keys and key.keys <= {o.address for o in parent.output_concepts}:
+        return set(key.keys)
+    return set(parent.resolve().grain.components)
+
+
 def _held_beside_keys(
     key: BuildConcept, parent: StrategyNode, parents: list[StrategyNode]
 ) -> bool:
     """Another side holds `key` beside its own keys: the merge pairs through
     it, and a scan of the key would be a second copy of that side."""
-    wanted = {key.address, *(key.keys or ())}
+    wanted = {key.address, *_keyed_by(key, parent)}
     return any(
         wanted <= {o.address for o in other.output_concepts}
         for other in parents
@@ -211,7 +226,7 @@ def _sourced_lookup(
 ) -> tuple[StrategyNode, frozenset[str]] | None:
     """A lookup of `key` off a fresh scan of it beside its own keys, when the
     parent holds all of them: each parent row looks one value up."""
-    keys: set[str] = set(key.keys or ())
+    keys = _keyed_by(key, parent)
     if (
         source is None
         or key.derivation != Derivation.ROOT

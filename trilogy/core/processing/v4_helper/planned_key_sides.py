@@ -59,8 +59,8 @@ def _held_groups(
     origin: dict[int, str],
     absorbed: Mapping[int, list[StrategyNode]],
 ) -> frozenset[str]:
-    return (side_members(side, origin) or frozenset()) | frozenset(
-        side_groups(absorbed.get(id(side), []), origin)
+    return frozenset().union(
+        *(side_members(n, origin) or () for n in (side, *absorbed.get(id(side), [])))
     )
 
 
@@ -222,18 +222,39 @@ def _origin_singleton(
     return frozenset({gid}) if gid is not None else None
 
 
-def _origin_group(node: StrategyNode, origin: dict[int, str]) -> str | None:
-    """The group `node` came from, looking through the single-parent wraps
-    assembly puts over a contributor."""
+class SideOrigins(dict[int, str]):
+    """The group each of a merge's sides came from, by the side's id, and the
+    groups of a side a whole merge below folded into: it holds the rows of
+    each, as that merge would have."""
+
+    def __init__(self, groups: Mapping[int, str]):
+        super().__init__(groups)
+        self.folded: dict[int, frozenset[str]] = {}
+
+
+def _wrapped_side(node: StrategyNode, origin: dict[int, str]) -> StrategyNode:
+    """`node` less the single-parent wraps assembly puts over a contributor."""
     while id(node) not in origin and len(node.parents) == 1:
         node = node.parents[0]
-    return origin.get(id(node))
+    return node
+
+
+def _folded_groups(side: StrategyNode, origin: dict[int, str]) -> frozenset[str] | None:
+    return origin.folded.get(id(side)) if isinstance(origin, SideOrigins) else None
+
+
+def _origin_group(node: StrategyNode, origin: dict[int, str]) -> str | None:
+    """The one group `node` came from."""
+    side = _wrapped_side(node, origin)
+    return None if _folded_groups(side, origin) else origin.get(id(side))
 
 
 def side_members(node: StrategyNode, origin: dict[int, str]) -> frozenset[str] | None:
     """The planned groups whose rows `node` holds: its own group, or, for a
     merge assembled below the consumer, the groups of every side it joins.
     None when some rows are no group's."""
+    if folded := _folded_groups(_wrapped_side(node, origin), origin):
+        return folded
     gid = _origin_group(node, origin)
     if gid is not None:
         return frozenset({gid})

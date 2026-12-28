@@ -20,7 +20,11 @@ from .grain_contract import (
 )
 from .join_plan_model import JoinPlan
 from .models import GroupAttrs
-from .parent_folds import _fold_constant_parents, _fold_passthrough_parents
+from .parent_folds import (
+    _fold_constant_parents,
+    _fold_into_own_projection,
+    _fold_passthrough_parents,
+)
 from .planned_key_sides import (
     _held_columns,
     _origin_group,
@@ -389,6 +393,10 @@ def _shaped_final_sides(
     }
     _carry_planned_keys(parents, origin, plan, environment, fa.holdings(parents))
     parents = fa.project_planned_keys(parents)
+    parents = _fold_into_own_projection(parents, fa.region_reads(parents), fa.absorbed)
+    fa.also_holds = {
+        key: frozenset(side_groups(nodes, origin)) for key, nodes in fa.absorbed.items()
+    }
     parents = [_rows_once(p, plan, origin, environment) for p in parents]
     covered: dict[int, list[StrategyNode]] = {}
     parents = _fold_covered_contributors(

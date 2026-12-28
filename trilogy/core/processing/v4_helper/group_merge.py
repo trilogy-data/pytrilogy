@@ -29,7 +29,12 @@ from .group_merge_aggregates import (
 from .group_merge_passengers import _drop_finer_passengers
 from .group_parts import ParentBuild, _GroupBuild
 from .models import GroupAttrs, JoinedRows
-from .planned_key_sides import _origin_group, _planned_region_reads, side_members
+from .planned_key_sides import (
+    SideOrigins,
+    _origin_group,
+    _planned_region_reads,
+    side_members,
+)
 
 
 def _reads_only_values_defined_everywhere(atom: BoolExpr, keyspace: Keyspace) -> bool:
@@ -258,9 +263,10 @@ def _merge_parents(
         for parent, build in zip(parents, parent_builds)
         if parent is not build.node
     }
-    origin = {id(node): pgid for pgid, node in ctx.built.items()} | {
-        id(build.node): build.group_id for build in parent_builds
-    }
+    origin = SideOrigins(
+        {id(node): pgid for pgid, node in ctx.built.items()}
+        | {id(build.node): build.group_id for build in parent_builds}
+    )
     if derivation == Derivation.AGGREGATE and a.aggregate_input_grain and not atoms:
         parents = _drop_finer_passengers(
             parents,

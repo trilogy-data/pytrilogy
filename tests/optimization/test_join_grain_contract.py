@@ -148,11 +148,14 @@ def test_checker_catches_the_fanout_when_the_gate_is_disabled(monkeypatch):
     With `_grain_claim_needs_group` stubbed off, the coarse projection stops
     grouping, and the checker must report the join that then multiplies rows —
     the same defect that shipped 11 rows where 5 were correct."""
+    from trilogy.core.processing.v4_helper import parent_folds
     from trilogy.core.processing.v4_node_generators import basic
 
     monkeypatch.setattr(
         basic, "_grain_claim_needs_group", lambda outputs, parent, environment: False
     )
+    # folded, the projection leaves no join to fan out
+    monkeypatch.setattr(parent_folds, "_computed_on", lambda b, a: False)
 
     executor = Dialects.DUCK_DB.default_executor()
     executor.execute_text(COARSE_PROPERTY_OVER_UNION)
