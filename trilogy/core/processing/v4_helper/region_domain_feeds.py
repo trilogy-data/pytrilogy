@@ -116,6 +116,19 @@ def feed_region_domains_to_present_scalars(
                     group_graph, group_edges, attrs, gid, domain, environment
                 )
             add_edge(group_graph, group_edges, domain_gid, gid, EdgeKind.LINEAGE)
+            _ungate_by_reader(group_graph, group_edges, domain_gid, gid)
+
+
+def _ungate_by_reader(
+    group_graph: nx.DiGraph, group_edges: EdgeMap, domain_gid: str, gid: str
+) -> None:
+    """A WHERE's value computed off the domain's rows orders nothing above
+    them: the atom is tested where they meet."""
+    for gate in {gid, *nx.descendants(group_graph, gid)}:
+        if (gate, domain_gid) in group_edges and (
+            edge_kind(group_edges, gate, domain_gid) == EdgeKind.CONSTRAINT
+        ):
+            remove_edge(group_graph, group_edges, gate, domain_gid)
 
 
 def _counts_the_domain(

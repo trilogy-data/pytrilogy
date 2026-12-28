@@ -170,7 +170,13 @@ def _unextended_join(
         # A binder keyed by the span itself (a `~` notes table beside the
         # customers) is a lookup, not a fact referencing it: its rows the
         # other side lacks are extension rows, so the other side anchors.
-        if binder.grain and binder.grain <= span_keys:
+        # Facts grouped by the span are no such lookup where their NULL group
+        # holds facts naming no member (the trees of no city).
+        if (
+            binder.grain
+            and binder.grain <= span_keys
+            and not span_keys & binder.value_nullables
+        ):
             return _preserving(right_binds), None
         # A binder partial on the other side's own row keys holds a slice of
         # its rows (an unnest of the trees with a list), not facts referencing

@@ -692,6 +692,21 @@ def _pairs_region_padding(
     return bool(padded_for & right.held_spans) and key in right.nullables
 
 
+def _pairs_solid_padding(
+    outer_padded: bool, left: SideFacts, right: SideFacts, key: str
+) -> bool:
+    """`_pairs_region_padding` with the sides swapped: `left` holds a region
+    and no NULL `key` of its own, and an earlier join padded it on a solid row
+    with no member there (a tree of no city). A group over the same region's
+    rows beside the solid ones holds that row in its NULL group."""
+    return (
+        outer_padded
+        and bool(left.held_spans & right.held_spans)
+        and key not in left.nullables
+        and key in right.nullables & right.grain
+    )
+
+
 def _padded_alike(
     left: SideFacts,
     right: SideFacts,
@@ -735,6 +750,7 @@ def _pair_modifiers(
         return partial
     if (
         _pairs_region_padding(padded_for, right_facts, key)
+        or _pairs_solid_padding(outer_padded, left_facts, right_facts, key)
         or _padded_alike(left_facts, right_facts, key, keys, facts.absent_beside)
         or _pairs_relation_padding(merge, left, key, outer_padded, right_facts)
     ):
