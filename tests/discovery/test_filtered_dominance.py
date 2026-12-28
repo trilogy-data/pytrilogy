@@ -3,6 +3,8 @@ found: a coarser summary applying the WHERE beats a `complete where` table,
 a literal `in` list reads the summary, a species property in the WHERE keeps
 the summary, and a `partial datasource` never bridges two other sources."""
 
+import pytest
+
 from trilogy import Dialects
 
 TREES = """
@@ -65,6 +67,30 @@ def _reads(model: str, query: str) -> str:
     sql, rows = _run(model, query)
     assert rows == expected, sql
     return sql
+
+
+@pytest.mark.parametrize("fine", ["by_cell", "zz_by_cell"])
+@pytest.mark.parametrize("column", ["zone_min", "zone_label"])
+def test_joined_count_prefers_coarser_summary(fine: str, column: str) -> None:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(f"""
+        key city string;
+        key species string;
+        key tree_id int;
+        property tree_id.latitude float;
+        property species.zone_min int;
+        auto cell <- round(latitude, 3);
+        auto stored_count <- count(tree_id);
+        auto zone_label <- case when zone_min is null then 'Unknown' else 'Known' end;
+        datasource trees (tree_id, city, species, latitude) grain (tree_id) address trees;
+        datasource species_info (species, zone_min) grain (species) address species_info;
+        datasource by_species (city, species, stored_count) grain (city, species) address by_species;
+        datasource {fine} (city, species, cell, stored_count) grain (city, species, cell) address {fine};
+        """)
+    sql = executor.generate_sql(
+        f"select {column}, count(tree_id) as n where city = 'A';"
+    )[-1]
+    assert '"by_species"' in sql and f'"{fine}"' not in sql, sql
 
 
 def test_summary_beats_city_partition_for_a_lookup():
