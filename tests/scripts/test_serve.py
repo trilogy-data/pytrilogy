@@ -23,6 +23,7 @@ pytest.importorskip("uvicorn")
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from opentelemetry.logs import get_logger_provider
 
 from trilogy.scripts.serve import (
     build_hosted_studio_link,
@@ -52,6 +53,13 @@ def create_test_app(
     )
 
     return app
+
+
+def test_serve_first_request_with_logging(tmp_path: Path) -> None:
+    app = FastAPI(telemetry={"logger_provider": get_logger_provider()})
+    create_app(app, "generic", tmp_path, "testserver", 80)
+    with TestClient(app) as client:
+        assert client.get("/").status_code == 200
 
 
 def test_serve_root_endpoint():
