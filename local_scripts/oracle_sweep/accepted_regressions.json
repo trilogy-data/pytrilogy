@@ -11,7 +11,8 @@
     "259723": "+2 joins (summary): 0.3.591 backfills a `by *` total an atom reads beside a membership onto the statement's rows (534766's fix, `Filters.total_beside_a_set_gates_the_rows`); main left it off and gated the rowset once at the end, the branch gates the summary-backed rows and joins them back to the scan (open: gate once where the total meets the rows)",
     "822": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5023": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads",
+    "30233": "open (#1369): more keyed joins, no more tree scans: a grouping drops a column its rows held, joined back above it (follow-up)"
   },
   "rowsets": {
     "7915": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -26,7 +27,8 @@
     "5023": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5096": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads",
+    "40011": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)"
   },
   "nested": {
     "7559": "+1 join off a true rowset FD (0.3.585 lifts a select's FDs onto its columns): the planner reads the better closure into a worse plan (open: follow-up target)",
@@ -45,14 +47,16 @@
     "5113": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5139": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5147": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads"
+    "213": "#1369 a one-row `on 1=1` join only: the shown value's group joins the total the WHERE tests, which nothing above it reads",
+    "40011": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)"
   },
   "filters": {
     "777": "+1 join from _wrap_for_grain moving a column whose grain reaches past the merge axis onto it (235531's rule) (open: follow-up target)",
     "1301": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2004": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2011": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
-    "2530": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it"
+    "2530": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
+    "40011": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)"
   },
   "windows": {
     "793": "+1 join: main joined the atom's `count(tree_id) by city, species` into a tree_id-grain feeder of the HAVING's filter but rendered no WHERE there, the `by *` total beside the membership never backfilled; 0.3.591 backfills it (534766's fix), so that feeder takes the whole gate. The gate is redundant there on both, its values join back to the gated rows on tree_id (open: do not gate a row-grain feeder joined back on its key)",
@@ -63,7 +67,8 @@
     "2513": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "2530": "#1369 a one-row `on 1=1` join only: totals keep their row when no row is kept, so the rows LEFT join the row holding them; main joined them INNER and lost it",
     "5008": "#1369 reads the summary in place of the trees: -1 scan of the records for +1 or +2 keyed joins",
-    "2016": "#1369 +1 join (summary): the rows are read off the summary beside the total's own scan; main read both off the scan (open: let a graph that scans the records anyway not read the summary)"
+    "2016": "#1369 +1 join (summary): the rows are read off the summary beside the total's own scan; main read both off the scan (open: let a graph that scans the records anyway not read the summary)",
+    "40056": "open (#1369): more keyed joins, no more tree scans: a grouping drops a column its rows held, joined back above it (follow-up)"
   },
   "compositions": {
     "239": "+1 join, -1 trees scan: `min(height) + min(min(height) by species)` by tree_form now reads both partials off the summary (`Cover.determined_column_adds_no_row`) and no longer scans the trees; the two re-aggregates to tree_form are grouped in separate CTEs over the same joined rows and joined back on tree_form, where main grouped them in one (open: group two re-aggregates of one summary scan together)",
@@ -136,6 +141,16 @@
     "917": "#1369 a one-row `on 1=1` join only",
     "942": "#1369 a one-row `on 1=1` join only",
     "972": "#1369 a one-row `on 1=1` join only",
-    "241": "#1369 +1 join (summary): a total and a count over a stored count are both read off the summary, each joining the dimension the WHERE tests; main joined it once (open: plan both in one graph when it reads the summary for both)"
+    "241": "#1369 +1 join (summary): a total and a count over a stored count are both read off the summary, each joining the dimension the WHERE tests; main joined it once (open: plan both in one graph when it reads the summary for both)",
+    "20043": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)",
+    "20047": "open (#1369): more keyed joins, no more tree scans: a WHERE on an aggregate is joined back onto the rows in more than one place (follow-up)",
+    "20107": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)",
+    "30094": "open (#1369): more keyed joins, no more tree scans: a WHERE on an aggregate is joined back onto the rows in more than one place (follow-up)",
+    "40043": "open (#1369): more keyed joins, no more tree scans: a WHERE on an aggregate is joined back onto the rows in more than one place (follow-up)"
+  },
+  "scalars": {
+    "20038": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)",
+    "30087": "open (#1369): +1 keyed join, no more tree scans: cause not traced (follow-up)",
+    "40174": "open (#1369): more keyed joins, no more tree scans: a grouping drops a column its rows held, joined back above it (follow-up)"
   }
 }
