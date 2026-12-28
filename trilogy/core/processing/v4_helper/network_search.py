@@ -41,7 +41,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.source_dominance import dominates
+from trilogy.core.processing.source_dominance import arm_within, dominates
 from trilogy.core.processing.v4_helper.network_build import build_source_network
 from trilogy.core.processing.v4_helper.network_model import (
     COVER_LIMIT,
@@ -305,6 +305,24 @@ def _arm_columns(network: SourceNetwork, candidate: SourceCandidate) -> frozense
     )
 
 
+def _coarser(coarse: SourceCandidate, fine: SourceCandidate) -> bool:
+    """`coarse`'s grain is a function of `fine`'s rows, which bind all of it."""
+    return coarse.grain != fine.grain and all(
+        fine.binds(address) for address in coarse.grain
+    )
+
+
+def _coarser_full_read(coarse: SourceCandidate, fine: SourceCandidate) -> bool:
+    """Of two reads in full, `coarse` stores no more rows (`Cost.dominated_le`).
+    A summary at (city, species) is coarser than the rows at (tree_id) that bind
+    both, which comparing the grains' columns alone cannot see."""
+    if coarse.datasource is None or fine.datasource is None:
+        return False
+    return dominates(coarse.datasource, fine.datasource) or (
+        arm_within(coarse.datasource, fine.datasource) and _coarser(coarse, fine)
+    )
+
+
 def _filters_coarser(
     network: SourceNetwork, coarse: SourceCandidate, filtered: SourceCandidate
 ) -> bool:
@@ -314,8 +332,7 @@ def _filters_coarser(
     arm = _arm_columns(network, filtered)
     return (
         bool(arm)
-        and coarse.grain != filtered.grain
-        and all(filtered.binds(address) for address in coarse.grain)
+        and _coarser(coarse, filtered)
         and all(coarse.binds(address) for address in arm)
     )
 
@@ -325,8 +342,8 @@ def _dominated_read(network: SourceNetwork, node: str, read: frozenset[str]) -> 
     the same columns, holds no more of the rows the query keeps: a source the
     WHERE pre-filters (IMPLIED_EXACT) beside one read in full, unless the full
     one is the coarser and applies that WHERE itself; or a row-complete source
-    at a coarser grain applying the arm of a pre-filtered `node`. For two
-    full reads, use the datasource dominance order."""
+    at a coarser grain applying the arm of a pre-filtered `node`. Of two
+    full reads, a row-complete one at the coarser grain."""
     candidate = network.candidates[node]
     if not read:
         return False
@@ -345,11 +362,9 @@ def _dominated_read(network: SourceNetwork, node: str, read: frozenset[str]) -> 
             if not _filters_coarser(network, candidate, other):
                 return True
         elif (
-            candidate.datasource is not None
-            and other.datasource is not None
-            and network.row_complete(name)
+            network.row_complete(name)
             and all(other.binds_fully(address) for address in read)
-            and dominates(other.datasource, candidate.datasource)
+            and _coarser_full_read(other, candidate)
         ):
             return True
     return False

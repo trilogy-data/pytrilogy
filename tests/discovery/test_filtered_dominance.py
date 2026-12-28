@@ -93,6 +93,17 @@ def test_joined_count_prefers_coarser_summary(fine: str, column: str) -> None:
     assert '"by_species"' in sql and f'"{fine}"' not in sql, sql
 
 
+@pytest.mark.parametrize("rows", ["a_trees", "zz_trees"])
+@pytest.mark.parametrize("columns", ["species, form", "form"])
+def test_joined_lookup_prefers_summary_to_rows(rows: str, columns: str) -> None:
+    model = (BASE + SUMMARY).replace("datasource trees", f"datasource {rows}")
+    query = f"select {columns} where city = 'A';"
+    _, expected = _run(BASE, query)
+    sql, result = _run(model, query)
+    assert result == expected, sql
+    assert '"summary"' in sql and f'"{rows}"' not in sql, sql
+
+
 def test_summary_beats_city_partition_for_a_lookup():
     sql = _reads(BASE + PARTITION + SUMMARY, "select species, form where city = 'A';")
     assert '"summary"' in sql and '"trees_a"' not in sql, sql
