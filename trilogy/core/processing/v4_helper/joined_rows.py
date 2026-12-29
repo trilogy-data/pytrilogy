@@ -199,19 +199,19 @@ def _side_rows(
     )
 
 
-def _mint(
+def mint_rows_group(
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     buckets: dict[str, GroupBucket],
     grain: frozenset[str],
     role: JoinedRows,
-    boundaries: dict[str, str],
+    reads: str,
 ) -> str:
     bucket = GroupBucket(
         depth_label=DepthLabel.D0,
         derivation=Derivation.BASIC,
         grain_components=grain,
-        discriminator=f"{role.value}:" + "|".join(sorted(boundaries)),
+        discriminator=f"{role.value}:{reads}",
         joined_rows=role,
     )
     gid = bucket.group_id
@@ -257,9 +257,10 @@ def host_joined_rows(
     )
     relations = environment.scoped_join_relations()
     rows = list(boundaries.values())
+    joined = "|".join(sorted(boundaries))
     if joined_conds:
-        padded = _mint(
-            group_graph, attrs, buckets, grain, JoinedRows.PADDED, boundaries
+        padded = mint_rows_group(
+            group_graph, attrs, buckets, grain, JoinedRows.PADDED, joined
         )
         for parent in rows:
             add_edge(group_graph, group_edges, parent, padded, EdgeKind.LINEAGE)
@@ -279,7 +280,7 @@ def host_joined_rows(
         rows = per_row[:1] or [padded]
     else:
         rows = [_side_rows(g, conds, buckets, relations, environment) for g in rows]
-    hid = _mint(group_graph, attrs, buckets, grain, JoinedRows.HOST, boundaries)
+    hid = mint_rows_group(group_graph, attrs, buckets, grain, JoinedRows.HOST, joined)
     for parent in rows:
         add_edge(group_graph, group_edges, parent, hid, EdgeKind.LINEAGE)
     for parent in conds:

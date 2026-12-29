@@ -408,6 +408,20 @@ def test_identity_group_rejects_projection_over_finer_grain(
     assert is_identity_group([projection], [], coarse, None, columns, []) is False
 
 
+def test_group_past_a_null_key_is_not_unique_at_the_key_alone():
+    city, region = _concept("city"), _concept("region")
+    trees = _datasource("trees", [city, region])
+    group = _scan(
+        [city, region],
+        trees,
+        BuildGrain(components={city.address}),
+        SourceType.GROUP,
+    )
+    assert unique_at_declared_grain(group) is True
+    group.nullable_concepts = [city]
+    assert unique_at_declared_grain(group) is False
+
+
 def test_identity_group_rejects_union_stack_and_aggregates(
     test_environment: Environment,
 ):

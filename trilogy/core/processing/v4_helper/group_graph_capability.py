@@ -148,6 +148,8 @@ def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> se
             if (
                 addr in grain_mates
                 or addr in hidden_spans
+                # its rows are the parents' rows joined
+                or cp.attrs[gid].joined_rows
                 # a pinned value is evaluated on its anchors' rows
                 or addr in cp.pin_anchors.get(gid, frozenset())
                 or fact.behavior.can_preserve(

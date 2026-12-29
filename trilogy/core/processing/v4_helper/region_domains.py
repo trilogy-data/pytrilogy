@@ -8,9 +8,11 @@ its spans reach, or an aggregate counts its rows); otherwise FINAL would add
 all-NULL rows past the WHERE. The padded plan is right exactly while nothing
 takes a value on a padded row. It is the smaller plan where the row stream
 joins the region's source below an aggregate anyway (`_rows_enter_below`):
-the rows enter there, and a gate joins the one stream once. The spans ride hidden on the domain and every bucket
-split from it and are the join axis everywhere; only a bucket that MIXES
-kinds of row pads. An aggregate over the region computes its named BASIC
+the rows enter there, and a gate joins the one stream once. Where a WHERE is
+beside several aggregates, one group unites the domains with the solid rows
+for all of them (`region_rows`). The spans ride hidden on the domain and every
+bucket split from it and are the join axis everywhere; only a bucket that
+MIXES kinds of row pads. An aggregate over the region computes its named BASIC
 arguments on the solid rows first, then the domain merges in, so `count(x)`
 never counts a padded row; a COUNT the domain pads is 0, stamped by the merge
 that pads it (`CTE.zero_fills_count`).

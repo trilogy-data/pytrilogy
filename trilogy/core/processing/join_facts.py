@@ -233,8 +233,8 @@ class JoinFacts:
         rows of a stitch other sides make on that span, and a padded row a
         later join mints pairs back with nothing. The sides the plan pairs
         on such a span are that stitch. So does a lookup keyed by something
-        the region's rows carry (a total by region beside the cities), or the
-        rows the holder adds meet no value of it."""
+        the region's rows carry (a total by region beside the cities), after
+        the holders too, or the rows a holder adds meet no value of it."""
         holders = _key_holders(self.pair_keys)
         out: dict[str, frozenset[str]] = {}
         for node, side in self.sides.items():
@@ -242,23 +242,30 @@ class JoinFacts:
                 *(keys for pair, keys in self.pair_keys.items() if node in pair)
             )
             spans = side.held_spans - own
+            beside: frozenset[str] = frozenset()
             if side.grain and side.grain <= own and not side.held_spans:
-                spans |= self._spans_beside(node)
-            after = frozenset().union(*(holders.get(span, set()) for span in spans))
+                beside = self._holders_beside(node)
+                spans |= self._spans_beside(node, beside)
+            after = beside.union(*(holders.get(span, set()) for span in spans))
             if after - {node}:
                 out[node] = after - {node}
         return out
 
-    def _spans_beside(self, node: str) -> frozenset[str]:
-        """The spans the region holders the plan pairs `node` with hold
-        beside its keys."""
+    def _holders_beside(self, node: str) -> frozenset[str]:
+        """The region holders the plan pairs `node` with on less than they hold."""
+        return frozenset(
+            other
+            for other, side in self.sides.items()
+            if other != node
+            and (keys := self.paired(node, other))
+            and side.held_spans - keys
+        )
+
+    def _spans_beside(self, node: str, holders: frozenset[str]) -> frozenset[str]:
+        """The spans `holders` hold beside what the plan pairs `node` with
+        them on."""
         return frozenset().union(
-            *(
-                self.side(holder).held_spans - keys
-                for pair, keys in self.pair_keys.items()
-                if node in pair and keys
-                for holder in pair - {node}
-            )
+            *(self.side(h).held_spans - self.paired(node, h) for h in holders)
         )
 
     @cached_property

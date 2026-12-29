@@ -40,6 +40,7 @@ from .models import (
 )
 from .region_domain_feeds import feed_region_domains_to_present_scalars
 from .region_domain_streams import split_carried_only_row_streams
+from .region_rows import host_region_rows
 from .root_partition import RootPartition, partition_root_demand, trace_buckets
 
 
@@ -404,4 +405,15 @@ def _materialized_groups(stmt: _GroupGraphInputs) -> _BuiltGroups:
         group_graph, group_edges, attrs, buckets, stmt.conditions, stmt.environment
     ):
         trace_group_graph("joined rows hosted", group_graph, group_edges, attrs)
+    elif host_region_rows(
+        group_graph,
+        group_edges,
+        attrs,
+        buckets,
+        stmt.conditions,
+        stmt.mandatory_list,
+        stmt.keyspace,
+        stmt.environment,
+    ):
+        trace_group_graph("region rows hosted", group_graph, group_edges, attrs)
     return _BuiltGroups(group_graph, group_edges, attrs, buckets)

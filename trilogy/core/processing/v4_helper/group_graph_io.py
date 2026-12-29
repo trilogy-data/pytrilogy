@@ -546,7 +546,10 @@ def _consumer_outputs(
         # only a domain feeding `succ` supplies it: another region's
         # domain (the customers beside a bucket-fed aggregate) does not
         for pred in group_graph.predecessors(succ):
-            demanded -= ctx.domain_members.get(pred, set())
+            demanded -= (
+                ctx.domain_members.get(pred, set())
+                - ctx.attrs[succ].solid_region_columns
+            )
     if fact.derivation in GROUPING_DERIVATIONS:
         keep = fact.primary | fact.grain
         demanded -= _sibling_providable(gid, succ, ctx) - keep

@@ -41,12 +41,14 @@ def pairing_keys(grain: Iterable[str]) -> frozenset[str]:
 
 
 class JoinedRows(Enum):
-    """The groups holding a scoped rowset join's rows (`joined_rows`)."""
+    """The groups holding rows several aggregates share: a scoped rowset
+    join's (`joined_rows`), or a statement's with its region domains'
+    (`region_rows`)."""
 
     # the rowsets joined, every padded row kept: what a WHERE aggregate over
     # the joined rows reads
     PADDED = "padded_rows"
-    # that join under the WHERE: what the select's aggregates and FINAL read
+    # those rows under the WHERE: what the select's aggregates and FINAL read
     HOST = "joined_rows"
 
 
@@ -228,6 +230,9 @@ class GroupAttrs(_HeldKeys, Labelled):
     boundary: str | None = None
     # See `GroupBucket.joined_rows`.
     joined_rows: JoinedRows | None = None
+    # On a host of region rows: what the regions with no domain carry. The
+    # solid scan holds their rows, so it supplies these beside a domain.
+    solid_region_columns: frozenset[str] = frozenset()
     primary_members: tuple[str, ...] = ()
     # See `GroupBucket.carried_spans`.
     carried_spans: tuple[str, ...] = ()
@@ -553,7 +558,7 @@ class GroupBucket(_HeldKeys, Labelled):
     discriminator: str = ""
     # The rowset a ROWSET bucket is the boundary of; None for any other.
     boundary: str | None = None
-    # Set on the two groups `joined_rows` mints; None for any other.
+    # Set on the groups `joined_rows` and `region_rows` mint; None otherwise.
     joined_rows: JoinedRows | None = None
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()

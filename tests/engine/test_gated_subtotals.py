@@ -28,6 +28,19 @@ grain (tree)
 query '''select * from (values (1,200,1),(2,5,1),(3,300,2),(4,7,null)) as t(tree, x, city)''';
 """
 
+# Regions 7 and 8 hold no city, city 2 no region, and tree 3 stands in no city.
+SPARSE_TREES = (
+    TREES.replace("(7,70),(8,80),(9,90)", "(5,71),(6,71),(7,70),(8,80)")
+    .replace(
+        "(1,10,7),(2,1,7),(3,20,8),(4,6,null),(5,1,7),(6,1,null)",
+        "(1,16,5),(2,2,null),(3,2,5),(4,20,6)",
+    )
+    .replace(
+        "(1,200,1),(2,5,1),(3,300,2),(4,7,null)",
+        "(1,7,1),(2,300,2),(3,260,null),(4,7,1)",
+    )
+)
+
 SALES = """
 key item int;
 property item.price int;
@@ -285,7 +298,7 @@ def test_joins(query: str, joins: int, expected: list[tuple]) -> None:
         pytest.param(
             "where count(tree) by city = 1 "
             "select region, sum(x) by climate as t, count(tree) by * as u;",
-            [(7, 300, 2)],
+            [(7, 300, 2), (None, 7, 2)],
             id="region_shown_beside_its_subtotal",
         ),
         pytest.param(
@@ -297,3 +310,62 @@ def test_joins(query: str, joins: int, expected: list[tuple]) -> None:
 )
 def test_region_keeps_its_own_rows(query: str, expected: list[tuple]) -> None:
     assert _rows(TREES, query) == expected
+
+
+@pytest.mark.parametrize(
+    "where,select,expected",
+    [
+        pytest.param(
+            "max(x) by city < 300 or count(tree) by city > 0",
+            "region, max(x) as r, count(tree) by climate as t, sum(x) by region as u",
+            [(5, 7, 2, 14), (None, 300, 2, 560)],
+            id="two_totals_beside_the_rows",
+        ),
+        pytest.param(
+            "max(x) by city = 7 or sum(x) by pop < 300",
+            "region, climate, max(x) as r, max(x) by climate as t",
+            [(5, 71, 7, 7), (None, None, 260, 260)],
+            id="climate_carried_through_the_shared_rows",
+        ),
+        pytest.param(
+            "count(tree) by region = 3 or max(x) by climate > 250",
+            "pop, sum(x) by region as t, max(x) by * as u",
+            [(2, 560, 300), (None, 560, 300)],
+            id="regions_on_the_scan_beside_the_city_domain",
+        ),
+        pytest.param(
+            "count(tree) by climate > 1",
+            "pop, count(tree) as r, max(x) by climate as t, count(tree) by pop as u",
+            [
+                (2, 0, 7, 1),
+                (2, 1, 300, 1),
+                (16, 2, 7, 2),
+                (20, 0, 7, 0),
+                (None, 1, 300, 1),
+            ],
+            id="totals_keyed_apart",
+        ),
+        pytest.param(
+            "sum(x) by region < 300 or sum(x) by region = 7",
+            "pop, sum(x) as r, max(x) by city as t, count(tree) by pop as u",
+            [(2, None, None, 0), (16, 14, 7, 2)],
+            id="a_total_finer_than_the_select",
+        ),
+        pytest.param(
+            "count(tree) by pop = 1 or count(tree) by * = 3",
+            "climate, sum(x) by region as t, max(x) by * as u",
+            [(71, None, 300), (None, 560, 300)],
+            id="gate_on_a_key_the_select_lacks",
+        ),
+        pytest.param(
+            "max(x) by * > 6 and count(tree) by region > 1",
+            "climate, count(tree) as r, max(x) by pop as t, count(tree) by climate as u",
+            [(71, 0, 300, 2), (71, 2, 7, 2), (None, 1, 260, 2), (None, 1, 300, 2)],
+            id="empty_city_keeps_its_pops_total",
+        ),
+    ],
+)
+def test_totals_share_the_passing_rows(
+    where: str, select: str, expected: list[tuple]
+) -> None:
+    assert _rows(SPARSE_TREES, f"where {where} select {select};") == expected

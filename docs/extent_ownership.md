@@ -201,6 +201,25 @@ dimension-chain joins FULL where they are INNER. The keyspace says which
 columns ride a span (`Keyspace.carried_on`), and nothing about the carried
 marks reads the election. Past the merge, nothing reads the routing itself.
 
+## Rows a WHERE and several aggregates share
+
+`region_rows.host_region_rows` mints one group under FINAL that unites the
+solid rows with the region domains, applies the WHERE there, and feeds every
+aggregate and FINAL. Without it, aggregates keyed apart
+(`max(x) by climate` beside `sum(x) by region`) meet at FINAL through a domain
+no WHERE has cut, which holds pairs the WHERE rejected.
+
+It is minted only where the rows really are one stream: one ROOT scan at the
+grain of the aggregated values, each domain feeding every aggregate that
+counts it, and no other reader of either. Two rules keep a region's rows single:
+
+- The scan holds a region that has no domain. A domain's scan beside it does
+  not extend that region too (`group_build._spans_beside_domain`), and the scan
+  supplies that region's columns (`GroupAttrs.solid_region_columns`).
+- On the scan, a region's rows are NULL on the keys they lack, as a fact with
+  no such key is. A WHERE aggregate by one of those keys has a value for the
+  facts only, so no host is minted there (`_Stream.tested_apart`).
+
 ## Identity
 
 Extent routing is not part of a source's identity. A scan routed to pad and

@@ -389,8 +389,9 @@ def _value_null_join(
     """A value NULL group the other side has none of pairs with nothing,
     null-safe or not: keep it. Off a declared relation, whether each of two
     sides reading other rows holds rows naming no member (a `?` binding) is
-    data: keep both. A NULL the concept declares is a member like any other,
-    which a complete binding holds: that pairing stays INNER."""
+    data: keep both, less the rows filters only the other side passed rejected.
+    A NULL the concept declares is a member like any other, which a complete
+    binding holds: that pairing stays INNER."""
     left_value = bool(keys & left_facts.value_nullables)
     if left_value != bool(keys & right_facts.value_nullables) and not facts.authored(
         keys
@@ -402,7 +403,7 @@ def _value_null_join(
         and not facts.authored(keys)
         and _null_groups_unanchored(keys, left_facts, right_facts)
     ):
-        return JoinType.FULL
+        return _passed_rows_join(left_facts, right_facts)
     return JoinType.INNER
 
 
@@ -463,16 +464,23 @@ def _padding_unheld(
 def _null_groups_unanchored(keys: set[str], left: SideFacts, right: SideFacts) -> bool:
     """Each side's NULL-key group is its own data: no key of the join is
     solid on both sides (one would say which row is which), and the sides
-    read other tables through the same filters. Sides whose filters differ
-    may be a gate and its gated rows (a WHERE over an aggregate the join
-    applies), whose INNER drops rows by intent."""
+    read other tables."""
     if keys - left.nullables - right.nullables:
         return False
-    return (
-        left.leaves != right.leaves
-        and all(any(a == b for b in right.filters) for a in left.filters)
-        and all(any(a == b for b in left.filters) for a in right.filters)
-    )
+    return left.leaves != right.leaves
+
+
+def _passed_rows_join(left: SideFacts, right: SideFacts) -> JoinType:
+    """Keeps a side's unmatched rows where it passed every filter the other
+    did: one that skipped a filter may hold rows the filter rejected (a WHERE
+    over an aggregate the join applies)."""
+    left_passed = _passed_all(left.filters, right.filters)
+    right_passed = _passed_all(right.filters, left.filters)
+    if left_passed and right_passed:
+        return JoinType.FULL
+    if left_passed or right_passed:
+        return _preserving(left_passed)
+    return JoinType.INNER
 
 
 def _rejected_nulls(passed: SideFacts, skipped: SideFacts) -> set[str]:
