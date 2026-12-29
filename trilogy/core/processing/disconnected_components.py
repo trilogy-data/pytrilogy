@@ -27,27 +27,7 @@ def _crossjoinable(concept: BuildConcept) -> bool:
     return (
         concept.granularity == Granularity.SINGLE_ROW
         or concept.derivation == Derivation.CONSTANT
-        or _literal_derived(concept)
-    )
-
-
-def _literal_derived(concept: BuildConcept, _seen: set[str] | None = None) -> bool:
-    """Generated purely from literals, transitively: ``unnest([1,2])``, ``sum(1)``,
-    a window over either. No datasource anywhere in the derivation means the value
-    can be produced beside any component without a join (these plan as cross
-    joins), so it must not count toward disconnection."""
-    if concept.derivation == Derivation.CONSTANT:
-        return True
-    if concept.derivation == Derivation.ROOT or concept.lineage is None:
-        return False
-    seen = _seen if _seen is not None else set()
-    if concept.address in seen:
-        return True
-    seen.add(concept.address)
-    return all(
-        _literal_derived(arg, seen)
-        for arg in concept.concept_arguments
-        if isinstance(arg, BuildConcept)
+        or concept.literal_derived
     )
 
 
@@ -303,24 +283,28 @@ def _detach_bridging_derivations(
     once its inputs sit in one component (a benign chain re-attaches layer by
     layer; a bridge stays loose, and the gate reads it by its anchors)."""
     detached: dict[str, list[str]] = {}
+    severed: set[tuple[str, str]] = set()
     for node, concept in g.concepts.items():
-        if node not in cg or not _reads_through(concept, bound):
+        if not _reads_through(concept, bound) or node not in cg:
             continue
         # a membership's set side relates nothing: severed for good
-        sets = _existence_addresses(concept)
-        cg.remove_edges_from(
-            [
+        if sets := _existence_addresses(concept):
+            severed.update(
                 (node, source)
                 for source in g.predecessors(node)
-                if source in g.concepts
-                and g.concepts[source].address in sets
-                and cg.has_edge(node, source)
-            ]
-        )
-        inputs = [i for i in _graph_inputs(g, node, grain_only) if cg.has_edge(node, i)]
+                if source in g.concepts and g.concepts[source].address in sets
+            )
+        inputs = [
+            i
+            for i in _graph_inputs(g, node, grain_only)
+            if (node, i) not in severed
+            and (i, node) not in severed
+            and cg.has_edge(node, i)
+        ]
         if inputs:
-            cg.remove_edges_from([(node, i) for i in inputs])
+            severed.update((node, i) for i in inputs)
             detached[node] = inputs
+    cg.remove_edges_from(severed)
     if not detached:
         return
     component: dict[str, int] = {}

@@ -664,6 +664,27 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         return bool(gather_windows(self.lineage))
 
     @cached_property
+    def literal_derived(self) -> bool:
+        """Generated purely from literals, transitively: ``unnest([1,2])``,
+        ``sum(1)``, a window over either. No datasource anywhere in the
+        derivation means the value can be produced beside any component without
+        a join (these plan as cross joins), so it must not count toward
+        disconnection."""
+        seen: set[str] = set()
+        stack: list[BuildConcept] = [self]
+        while stack:
+            concept = stack.pop()
+            if concept.derivation == Derivation.CONSTANT or concept.address in seen:
+                continue
+            if concept.derivation == Derivation.ROOT or concept.lineage is None:
+                return False
+            seen.add(concept.address)
+            stack.extend(
+                a for a in concept.concept_arguments if isinstance(a, BuildConcept)
+            )
+        return True
+
+    @cached_property
     def canonical_address_grain(self) -> str:
         return f"{self.canonical_address}@{self.grain!s}"
 
@@ -781,18 +802,19 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
             return {self.address}
         return None
 
-    @property
-    def _with_default_grain(self) -> Self:
+    @cached_property
+    def _regrained(self) -> Self | None:
+        """This concept at its default grain, None when it already is."""
         # Built grains are compared by components, abstract grains all equal:
         # decide on the components so the common no-op builds no BuildGrain.
         if self.purpose == Purpose.METRIC:
             grain = DEFAULT_GRAIN
             if grain == self.grain:
-                return self
+                return None
         else:
             components = self._default_grain_components()
             if components is None:
-                return self
+                return None
             if self.grain is not None and (
                 components == self.grain.components
                 or (
@@ -800,7 +822,7 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
                     and all(c == ALL_ROWS_ADDRESS for c in components)
                 )
             ):
-                return self
+                return None
             grain = BuildGrain(components=components)
         return self.__class__(
             name=self.name,
@@ -821,7 +843,8 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
         )
 
     def with_default_grain(self) -> BuildConcept:
-        return self._with_default_grain
+        regrained = self._regrained
+        return self if regrained is None else regrained
 
     @property
     def sources(self) -> list[BuildConcept]:

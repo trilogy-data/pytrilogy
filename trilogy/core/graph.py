@@ -403,17 +403,17 @@ class _GraphBase:
         self._invalidate_structure_cache()
 
     def remove_edges_from(self, edges: Iterable[tuple[str, str]]) -> None:
-        normalized: list[tuple[str, str]] = []
-        for edge in edges:
-            if len(edge) != 2:
-                raise TypeError("Graph edges must be 2-tuples of strings")
-            left, right = edge
-            if not isinstance(left, str) or not isinstance(right, str):
-                raise TypeError("Graph edges must contain string nodes")
-            if self._core.has_edge(left, right):
-                normalized.append((left, right))
+        """Batch ``remove_edge`` in one Python->Rust crossing, ignoring the
+        edges the graph lacks."""
+        edge_list = list(edges)
+        if not edge_list:
+            return
+        if any(len(edge) != 2 for edge in edge_list):
+            raise TypeError("Graph edges must be 2-tuples of strings")
+        self._core.remove_edges(edge_list)
+        if self._edge_attrs:
+            for left, right in edge_list:
                 self._edge_attrs.pop(_edge_key(self, left, right), None)
-        self._core.remove_edges(normalized)
         self._invalidate_structure_cache()
 
     def neighbors(self, node: str) -> Iterator[str]:

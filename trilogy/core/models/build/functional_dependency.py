@@ -150,9 +150,12 @@ class _FDFacts:
     # column can carry a different grain than the environment's concept of the
     # same address, and each spelling is its own FD.
     rows: tuple[tuple[str, frozenset[str], frozenset[str]], ...]
-    # Address -> its equivalents, filled lazily for addresses that are not
-    # environment keys (`concepts.get` resolves namespace-prefixed spellings).
-    equivalents: dict[str, frozenset[str]]
+    # address -> its equivalents and the environment keys it adds (as the
+    # key's concept address or an equivalent: a key can differ from its
+    # concept's own address, and the closure carries both), filled lazily for
+    # addresses that are not environment keys (`concepts.get` resolves
+    # namespace-prefixed spellings)
+    named_with: dict[str, frozenset[str]]
     # (determinants, include_empty_grain) -> closure. The closure is a pure
     # function of these facts, so memoizing it here needs no soundness argument
     # beyond the one `_FACTS_CACHE` already makes, and eviction rides on the
@@ -164,10 +167,7 @@ class _FDFacts:
     minimized: dict[frozenset[str], frozenset[str]]
     # address -> the row determinants of every datasource binding it
     bound_on: dict[str, frozenset[str]]
-    # address -> the environment keys it adds (as the key's concept address
-    # or an equivalent: a key can differ from its concept's own address, and
-    # the closure carries both) and the rows whose grain or keys read it
-    entry_triggers: dict[str, list[str]]
+    # address -> the rows whose grain or keys read it
     row_triggers: dict[str, list[int]]
     # each member of a statement join's key a side's padding reaches
     padded_keys: dict[str, _PaddedKey]
@@ -175,13 +175,13 @@ class _FDFacts:
     # (`_rowset_rows`)
     lifted: dict[str, tuple[frozenset[str], ...]]
 
-    def equivalents_for(
+    def names_for(
         self, environment: BuildEnvironment, address: str
     ) -> frozenset[str]:
         # The environment is passed in rather than held: the table outlives the
         # call (see `_FACTS_CACHE`), and a field here would pin every
         # environment it was ever built for.
-        cached = self.equivalents.get(address)
+        cached = self.named_with.get(address)
         if cached is None:
             concept = environment.concepts.get(address)
             cached = (
@@ -189,7 +189,7 @@ class _FDFacts:
                 if concept is not None
                 else frozenset()
             )
-            self.equivalents[address] = cached
+            self.named_with[address] = cached
         return cached
 
 
@@ -239,27 +239,24 @@ def _facts_of(
     by_address: dict[str, tuple[frozenset[str], ...]] = {}
     for address, determinants, _ in lifted:
         by_address[address] = (*by_address.get(address, ()), determinants)
-    entries: list[tuple[str, str, frozenset[str]]] = []
-    equivalents: dict[str, frozenset[str]] = {}
-    for key, concept in environment.concepts.items():
-        equivalent = frozenset(concept.equivalent_addresses)
-        entries.append((key, concept.address, equivalent))
-        equivalents[key] = equivalent
-    entry_triggers: dict[str, list[str]] = {}
-    for key, own, equivalent in entries:
-        for address in {own, *equivalent}:
-            entry_triggers.setdefault(address, []).append(key)
+    concepts = environment.concepts
+    named_with = {key: concept.equivalent_addresses for key, concept in concepts.items()}
+    for key, concept in concepts.items():
+        for address in concept.equivalent_addresses:
+            if address not in named_with:
+                read = concepts.get(address)
+                named_with[address] = read.equivalent_addresses if read else set()
+            named_with[address].add(key)
     row_triggers: dict[str, list[int]] = {}
     for i, (_, grain, keys) in enumerate(rows):
         for address in grain | keys:
             row_triggers.setdefault(address, []).append(i)
     return _FDFacts(
         rows=tuple(rows),
-        equivalents=equivalents,
+        named_with={a: frozenset(names) for a, names in named_with.items()},
         closures={},
         minimized={},
         bound_on=_bound_on(environment),
-        entry_triggers=entry_triggers,
         row_triggers=row_triggers,
         padded_keys=_padded_keys(environment),
         joined={},
@@ -336,7 +333,10 @@ def build_fd_closure(
     padding = facts.padded_keys if split_padded else {}
     closure: set[str] = set()
     pending = list(seed)
-    if include_empty_grain:
+    if include_empty_grain and seed:
+        # every seed reaches what the grainless rows alone do: start there
+        closure.update(build_fd_closure(environment, (), split_padded=split_padded))
+    elif include_empty_grain:
         pending.extend(address for address, grain, _ in facts.rows if not grain)
     while pending:
         address = pending.pop()
@@ -345,11 +345,7 @@ def build_fd_closure(
         closure.add(address)
         padded = padding.get(address)
         blocked = padded.blocked if padded else frozenset()
-        reached = (
-            *facts.equivalents_for(environment, address),
-            *facts.entry_triggers.get(address, ()),
-        )
-        pending.extend(a for a in reached if a not in blocked)
+        pending.extend(facts.names_for(environment, address) - blocked - closure)
         for i in facts.row_triggers.get(address, ()):
             target, grain, keys = facts.rows[i]
             if target in closure:
@@ -462,7 +458,7 @@ def origin_relation_stored(
     if not relating:
         return False
     return any(
-        canonical.address in datasource.full_concepts
+        datasource.binds_complete(canonical.address)
         and build_fd_determines_all(environment, datasource.full_concepts, relating)
         for datasource in environment.datasources.values()
         if isinstance(datasource, BuildDatasource)

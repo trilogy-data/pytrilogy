@@ -12,7 +12,7 @@ from trilogy.core.models.build.conditions import (
     BuildSubselectComparison,
     BuildWhereClause,
 )
-from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.environment import BuildEnvironment, EnvCache
 from trilogy.core.models.build.functional_dependency import origin_relation_stored
 from trilogy.core.models.build.rowsets import rowset_of
 
@@ -122,6 +122,9 @@ def _unsourced_relation_mates(
     return [out[addr] for addr in sorted(out)]
 
 
+_ORIGIN_MEMBERS: EnvCache[frozenset[str]] = EnvCache()
+
+
 def computed_origin_relation_members(environment: BuildEnvironment) -> frozenset[str]:
     """Members of relations (ANY scope) whose collapse left a ROW-SHAPE
     computed origin in `alias_origin_lookup` (`merge recursive_parent into
@@ -139,6 +142,13 @@ def computed_origin_relation_members(environment: BuildEnvironment) -> frozenset
     does an origin whose relation a datasource already stores (see
     `origin_relation_stored`): the computation is then a redundant second
     lineage for a column a scan reads, not the join."""
+    cached = _ORIGIN_MEMBERS.lookup(environment)
+    if cached is not None:
+        return cached
+    return _ORIGIN_MEMBERS.store(environment, _origin_relation_members(environment))
+
+
+def _origin_relation_members(environment: BuildEnvironment) -> frozenset[str]:
     if not environment.scoped_join_key_groups:
         return frozenset()
     bound = {

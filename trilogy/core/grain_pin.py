@@ -189,7 +189,8 @@ def _entity_keys(
     local: Mapping[str, Concept],
     environment: Environment,
     graph: DomainGraph,
-) -> set[str]:
+    answers: dict[str, frozenset[str]] | None = None,
+) -> frozenset[str]:
     """The entities `concept` is a function of, as the keyspace reads them
     (`keyspace_entities._entity_keys`): a key is its own entity unless derived (`c` of
     `customer_id as c`, or a key a merge computes), and a derived grouping
@@ -200,9 +201,17 @@ def _entity_keys(
     Reads can cycle (a keyless rowset column's grain lists its sibling
     columns), so the walk is over strongly connected components: a cycle
     reading nothing outside itself is identified by its members that can be
-    their own identity, the whole keyless rowset."""
+    their own identity, the whole keyless rowset.
+
+    `answers` holds what earlier walks under one `local` answered, every
+    concept they passed included; left out, the graph's own, when nothing is
+    local."""
     if concept.granularity == Granularity.SINGLE_ROW:
-        return set()
+        return frozenset()
+    if answers is None:
+        answers = {} if local else graph.entity_keys
+    if concept.address in answers:
+        return answers[concept.address]
     reads = nx.DiGraph()
     concepts = {concept.address: concept}
     stack = [concept]
@@ -213,13 +222,14 @@ def _entity_keys(
             if read.granularity == Granularity.SINGLE_ROW:
                 continue
             reads.add_edge(current.address, read.address)
-            if read.address not in concepts:
+            if read.address not in concepts and read.address not in answers:
                 concepts[read.address] = read
                 stack.append(read)
-    answers: dict[str, set[str]] = {}
     # sinks first, so every component a cycle reads is already answered
     for members in nx.strongly_connected_components(reads):
-        out = set().union(
+        if not answers.keys().isdisjoint(members):
+            continue
+        out: frozenset[str] = frozenset().union(
             *(
                 answers[read]
                 for m in members
@@ -227,13 +237,13 @@ def _entity_keys(
                 if read not in members
             )
         )
-        answer = out or {
+        answer = out or frozenset(
             m
             for m in members
             if _own_identity(concepts[m], set(reads.successors(m)) - members)
-        }
+        )
         answers.update(dict.fromkeys(members, answer))
-    return set(answers[concept.address])
+    return answers[concept.address]
 
 
 def _entity_reads(
@@ -285,7 +295,7 @@ def _own_keys(
     on `anchors`, the select's grain."""
     if isinstance(expr, ConceptRef):
         read = _lookup(expr.address, {}, environment)
-        return _entity_keys(read, {}, environment, graph) if read else set()
+        return set(_entity_keys(read, {}, environment, graph)) if read else set()
     if isinstance(expr, AggregateWrapper):
         if not expr.by:
             return set(anchors)
@@ -312,12 +322,13 @@ def select_anchors(
         return None
     out: dict[str, frozenset[str]] = {}
     outputs = {ref.address for ref in base.selection}
+    answers: dict[str, frozenset[str]] | None = {} if base.local_concepts else None
     for ref in base.selection:
         concept = _lookup(ref.address, base.local_concepts, environment)
         if concept is None or _restates_outputs(concept, outputs):
             continue
         # a declared join's two keys are one select key
-        keys = _entity_keys(concept, base.local_concepts, environment, graph)
+        keys = _entity_keys(concept, base.local_concepts, environment, graph, answers)
         out[concept.address] = graph.fd_minimal(graph.canonical(k) for k in keys)
     return out
 

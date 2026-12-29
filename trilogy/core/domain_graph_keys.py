@@ -2,6 +2,7 @@
 off them: subsets, relation keys, bindings and grain keys."""
 
 from collections.abc import Iterable
+from typing import Self, TypeVar
 
 from trilogy.core.domain_edges import (
     BindingEdge,
@@ -12,6 +13,15 @@ from trilogy.core.domain_edges import (
     FDEdge,
 )
 from trilogy.core.union_find import find
+
+EdgeT = TypeVar("EdgeT", DomainEdge, BindingEdge, FDEdge)
+
+
+def _first_by_identity(edges: Iterable[EdgeT]) -> dict[tuple, EdgeT]:
+    out: dict[tuple, EdgeT] = {}
+    for edge in edges:
+        out.setdefault(edge.identity(), edge)
+    return out
 
 
 class DomainGraphKeys:
@@ -24,12 +34,15 @@ class DomainGraphKeys:
         binding_edges: Iterable[BindingEdge] | None = None,
         fd_edges: Iterable[FDEdge] | None = None,
     ):
-        self.edges: list[DomainEdge] = []
-        self.binding_edges: list[BindingEdge] = []
-        self.fd_edges: list[FDEdge] = []
-        self._edge_keys: set[tuple] = set()
-        self._binding_keys: set[tuple] = set()
-        self._fd_keys: set[tuple] = set()
+        by_edge = _first_by_identity(edges or ())
+        by_binding = _first_by_identity(binding_edges or ())
+        by_fd = _first_by_identity(fd_edges or ())
+        self.edges: list[DomainEdge] = list(by_edge.values())
+        self.binding_edges: list[BindingEdge] = list(by_binding.values())
+        self.fd_edges: list[FDEdge] = list(by_fd.values())
+        self._edge_keys: set[tuple] = set(by_edge)
+        self._binding_keys: set[tuple] = set(by_binding)
+        self._fd_keys: set[tuple] = set(by_fd)
         self._canonical: dict[str, str] | None = None
         self._join_key_groups: dict[str, set[str]] | None = None
         self._eq_classes: dict[str, str] | None = None
@@ -45,12 +58,11 @@ class DomainGraphKeys:
         self._covering_closures: dict[frozenset[str], frozenset[str]] = {}
         self._bound: dict[str, set[str]] | None = None
         self._whole_domain_holders: dict[str, list[str]] | None = None
-        for e in edges or []:
-            self.add_edge(e)
-        for b in binding_edges or []:
-            self.add_binding(b)
-        for f in fd_edges or []:
-            self.add_fd(f)
+        # positions of the bindings a statement completes -> the graph it reads
+        self._conditions_met: dict[tuple[int, ...], Self] = {}
+        # `grain_pin._entity_keys` answers, a fact of the environment state
+        # these edges were minted from
+        self.entity_keys: dict[str, frozenset[str]] = {}
 
     def add_edge(self, edge: DomainEdge) -> bool:
         key = edge.identity()
@@ -93,6 +105,8 @@ class DomainGraphKeys:
         self._covering_closures.clear()
         self._bound = None
         self._whole_domain_holders = None
+        self._conditions_met.clear()
+        self.entity_keys.clear()
 
     def bound_by_datasource(self) -> dict[str, set[str]]:
         """Concepts each datasource binds, as authored (not canonicalized)."""
