@@ -434,8 +434,8 @@ def test_aggregate_over_a_region_pairs_its_merged_rows_on_the_span(monkeypatch):
 
     monkeypatch.setattr(group_premerge, "_merge_plan", capture)
     assert sorted_rows(
-        executor_for(ROLLUP_SUMMARY), "select name, count(order_id) as n, total_amount"
-    ) == [("ann", 2, 30), ("bob", 1, 30), ("cat", 0, None)]
+        executor_for(ROLLUP_SUMMARY), "select status, sum(total_amount) as t"
+    ) == [("delivered", 60), ("in-transit", 30), (None, None)]
     composite = [
         plan for sides, plan in planned if any(len(side or ()) > 1 for side in sides)
     ]
