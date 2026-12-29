@@ -4,13 +4,14 @@ and carried columns."""
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from weakref import WeakKeyDictionary
 
 from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.graph_models import ScopeDatasources
+from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import minimize_build_grain
@@ -39,6 +40,9 @@ class _SourceFacts:
     # the grain with a grain key spelled by a property of it the source
     # binds (`tail_num` for `aircraft_id`): a lookup enters the rows by either
     alternates: tuple[frozenset[str], ...] = ()
+    # each entry spelled by a property not declared unique -> the names a `~`
+    # on that property is authored under
+    held_by: dict[frozenset[str], frozenset[str]] = field(default_factory=dict)
 
     @property
     def entries(self) -> tuple[frozenset[str], ...]:
@@ -149,7 +153,10 @@ def _row_identities(
 
 
 def _source_facts(
-    ds: BuildDatasource, canonical: dict[str, str], identity: frozenset[str]
+    ds: BuildDatasource,
+    canonical: dict[str, str],
+    identity: frozenset[str],
+    classes: Mapping[str, Sequence[str]],
 ) -> _SourceFacts:
     bound: Carried = {}
     for column in ds.columns:
@@ -159,12 +166,18 @@ def _source_facts(
         if _better(cause, bound.get(key)):
             bound[key] = cause
     grain = frozenset(canonical.get(g, g) for g in identity)
+    alternates = _property_alternates(ds, canonical, grain, bound)
     return _SourceFacts(
         identifier=ds.identifier,
         grain=grain,
         grain_is_partial=any(bound.get(g) for g in grain),
         bound=bound,
-        alternates=_property_alternates(ds, canonical, grain, bound),
+        alternates=tuple(sorted(alternates, key=sorted)),
+        held_by={
+            entry: frozenset(classes.get(c.address, ())) | {c.address}
+            for entry, c in alternates.items()
+            if c.purpose != Purpose.UNIQUE_PROPERTY
+        },
     )
 
 
@@ -173,12 +186,10 @@ def _property_alternates(
     canonical: dict[str, str],
     grain: frozenset[str],
     bound: Carried,
-) -> tuple[frozenset[str], ...]:
+) -> dict[frozenset[str], BuildConcept]:
     """`grain` with one key swapped for a property of it `ds` binds whole: a
-    row holding the property joins the source's row by it. One not declared
-    unique (`airport_id.code`) joins the same way, so its `~` keeps the
-    airports no flight names apart all the same."""
-    out: list[frozenset[str]] = []
+    row holding the property joins the source's row by it."""
+    out: dict[frozenset[str], BuildConcept] = {}
     for column in ds.columns:
         concept = column.concept
         key = canonical.get(concept.address, concept.address)
@@ -190,8 +201,8 @@ def _property_alternates(
             continue
         owners = {canonical.get(k, k) for k in concept.keys or ()}
         if len(owners) == 1 and owners <= grain:
-            out.append((grain - owners) | {key})
-    return tuple(sorted(out, key=sorted))
+            out[(grain - owners) | {key}] = concept
+    return out
 
 
 def _generated_domains(
@@ -270,12 +281,18 @@ def _entry(source: _SourceFacts, carried: Carried) -> frozenset[str] | None:
     Binding a key `~`, the lookup is what carries that key onto the row with
     the `~` that keeps the key's unmatched members apart (`flight.tail_num`
     held whole, the aircraft binding `~model_code` beside a complete model
-    table: the model no aircraft flies is a row of its own)."""
+    table: the model no aircraft flies is a row of its own). A property not
+    declared unique enters only under a `~` of its own (`flight.code: ~code`):
+    one the row reaches through another key's (the `year` of a `~date_id`)
+    describes the row, and entering another date table by it is many to many."""
     binds_partially = any(source.bound.values())
     best: frozenset[str] | None = None
     best_cause: frozenset[str] | None = None
     for entry in source.entries:
         if not entry <= carried.keys():
+            continue
+        names = source.held_by.get(entry)
+        if names is not None and not any(carried[k] & names for k in entry):
             continue
         if (
             entry is not source.grain
@@ -305,6 +322,7 @@ def _stamped(sources: tuple[_SourceFacts, ...]) -> tuple[_SourceFacts, ...]:
             s.grain_is_partial,
             tuple(s.bound.items()),
             s.alternates,
+            tuple(s.held_by.items()),
         )
         for s in sources
     )
@@ -332,9 +350,11 @@ def _compute_facts(
     environment: BuildEnvironment, datasources: Sequence[BuildDatasource]
 ) -> ModelFacts:
     canonical = environment.address_roots()
+    classes = environment.value_classes
     identities = _row_identities(environment, datasources)
     bound = tuple(
-        _source_facts(ds, canonical, identities[ds.identifier]) for ds in datasources
+        _source_facts(ds, canonical, identities[ds.identifier], classes)
+        for ds in datasources
     )
     sources = _stamped(bound + _generated_domains(environment, canonical, bound))
     return ModelFacts(
