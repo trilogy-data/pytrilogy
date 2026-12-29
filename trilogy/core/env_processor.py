@@ -109,16 +109,15 @@ def add_concept(
                 )
             generic = get_default_grain_concept(source, default_concept_graph)
             generic_node = concept_to_node(generic, stash=node_stash)
-            if generic_node not in seen:
-                add_concept(
-                    generic,
-                    g,
-                    concept_mapping,
-                    default_concept_graph,
-                    seen,
-                    node_stash,
-                    sink,
-                )
+            add_concept(
+                generic,
+                g,
+                concept_mapping,
+                default_concept_graph,
+                seen,
+                node_stash,
+                sink,
+            )
 
             sink.add_edge(generic_node, node_name)
     for ps_address in concept.pseudonyms:
@@ -138,16 +137,9 @@ def add_concept(
         sink.add_edge(node_name, pseudonym_node)
         g.pseudonyms.add((pseudonym_node, node_name))
         g.pseudonyms.add((node_name, pseudonym_node))
-        if pseudonym_node not in seen:
-            add_concept(
-                pseudonym,
-                g,
-                concept_mapping,
-                default_concept_graph,
-                seen,
-                node_stash,
-                sink,
-            )
+        add_concept(
+            pseudonym, g, concept_mapping, default_concept_graph, seen, node_stash, sink
+        )
 
 
 def get_default_grain_concept(
