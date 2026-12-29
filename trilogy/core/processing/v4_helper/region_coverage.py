@@ -178,9 +178,11 @@ def with_final_hosts(
     outputs: frozenset[str],
     environment: BuildEnvironment,
 ) -> list[ConditionPlacement]:
-    """`placements`, with each atom hosted at FINAL too where FINAL needs a row its hosts never met. FINAL cannot undo what a total summed:
-    `_uncovered_grouping_placements` hosts the atom on that. A gate FINAL tests brings its own
-    columns there, so what one atom needs is read again after each."""
+    """`placements`, with each atom hosted at FINAL too where FINAL needs a row
+    its hosts never met. FINAL cannot undo what a total summed:
+    `_uncovered_grouping_placements` hosts the atom on that. A gate FINAL tests
+    brings its own columns there, so what one atom needs is read again after
+    each."""
     while True:
         uncovered = {
             str(gap.atom): gap.atom

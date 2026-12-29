@@ -7,7 +7,7 @@ A region gets a domain only when demanded (an output is a function of what
 its spans reach, or an aggregate counts its rows); otherwise FINAL would add
 all-NULL rows past the WHERE. The padded plan is right exactly while nothing
 takes a value on a padded row. It is the smaller plan where the row stream
-joins the region's source below an aggregate anyway (`_rows_enter_below`):
+joins the region's source below an aggregate anyway (`rows_enter_below`):
 the rows enter there, and a gate joins the one stream once. Where a WHERE is
 beside several aggregates, one group unites the domains with the solid rows
 for all of them (`region_rows`). The spans ride hidden on the domain and every

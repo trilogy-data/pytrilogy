@@ -128,7 +128,7 @@ def evaluated_over_region(
         return (
             one_pass
             or filtered_beside(grain, keyspace)
-            or any(g not in region.spans for g in held)
+            or any(g not in region.spans for g in grain)
             or any(
                 (concept := environment.concepts.get(m)) is not None
                 and concept.zero_on_empty

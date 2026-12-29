@@ -277,7 +277,7 @@ class GroupAttrs(_HeldKeys, Labelled):
     # rows (`region_domains.decide_region_domains`): the region's spans.
     extent_spans: frozenset[str] = frozenset()
     # Of `extent_spans`, the ones bound `?` by some source whose NULL member
-    # the domain holds (`region_domain_scope._takes_a_value_on_a_null_member`).
+    # the domain holds (`region_domain_base._takes_a_value_on_a_null_member`).
     null_member_spans: frozenset[str] = frozenset()
     # a set source whose EXISTENCE edge `_drop_implied_ordering_edges` took
     # (its consumer already reaches it by lineage): still read as a set

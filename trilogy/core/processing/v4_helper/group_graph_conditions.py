@@ -35,7 +35,10 @@ from .models import (
 )
 from .placement_base import PlacementReason
 from .region_coverage import read_tested_rows
-from .region_domain_streams import detach_final_span_domain_producers
+from .region_domain_streams import (
+    detach_final_one_row_gates,
+    detach_final_span_domain_producers,
+)
 
 
 def _inject_conditions(
@@ -106,9 +109,8 @@ def _inject_conditions(
         demand.output_addresses,
         demand.environment,
     )
-    detach_final_span_domain_producers(
-        group_graph, group_edges, buckets, placements, keyspace
-    )
+    detach_final_span_domain_producers(group_graph, group_edges, buckets, placements)
+    detach_final_one_row_gates(group_graph, group_edges, buckets, placements, keyspace)
     return condition_group_ids
 
 

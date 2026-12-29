@@ -280,6 +280,25 @@ def test_aggregate_gate(where: str, select: str, expected: list[tuple]) -> None:
             [(2, 300, 300), (3, None, None), (None, 7, 7)],
             id="gate_joins_below_the_finer_grouping_alone",
         ),
+        pytest.param(
+            "where max(x) by city >= 200 select pop, city, max(x) as r;",
+            1,
+            [(1, 2, 300), (10, 1, 200)],
+            id="gate_at_the_grain_shown_joins_no_rows",
+        ),
+        pytest.param(
+            "where max(x) by city >= 200 select pop, city, count(tree) as r;",
+            2,
+            [(1, 2, 1), (10, 1, 2)],
+            id="count_at_the_gates_grain_reads_the_gated_rows",
+        ),
+        pytest.param(
+            "where max(x) by city < 300 "
+            "select climate, max(x) as r, count(tree) by * as t;",
+            4,
+            [(70, 200, 3), (None, 7, 3)],
+            id="grouping_past_the_regions_source_forks_no_stream",
+        ),
     ],
 )
 def test_joins(query: str, joins: int, expected: list[tuple]) -> None:
@@ -372,7 +391,8 @@ def test_totals_share_the_passing_rows(
 
 
 # Only cities 3 to 5 (region 6) and 1 and 2 (region 7) stand in a region, and no
-# tree stands in a city: regions 5 and 8 have no `pop` to test.
+# tree stands in a city: regions 5 and 8 count no tree by `pop`, not the three
+# trees of no city.
 UNPLANTED_TREES = (
     TREES.replace("(7,70),(8,80),(9,90)", "(5,71),(6,80),(7,80),(8,71)")
     .replace(
@@ -394,7 +414,7 @@ UNPLANTED_TREES = (
                 "where count(tree) by pop < 3 select region, max(x) as big, "
                 "count(tree) by pop as beside, count(tree) by region as n;"
             ),
-            [(6, None, 0, 0), (7, None, 0, 0)],
+            [(5, None, 0, 0), (6, None, 0, 0), (7, None, 0, 0), (8, None, 0, 0)],
         ),
         (
             (

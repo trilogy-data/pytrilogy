@@ -8,7 +8,7 @@ city it dropped). This group unites the rows once, under the WHERE, and the
 aggregates and FINAL read it (`joined_rows` does so for joined rowsets).
 """
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from trilogy.core import graph as nx
@@ -54,6 +54,30 @@ class _Stream:
         for a column the one there is does not group by."""
         return len(self.aggregates) > 1 or any(
             self.shown - self.buckets[g].grain_components for g in self.aggregates
+        )
+
+    @property
+    def counts(self) -> bool:
+        return any(
+            (concept := self.environment.concepts.get(member)) is not None
+            and concept.zero_on_empty
+            for g in self.aggregates
+            for member in self.buckets[g].primary_members
+        )
+
+    def keeps_groups_whole(self, gates: Collection[str]) -> bool:
+        """Every gate has a value per group of every aggregate, and the groups
+        fix what the select shows: FINAL tests each group once, and no row
+        under it is needed. A count is: without them it reads the region's."""
+        return (
+            bool(gates)
+            and not self.counts
+            and all(
+                {self.buckets[gate].grain_components for gate in gates} == {grain}
+                and grain <= self.shown
+                and strict_fd_determines_all(self.environment, grain, self.shown)
+                for grain in (self.buckets[g].grain_components for g in self.aggregates)
+            )
         )
 
     @property
@@ -207,6 +231,7 @@ def host_region_rows(
         or not stream.pairs_through_rows()
         or not all(stream.enters(d) for d in stream.domains)
         or (feeds := _feeds(stream)) is None
+        or stream.keeps_groups_whole(feeds.gates)
         or stream.tested_apart(feeds.gates)
     ):
         return None
