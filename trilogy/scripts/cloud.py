@@ -4702,7 +4702,7 @@ def _sync_tree(
             ).append(job)
             declared_by_toml.setdefault(project.config_path, []).append(job)
 
-    removals = _ScheduleRemovals(client, org)
+    claims = _ScheduleClaims(client, org)
     # Still bound to the schedules listed above, so they count as this sync's.
     leaving = _stale_jobs(projects, by_key) if prune else []
 
@@ -4715,7 +4715,7 @@ def _sync_tree(
             cron,
             schedules,
             [*declared_by_toml[config_path], *leaving],
-            removals,
+            claims,
         )
 
     for _ in _concurrently(reconcile, list(groups.items())):
@@ -5374,38 +5374,86 @@ def _sync_one(
     }, job
 
 
-class _ScheduleRemovals:
-    """The schedules one sync deletes, each deleted once.
+class _ScheduleClaims:
+    """Which of one sync's groups edits or deletes each live schedule.
 
     Groups are reconciled at once, and a schedule whose jobs now span two crons
-    is superseded for both. Every group that removes it waits for the one
-    delete and shares its result, so no replacement is created while the old
-    row can still fire.
+    belongs to both. The first group to claim it acts on it; the others wait
+    for that and share its result, so no group schedules a job the old row can
+    still fire.
     """
 
     def __init__(self, client: CloudClient, org: str) -> None:
         self._client = client
         self._org = org
         self._lock = threading.Lock()
-        self._deletes: dict[str, Future[None]] = {}
+        self._settled: dict[str, Future[None]] = {}
+
+    def claim(self, schedule_ids: Sequence[str]) -> list[str]:
+        """The ids no other group has claimed, once those that were are settled.
+
+        All are claimed in one step, so a group only ever waits for groups that
+        claimed before it. The caller must ``settle`` what it is given. Raises
+        if another group failed on a shared one.
+        """
+        with self._lock:
+            shared = [self._settled[i] for i in schedule_ids if i in self._settled]
+            claimed = [i for i in schedule_ids if i not in self._settled]
+            for schedule_id in claimed:
+                self._settled[schedule_id] = Future()
+        try:
+            for other in shared:
+                other.result()
+        except BaseException as e:
+            self.settle(claimed, e)
+            raise
+        return claimed
+
+    def settle(
+        self, schedule_ids: Sequence[str], error: BaseException | None = None
+    ) -> None:
+        for schedule_id in schedule_ids:
+            if error is None:
+                self._settled[schedule_id].set_result(None)
+            else:
+                self._settled[schedule_id].set_exception(error)
 
     def remove(self, schedule_id: str) -> bool:
-        """Return once the schedule is gone; True for the caller that deleted
-        it. A failed delete raises for every caller."""
-        with self._lock:
-            existing = self._deletes.get(schedule_id)
-            if existing is None:
-                delete = self._deletes[schedule_id] = Future()
-        if existing is not None:
-            existing.result()
+        """Return once the schedule is dealt with; True for the caller that
+        deleted it. A failed delete raises for every caller."""
+        claimed = self.claim([schedule_id])
+        if not claimed:
             return False
         try:
             self._client.delete(f"/orgs/{self._org}/schedules/{schedule_id}")
         except BaseException as e:
-            delete.set_exception(e)
+            self.settle(claimed, e)
             raise
-        delete.set_result(None)
+        self.settle(claimed)
         return True
+
+
+def _replace_schedules(
+    client: CloudClient, org: str, schedule_ids: Sequence[str], body: dict[str, Any]
+) -> None:
+    """Turn the first of *schedule_ids* into *body* and drop the rest.
+
+    One request, all or nothing, so a sync that fails here leaves the jobs on
+    the schedule they had.
+    """
+    first, *rest = schedule_ids
+    path = f"/orgs/{org}/schedules"
+    try:
+        client.put(f"{path}/{first}", {**body, "replaces": rest})
+    except CloudError as exc:
+        # An API older than the route: 405, or 403 where a scoped token's
+        # allowlist has never heard of it. Not 404, which is a refusal by one
+        # that has the route.
+        if exc.status not in (403, 405):
+            raise
+        for schedule_id in schedule_ids:
+            client.delete(f"{path}/{schedule_id}")
+        client.post_one(path, Schedule, body)
 
 
 def _reconcile_schedule(
@@ -5415,7 +5463,7 @@ def _reconcile_schedule(
     cron: str | None,
     schedules: Sequence[ScheduleExt],
     owned: Sequence[Job | JobRow],
-    removals: _ScheduleRemovals,
+    claims: _ScheduleClaims,
 ) -> None:
     """Bring one group's schedule in line with what its config declares.
 
@@ -5436,11 +5484,11 @@ def _reconcile_schedule(
     outside it is left alone. Without the pruned ones, dropping a job from the
     toml left the old schedule beside its replacement, firing the rest twice.
 
-    A declared cron that differs is replaced rather than edited, since there is
-    no schedule update route; an unchanged one is left untouched, so a sync
-    does not churn `next_run_at`.
+    A schedule that differs is edited in place, so its jobs are never without
+    one and a pause or parameters set on it survive. An unchanged one is left
+    untouched.
 
-    *schedules* is the org's list, fetched once by the caller. *removals* is
+    *schedules* is the org's list, fetched once by the caller. *claims* is
     shared by the groups of one sync, which run at once.
     """
     ids = {job.id for job in jobs}
@@ -5464,7 +5512,7 @@ def _reconcile_schedule(
     mine = [s for s in schedules if is_mine(s)]
     if cron is None:
         for schedule in mine:
-            if removals.remove(schedule.id):
+            if claims.remove(schedule.id):
                 print_info(f"    {'unscheduled':>12}  {label}")
         return
 
@@ -5480,13 +5528,11 @@ def _reconcile_schedule(
     stale = [s for s in mine if s not in kept.values()]
     if current:
         for schedule in stale:
-            if removals.remove(schedule.id):
+            if claims.remove(schedule.id):
                 print_info(
                     f"    {'unscheduled':>12}  a superseded schedule for {label}"
                 )
         return
-    for schedule in mine:
-        removals.remove(schedule.id)
     # Named after the group rather than any one member: with several jobs
     # there is no member whose name describes the row, and a schedule called
     # after the first one alphabetically would be a worse lie than a generic
@@ -5495,11 +5541,24 @@ def _reconcile_schedule(
     name = (
         f"{first}-schedule" if len(jobs) == 1 else f"{first}-+{len(jobs) - 1}-schedule"
     )
-    client.post_one(
-        f"/orgs/{org}/schedules",
-        Schedule,
-        {"name": name, "cron_expr": cron, "job_ids": sorted(ids)},
+    body = {"name": name, "cron_expr": cron, "job_ids": sorted(ids)}
+    # The one that is edited keeps its history and next firing, so the closest
+    # match goes first: already on this cron, then live, then most jobs shared.
+    mine.sort(
+        key=lambda s: (s.cron_expr == cron, s.is_active, len(ids & set(s.job_ids))),
+        reverse=True,
     )
+    claimed = claims.claim([s.id for s in mine])
+    if claimed:
+        try:
+            _replace_schedules(client, org, claimed, body)
+        except BaseException as e:
+            claims.settle(claimed, e)
+            raise
+        claims.settle(claimed)
+        print_info(f"    {'rescheduled':>12}  {label} at {cron!r}")
+        return
+    client.post_one(f"/orgs/{org}/schedules", Schedule, body)
     print_info(f"    {'scheduled':>12}  {label} at {cron!r}")
 
 

@@ -45,7 +45,7 @@ def sorted_rows_sql(executor: Executor, datasource: Datasource, sql: str) -> str
     address = Address(location=sql, type=AddressType.QUERY)
     with pinned_datasource(executor.environment, datasource, address) as pinned:
         text = "select " + ", ".join(items) + scope_where(pinned) + ";"
-        planned = executor.plan_ephemeral(text)
+        planned = executor.plan_ephemeral(text, rows_only=True)
         inner = executor.compile_for_execution(planned)
     named = {col.name: col.safe_address for col in planned.output_columns}
     projected = ", ".join(

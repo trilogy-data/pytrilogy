@@ -242,13 +242,9 @@ def assemble_full_graph(environment: Any, declared: DomainGraph) -> DomainGraph:
     cached = entry[1].get(declared_key)
     if cached is not None:
         return cached
-    graph = DomainGraph(edges=declared.edges)
     structural, bindings, fds = minted
-    for edge in structural:
-        graph.add_edge(edge)
-    for binding in bindings:
-        graph.add_binding(binding)
-    for fd in fds:
-        graph.add_fd(fd)
+    graph = DomainGraph(
+        edges=[*declared.edges, *structural], binding_edges=bindings, fd_edges=fds
+    )
     entry[1][declared_key] = graph
     return graph

@@ -185,6 +185,30 @@ def rollup_edges(
     )
 
 
+def _stored_partials(datasource: BuildDatasource | BuildUnionDatasource) -> set[tuple]:
+    """The rollup signatures of the aggregates `datasource`, or an arm of it, stores."""
+    arms = (
+        datasource.children
+        if isinstance(datasource, BuildUnionDatasource)
+        else [datasource]
+    )
+    return {
+        signature
+        for arm in arms
+        for column in arm.columns
+        if (signature := column.concept.rollup_signature) is not None
+    }
+
+
+def _rolls_from(concept: BuildConcept, stored: set[tuple]) -> bool:
+    """`source_rollup_concepts` answers only an aggregate, or the unfiltered
+    form of an `agg(x ? c)`, the source stores a partial of."""
+    if concept.rollup_signature in stored:
+        return True
+    filtered = concept.filtered_rollup
+    return filtered is not None and filtered[0] in stored
+
+
 def _source_rollup_edges(
     concepts: list[BuildConcept],
     sources: list[tuple[str, BuildDatasource | BuildUnionDatasource]],
@@ -204,7 +228,10 @@ def _source_rollup_edges(
             if isinstance(datasource, BuildDatasource)
             else set()
         )
+        stored = _stored_partials(datasource)
         for concept in targets:
+            if not _rolls_from(concept, stored):
+                continue
             # Already bound by address — the existing column edge covers it.
             if concept.address in bound:
                 continue

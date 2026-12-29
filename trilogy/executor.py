@@ -2267,15 +2267,22 @@ class Executor:
                     result = self.execute_query(processed)
         return result
 
-    def plan_ephemeral(self, command: str) -> ProcessedQuery:
+    def plan_ephemeral(self, command: str, rows_only: bool = False) -> ProcessedQuery:
         """The one select in ``command``, planned without its parse artifacts
-        reaching the durable environment (see ``execute_ephemeral``)."""
+        reaching the durable environment (see ``execute_ephemeral``).
+        ``rows_only`` plans it as a build's rows."""
         _, parsed = parse_text(command, self.environment, ephemeral=True)
         statements = [s for s in parsed if isinstance(s, GENERATABLE_STATEMENT_TYPES)]
-        processed = self._generate(statements)
-        if len(processed) != 1 or not isinstance(processed[0], ProcessedQuery):
+        if len(statements) != 1 or not isinstance(
+            statements[0], (SelectStatement, MultiSelectStatement)
+        ):
             raise ValueError(f"Expected one select to plan, got {command!r}")
-        return processed[0]
+        with planning_span() as planned:
+            processed = self.generator.generate_query(
+                self.environment, statements[0], self.hooks, rows_only
+            )
+            planned([processed])
+        return processed
 
     def execute_file(
         self, file: str | Path, non_interactive: bool = False

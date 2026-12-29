@@ -276,6 +276,7 @@ class BaseDialect(PartitionWriter):
         environment: Environment,
         statement: SelectStatement | MultiSelectStatement,
         hooks: list[BaseHook] | None,
+        rows_only: bool = False,
     ) -> ProcessedQuery:
         return process_query(
             environment,
@@ -283,7 +284,21 @@ class BaseDialect(PartitionWriter):
             hooks=hooks,
             having_alias=self.SUPPORTS_ALIAS_IN_HAVING,
             supports_full_join=self.SUPPORTS_FULL_JOIN,
+            rows_only=rows_only,
         )
+
+    def generate_query(
+        self,
+        environment: Environment,
+        statement: SelectStatement | MultiSelectStatement,
+        hooks: list[BaseHook] | None = None,
+        rows_only: bool = False,
+    ) -> ProcessedQuery:
+        """One select; with `rows_only`, a build's: never the padded row a
+        select beside a one-row value shows where it has no rows."""
+        if hooks:
+            _announce_statement(statement, hooks)
+        return self._planned_query(environment, statement, hooks, rows_only)
 
     def _generate_statement(
         self,

@@ -40,15 +40,26 @@ def _ranked_classes(
 ) -> dict[str, tuple[str, ...]]:
     parent: dict[str, str] = {}
     for left, right in edges:
-        parent[find(parent, right)] = find(parent, left)
+        # most names spell only themselves: register them without a union
+        if left == right:
+            parent.setdefault(left, left)
+        else:
+            parent[find(parent, right)] = find(parent, left)
     classes: dict[str, list[str]] = {}
-    for address in parent:
-        classes.setdefault(find(parent, address), []).append(address)
+    for address, up in parent.items():
+        root = address if up == address else find(parent, address)
+        classes.setdefault(root, []).append(address)
     out: dict[str, tuple[str, ...]] = {}
     for members in classes.values():
+        if len(members) == 1:
+            out[members[0]] = (members[0],)
+            continue
         ranked = tuple(sorted(members, key=rank))
         out.update(dict.fromkeys(ranked, ranked))
     return out
+
+
+_LOCAL = f"{DEFAULT_NAMESPACE}."
 
 
 class BuildEnvironmentConceptDict(dict):
@@ -60,12 +71,11 @@ class BuildEnvironmentConceptDict(dict):
 
     def get(self, key: str, default: BuildConcept | None = None) -> BuildConcept | None:  # type: ignore
         found = super().get(key)
-        if found is not None:
-            return found
-        try:
-            return self.__getitem__(key)
-        except UndefinedConceptException:
-            return default
+        if found is None:
+            found = super().get(
+                key.removeprefix(_LOCAL) if key.startswith(_LOCAL) else _LOCAL + key
+            )
+        return default if found is None else found
 
     def raise_undefined(
         self, key: str, line_no: int | None = None, file: Path | str | None = None
@@ -476,11 +486,12 @@ class BuildEnvironment:
             for pseudonym in origin.pseudonyms:
                 yield origin.address, pseudonym
         for concept in [*self.concepts.values(), *self.alias_origin_lookup.values()]:
-            if not any(
-                PRESENCE_PROBE_PREFIX in a
-                for a in (concept.address, concept.canonical_address)
+            address, canonical = concept.address, concept.canonical_address
+            if (
+                PRESENCE_PROBE_PREFIX not in address
+                and PRESENCE_PROBE_PREFIX not in canonical
             ):
-                yield concept.address, concept.canonical_address
+                yield address, canonical
 
     def _names_snapshot(self) -> _NamesSnapshot:
         return list(self.concepts.items()), list(self.alias_origin_lookup.items())
