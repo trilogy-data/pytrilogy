@@ -158,3 +158,9 @@ def test_a_where_the_facts_apply_alone_joins_them_to_no_dimension(
     query = f"where code = 'Y' select {select};"
     assert _rows(query) == expected
     assert _joins(query, "unique property") == joins
+
+
+def test_a_value_pinned_to_the_dimension_key_reads_it_once() -> None:
+    query = "where code = 'Y' select code, coalesce(id, 0) as z;"
+    assert _rows(query) == [("Y", 0)]
+    assert _joins(query, "property") == 1

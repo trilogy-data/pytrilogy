@@ -15,6 +15,7 @@ from trilogy.core.models.keyspace import Keyspace, Region
 
 from .constants import GROUPING_DERIVATIONS, ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
+from .keyspace_entities import _grain_pin_addresses
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
 from .projection import reads_a_rollup
@@ -392,8 +393,8 @@ def _facts_read_the_region(
     scope: _RegionScope, conditions: list[BuildWhereClause]
 ) -> bool:
     """The fact rows join the region's dimension whoever holds its rows: a
-    WHERE or an aggregate reads more of it than the span they bind. A window
-    reads the groups, not the facts."""
+    WHERE, an aggregate or a value pinned to a key (`grain_pin`) reads more
+    of it than the span they bind. A window reads the groups, not the facts."""
     grouped = {
         address
         for b in scope.buckets.values()
@@ -402,7 +403,16 @@ def _facts_read_the_region(
         and b.derivation != Derivation.WINDOW
         for address in b.grain_components
     }
-    read = grouped | {arg.address for c in conditions for arg in c.row_arguments}
+    pinned = {
+        address
+        for m in _scope_members(
+            scope.buckets, scope.label, ROW_STREAM_DERIVATIONS, exact=True
+        )
+        for address in _grain_pin_addresses(m, scope.environment)
+    }
+    read = (
+        grouped | pinned | {arg.address for c in conditions for arg in c.row_arguments}
+    )
     return any(
         scope.keyspace.carried_on(a, scope.region) for a in read - scope.region.spans
     )
