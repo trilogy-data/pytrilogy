@@ -110,7 +110,7 @@ def _pair_inside_padding_streams(
     keyspace = environment.span_scope.keyspace
     out = list(parents)
     held = {id(p): columns(p) for p in parents}
-    spans = {id(p): read for p, read in zip(parents, reads)}
+    spans = {id(p): own for p, own in zip(parents, reads)}
     for stream in parents:
         path = _padding_path(stream)
         if not path or not spans[id(stream)]:
@@ -134,9 +134,12 @@ def _pair_inside_padding_streams(
                 if o.address in held[id(other)] - held[id(stream)]
             ]
             # the merge reads `other`'s outputs already; the nodes above it
-            # dropped them
+            # dropped them. Its rows are there too when the merge reads a link
+            # of `other`'s chain: the links share one dimension join.
+            read = spans[id(other)]
             in_merge = (
                 bool(carried)
+                and (not read or bool(read & region_reads(merge)))
                 and {c.address for c in carried} <= merge.output_lcl.addresses
             )
             if (

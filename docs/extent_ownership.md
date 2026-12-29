@@ -53,12 +53,14 @@ So extent routing is a decision, taken once, before any node is built.
    Under a WHERE the facts already join the dimension to be filtered, and a
    domain beside them would read it again to restore its unmatched members.
    Where one row stream holds every row the WHERE keeps (`DomainKind.FILTERED`:
-   nothing takes a value on a padded row, and no other region pads beside it or
-   the WHERE rejects a row holding none of this one), the region gets no domain:
+   nothing takes a value on a padded row, the WHERE empties every other region,
+   and no grouping drops this one's rows on the way), the region gets no domain:
    the row stream carries its spans and is the holder. It keeps the region's
    members whole, since one peeled off would take the filter with it, and its
    merges extend the spans because they own them (`SpanScope.own`), whatever
    columns they emit.
+   A select showing a value of the region its aggregate does not group by
+   (`name` beside `code`) keeps the domain: FINAL joins that value back on.
 
    A span kept only by a completion (`Keyspace.completion_kept_spans`: `notes`
    beside `customers`), or by a base-region completion (`returns` beside
@@ -233,7 +235,13 @@ It pairs two padded keys null-safely only when the padding shares provenance.
 Two sides padded for *different* spans (a product never sold, a user who never
 ordered) name different members, and pairing them would invent a row, so
 `NullProvenance.padded_by` attributes padding to the span that caused it, and
-disjoint attributions join FULL on plain equality. The spans it looks for are
+disjoint attributions join FULL on plain equality. A side padded, NULL on every
+key, for a region the other holds no row of is kept too, though both also pad
+for a region they share (`join_typing._pads_alone`). Two sides each grouped to
+exactly the join's keys are the exception: each holds one NULL group, the
+select's one row of no key, and the two pair (`join_padding._one_group_each`).
+A span that is a property is padded by a join on its dimension's key as by one
+on itself. The spans it looks for are
 the ones the keyspace has a region for, not every `~` address in the model; a
 rowset body pads for its own regions under its own spelling, and its witness
 names each by the handle the plan reads (`Keyspace.witnessed`); the host grain

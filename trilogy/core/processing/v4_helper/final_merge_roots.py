@@ -314,6 +314,16 @@ def _resourced_root_contributor(
     return node, wrapped
 
 
+def _filters_on_region_rows(
+    group: GroupAttrs, node: StrategyNode, filter_only: set[str]
+) -> set[str]:
+    """What FINAL's WHERE reads off a region domain: the row stream is NULL on
+    the domain's rows, so a column deduplicated away here rejects them all."""
+    if not group.extent_spans:
+        return set()
+    return filter_only & {o.address for o in node.usable_outputs}
+
+
 def _resourced_final_roots(fa: _FinalAssembly) -> list[StrategyNode]:
     """The contributors as FINAL joins them, each at its declared identity.
     Only root scans are re-sourced and wrapped: their grain is the row-level
@@ -342,7 +352,11 @@ def _resourced_final_roots(fa: _FinalAssembly) -> list[StrategyNode]:
         seen_group_concepts = {concept.address for concept in group_concepts}
         group_concepts.extend(
             c
-            for address in sorted(carry | set(fa.extras.carried_by(gid)))
+            for address in sorted(
+                carry
+                | set(fa.extras.carried_by(gid))
+                | _filters_on_region_rows(attrs[gid], node, fa.filter_only_addrs)
+            )
             if (c := _concept_at(environment, address)) is not None
             and address not in seen_group_concepts
         )

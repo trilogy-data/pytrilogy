@@ -296,6 +296,8 @@ def _healed_binding(ds: BuildDatasource, healed: set[str]) -> BuildDatasource:
         columns=new_columns,
         column_level_partial_addresses=set(ds.column_level_partial_addresses) - healed,
         subset_merge_addresses=ds.subset_merge_addresses - healed,
+        healed_addresses=ds.healed_addresses
+        | (healed & ds.column_level_partial_addresses),
     )
 
 

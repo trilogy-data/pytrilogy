@@ -611,6 +611,12 @@ def _span_spellings(
             out.update(dict.fromkeys(group, canonical))
     for below, handle in (witnessed or {}).items():
         out.setdefault(below, out.get(handle, handle))
+    # a span that is a property names the same members as its dimension's key
+    for span in sorted(spans):
+        concept = environment.concepts.get(span)
+        keys = concept.keys if concept else None
+        if keys and len(keys) == 1:
+            out.setdefault(next(iter(keys)), out[span])
     return out
 
 

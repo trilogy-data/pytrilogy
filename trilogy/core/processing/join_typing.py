@@ -378,7 +378,34 @@ def _value_null_join(
         and _null_groups_unanchored(keys, left_facts, right_facts)
     ):
         return JoinType.FULL
+    if facts.authored(keys):
+        return JoinType.INNER
+    left_alone = _pads_alone(left_facts, right_facts, keys)
+    right_alone = _pads_alone(right_facts, left_facts, keys)
+    if left_alone and right_alone:
+        return JoinType.FULL
+    if left_alone or right_alone:
+        return _preserving(left_alone)
     return JoinType.INNER
+
+
+def _pads_alone(side: SideFacts, other: SideFacts, keys: set[str]) -> bool:
+    """`side` holds a region's rows, NULL on every key, that `other` has no
+    row of. `other` NULL on every key too may pair with them, which only two
+    sides grouped to the keys need no proof of: a pair or a row of its own, the
+    group shows once. A side past a filter may hold a row only the filter
+    names, which is no row to keep."""
+    if side.filters or (
+        keys <= other.nullables and not side.grain == other.grain == keys
+    ):
+        return False
+    every = frozenset.intersection(
+        *(side.span_padding.get(key, frozenset()) for key in keys)
+    )
+    theirs = other.held_spans.union(
+        *(other.span_padding.get(key, frozenset()) for key in keys)
+    )
+    return bool(every - theirs)
 
 
 def _one_nullable_join(
@@ -408,6 +435,8 @@ def _one_nullable_join(
         and not keys & (lookup.value_nullables | lookup.guest_padded)
         and not facts.authored(keys)
     ):
+        if _pads_alone(lookup, fact, keys):
+            return JoinType.FULL
         return _preserving(not left_is_nullable)
     return _preserving(left_is_nullable)
 

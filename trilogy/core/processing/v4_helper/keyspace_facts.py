@@ -43,6 +43,9 @@ class _SourceFacts:
     # each entry spelled by a property not declared unique -> the names a `~`
     # on that property is authored under
     held_by: dict[frozenset[str], frozenset[str]] = field(default_factory=dict)
+    # bound address -> the `~` on it the WHERE completed: it pads nothing, and
+    # still enters the dimension it spells
+    healed: Carried = field(default_factory=dict)
 
     @property
     def entries(self) -> tuple[frozenset[str], ...]:
@@ -159,9 +162,12 @@ def _source_facts(
     classes: Mapping[str, Sequence[str]],
 ) -> _SourceFacts:
     bound: Carried = {}
+    healed: Carried = {}
     for column in ds.columns:
         address = column.concept.address
         key = canonical.get(address, address)
+        if spelled := ds.healed_spellings(column):
+            healed[key] = spelled
         cause = ds.partial_spellings(column)
         if _better(cause, bound.get(key)):
             bound[key] = cause
@@ -178,6 +184,7 @@ def _source_facts(
             for entry, c in alternates.items()
             if c.purpose != Purpose.UNIQUE_PROPERTY
         },
+        healed=healed,
     )
 
 
@@ -243,6 +250,7 @@ def _carried(
     A source is re-entered only once a grain address it reads has improved:
     re-entering on the same paths improves nothing."""
     carried = dict(anchor.bound)
+    healed = dict(anchor.healed)
     # tick of each address's last improvement; a source's last entry tick
     changed_at = dict.fromkeys(carried, 0)
     entered_at: dict[int, int] = {}
@@ -255,7 +263,7 @@ def _carried(
                 continue
             if other.grain_is_partial and not matched:
                 continue
-            entry = _entry(other, carried)
+            entry = _entry(other, carried, healed)
             if entry is None:
                 continue
             last = entered_at.get(i)
@@ -263,6 +271,7 @@ def _carried(
                 continue
             tick += 1
             entered_at[i] = tick
+            healed.update(other.healed)
             path: frozenset[str] = frozenset().union(*(carried[g] for g in entry))
             for address, cause in other.bound.items():
                 if _better(path | cause, carried.get(address)):
@@ -272,7 +281,9 @@ def _carried(
     return carried
 
 
-def _entry(source: _SourceFacts, carried: Carried) -> frozenset[str] | None:
+def _entry(
+    source: _SourceFacts, carried: Carried, healed: Carried
+) -> frozenset[str] | None:
     """The identity of `source` a row carrying `carried` looks it up by, with
     the fewest `~` on its path. A property enters only where the row
     holds it `~`, or where the source binds a key `~`: held whole and binding
@@ -284,20 +295,23 @@ def _entry(source: _SourceFacts, carried: Carried) -> frozenset[str] | None:
     table: the model no aircraft flies is a row of its own). A property not
     declared unique enters only under a `~` of its own (`flight.code: ~code`):
     one the row reaches through another key's (the `year` of a `~date_id`)
-    describes the row, and entering another date table by it is many to many."""
+    describes the row, and entering another date table by it is many to many.
+    A `~` the WHERE completed (`healed`) enters as the authored one does: the
+    rows still look the dimension up by it."""
     binds_partially = any(source.bound.values())
     best: frozenset[str] | None = None
     best_cause: frozenset[str] | None = None
     for entry in source.entries:
         if not entry <= carried.keys():
             continue
+        marks = {k: carried[k] | healed.get(k, frozenset()) for k in entry}
         names = source.held_by.get(entry)
-        if names is not None and not any(carried[k] & names for k in entry):
+        if names is not None and not any(marks[k] & names for k in entry):
             continue
         if (
             entry is not source.grain
             and not binds_partially
-            and not any(carried[k] for k in entry - source.grain)
+            and not any(marks[k] for k in entry - source.grain)
         ):
             continue
         cause = frozenset().union(*(carried[g] for g in entry))
@@ -323,6 +337,7 @@ def _stamped(sources: tuple[_SourceFacts, ...]) -> tuple[_SourceFacts, ...]:
             tuple(s.bound.items()),
             s.alternates,
             tuple(s.held_by.items()),
+            tuple(s.healed.items()),
         )
         for s in sources
     )

@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
-from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import is_grain_pinned
@@ -370,22 +369,48 @@ def _undelivered_filters(
 
 
 def _rows_hold_the_region(
-    scope: _RegionScope, members: dict[str, str], conditions: list[BuildWhereClause]
+    scope: _RegionScope, conditions: list[BuildWhereClause]
 ) -> bool:
     """One row stream padded with the region's rows is every row a WHERE over
-    stored columns keeps: no other region pads beside it, or the WHERE reads
-    only what this one carries and rejects a row holding none of it (`where
-    aname = 'Yankee'`). A derived value may be one on the padding, and a set
-    reads rows of its own."""
+    stored columns keeps: it empties every other region (`where aname =
+    'Yankee'`), and no grouping drops this one's rows on the way
+    (`group(seats) by id`). A derived value may be one on the padding, and a
+    set reads rows of its own."""
     args = [arg for c in conditions for arg in c.row_arguments]
-    if any(a.derivation != Derivation.ROOT for a in args) or any(
-        any(c.existence_arguments) for c in conditions
-    ):
-        return False
-    if args and scope.keyspace.families == (scope.region.spans,):
-        return True
-    return all(arg.address in members for arg in args) and any(
-        members.keys() & gather_non_null_proofs(c.conditional) for c in conditions
+    return (
+        bool(args)
+        and scope.keyspace.families == (scope.region.spans,)
+        and all(a.derivation == Derivation.ROOT for a in args)
+        and not any(any(c.existence_arguments) for c in conditions)
+        and not any(
+            _absent_grouping(b, scope.region, scope.keyspace)
+            for b in scope.buckets.values()
+        )
+    )
+
+
+def _absent_grouping(bucket: GroupBucket, region: Region, keyspace: Keyspace) -> bool:
+    return bucket.derivation == Derivation.GROUP_TO and not any(
+        keyspace.defined_on(m, region) for m in bucket.primary_members
+    )
+
+
+def _looked_up_beside_an_aggregate(
+    scope: _RegionScope, outputs: list[BuildConcept]
+) -> bool:
+    """The select shows a value of the region an aggregate's minimized grain
+    leaves out (`name` beside `code`): FINAL joins it back on, and a domain is
+    the smaller read to join."""
+    shown = {
+        o.address
+        for o in outputs
+        if o.derivation == Derivation.ROOT
+        and scope.keyspace.carried_on(o.address, scope.region)
+    }
+    return any(
+        shown - b.grain_components
+        for b in scope.buckets.values()
+        if b.label == scope.label and b.derivation == Derivation.AGGREGATE
     )
 
 
@@ -482,8 +507,9 @@ def _region_domain(
         return scope.domain(DomainKind.PADDED, note=note)
     if (
         not (named or inline or rowset)
-        and _rows_hold_the_region(scope, members, conditions)
+        and _rows_hold_the_region(scope, conditions)
         and _facts_read_the_region(scope, conditions)
+        and not _looked_up_beside_an_aggregate(scope, mandatory_list)
     ):
         return scope.domain(DomainKind.FILTERED)
     own = _own_bucket(

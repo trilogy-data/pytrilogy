@@ -524,6 +524,16 @@ def _equality_drops_padding(
     )
 
 
+def _one_group_each(left: SideFacts, right: SideFacts, keys: set[str]) -> bool:
+    """The join is on each side's whole grain, so each holds one NULL group,
+    whatever it was padded for: the select's one row of no key
+    (`select name, count(o_code), count(model)`). A NULL one side holds as a
+    value (a flight of no tail) is a group of its own beside the padding."""
+    return left.grain == right.grain == keys and bool(
+        keys & left.value_nullables
+    ) == bool(keys & right.value_nullables)
+
+
 def _padding_guard(
     join: JoinOrderOutput,
     merge: _Merge,
@@ -542,8 +552,14 @@ def _padding_guard(
     `orders.customer_id is not null or customers.customer_id is null`, the
     second test dropped when no row lacks both sides. The
     other side's NULL group is a value of rows that are not the region's,
-    unless it holds the region too (`_pads_beside`)."""
+    unless it holds the region too (`_pads_beside`), or both sides group to
+    the keys: their GROUP BY already united the two NULLs (`_one_group_each`)."""
     facts = merge.facts
+    if all(
+        _one_group_each(facts.side(left), facts.side(join.right), keys)
+        for left, keys in join.keys.items()
+    ):
+        return ()
     clauses: list[tuple[GuardTerm, ...]] = []
     for left_node, keys in join.keys.items():
         for padded_node, other_node in (
@@ -746,6 +762,8 @@ def _pair_modifiers(
             left_facts, right_facts, keys, facts.span_families
         )
     ):
+        if _one_group_each(left_facts, right_facts, keys):
+            return [Modifier.NULLABLE, *partial]
         return partial
     if (
         _pairs_region_padding(padded_for, right_facts, key)
