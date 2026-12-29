@@ -221,6 +221,7 @@ def span_scope(scope: SpanScope) -> SpanScopeTrace:
         totalled=sorted(scope.totalled),
         held=sorted(scope.held),
         reads=sorted(scope.reads),
+        own=sorted(scope.own),
     )
 
 

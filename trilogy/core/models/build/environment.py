@@ -159,6 +159,9 @@ class SpanScope:
     # holder spans the group reads through a parent it is built from: a merge
     # extends one only where it joins the holder's rows (`merge_node_joins.joined_scope`)
     reads: frozenset[str] = frozenset()
+    # the spans this group is itself a holder of: a merge extends one whether
+    # or not it reads another holder's rows of it
+    own: frozenset[str] = frozenset()
 
     @property
     def declined(self) -> frozenset[str]:
