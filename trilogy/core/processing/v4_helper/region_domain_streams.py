@@ -170,7 +170,11 @@ def detach_final_span_domain_producers(
     only the hosts the atom was placed at: an atom over an aggregate BY the
     span is placed at FINAL, and merged into a sibling aggregate's input it
     would drop whole items there, which the domain then pads back with the
-    count read off the filtered stream."""
+    count read off the filtered stream.
+
+    So is a gate of one row FINAL tests (`sum(x) by * > 6`): under each
+    aggregate it is a join that decides nothing. A single reader joins it in
+    FINAL's place."""
     for placement in placements:
         if placement.reason not in (
             PlacementReason.FINAL_SPAN_DOMAIN,
@@ -179,22 +183,15 @@ def detach_final_span_domain_producers(
             continue
         spanned = placement.reason is PlacementReason.FINAL_SPAN_DOMAIN
         inputs = {a.address for a in placement.atom.row_arguments}
-        hosts = {
-            gid
-            for p in placements
-            if inputs & {a.address for a in p.atom.row_arguments}
-            for gid in (*p.group_ids, *p.carried_by)
-        }
         for gid, bucket in buckets.items():
             if not inputs & set(bucket.primary_members):
                 continue
-            # one row several groups would join, none of them testing it; one
-            # reader joins it where FINAL would
             if not spanned and not (
                 _one_row(bucket)
                 and len(_constrained(group_graph, group_edges, gid)) > 1
             ):
                 continue
+            hosts = _tested_at(placements, bucket)
             for succ in list(group_graph.successors(gid)):
                 if (
                     succ != FINAL_NODE_ID
@@ -202,6 +199,17 @@ def detach_final_span_domain_producers(
                     and edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
                 ):
                     remove_edge(group_graph, group_edges, gid, succ)
+
+
+def _tested_at(placements: list[ConditionPlacement], bucket: GroupBucket) -> set[str]:
+    """The groups an atom reading any value of `bucket` was placed at."""
+    members = set(bucket.primary_members)
+    return {
+        gid
+        for p in placements
+        if members & {a.address for a in p.atom.row_arguments}
+        for gid in (*p.group_ids, *p.carried_by)
+    }
 
 
 def _constrained(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> list[str]:

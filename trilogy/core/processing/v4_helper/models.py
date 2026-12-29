@@ -64,7 +64,8 @@ class DomainKind(Enum):
     # an authored coalescing relation (`union join ocust = cid`) unions the
     # region's key, and the union machinery builds it
     RELATION = "relation"
-    # not modelled: the padded plan stands in for the domain
+    # the region's rows enter the row stream itself, where it joins their
+    # source
     PADDED = "padded"
 
 

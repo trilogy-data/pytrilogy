@@ -44,6 +44,28 @@ query '''select * from (values (1,1,5),(2,1,2),(3,2,null)) as t(sale, item, qty)
 """
 
 
+KINDS = """
+key kind int;
+property kind.color int;
+key tree int;
+property tree.x int;
+
+datasource kinds (kind: kind, color: color)
+grain (kind)
+query '''select * from (values (1,10),(2,20)) as t(kind, color)''';
+
+datasource trees (tree: tree, x: x, kind: kind)
+grain (tree)
+query '''select * from (values (1,200,1),(2,5,1),(3,300,2)) as t(tree, x, kind)''';
+"""
+
+
+def _joins(model: str, query: str) -> int:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(model)
+    return executor.generate_sql(query)[-1].count("JOIN ")
+
+
 def _rows(model: str, query: str) -> list[tuple]:
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(model)
@@ -185,6 +207,18 @@ def _rows(model: str, query: str) -> list[tuple]:
             [(1, 205, 4), (2, 300, 4), (5, None, 4), (None, 7, 4)],
             id="empty_city_passes_by_its_climate_beside_a_grand_total",
         ),
+        pytest.param(
+            "max(x) by climate < 300",
+            "region, max(x) as r, max(x) by city as t, count(tree) by region as u",
+            [(None, 7, 7, 1), (None, None, None, 1)],
+            id="empty_city_of_no_region_beside_its_regions_count",
+        ),
+        pytest.param(
+            "count(tree) by * < 6 and (count(tree) by city >= min(x) by * or pop > 5)",
+            "region, sum(x) as r, max(x) by climate as t",
+            [(7, 205, 200), (8, None, None), (None, None, None)],
+            id="grand_totals_two_gates_share",
+        ),
     ],
 )
 def test_subtotal(where: str, select: str, expected: list[tuple]) -> None:
@@ -216,3 +250,77 @@ def test_subtotal(where: str, select: str, expected: list[tuple]) -> None:
 )
 def test_aggregate_gate(where: str, select: str, expected: list[tuple]) -> None:
     assert _rows(SALES, f"where {where} select {select};") == expected
+
+
+@pytest.mark.parametrize(
+    "model,query,joins,expected",
+    [
+        pytest.param(
+            TREES,
+            "where pop > 1 and max(x) by pop < 300 "
+            "select pop, sum(x) as r, count(tree) by * as t;",
+            4,
+            [(10, 205, 2)],
+            id="gate_joins_the_one_stream",
+        ),
+        pytest.param(
+            TREES,
+            "select city, pop, max(x) as r, max(x) by pop as t;",
+            2,
+            [
+                (1, 10, 200, 200),
+                (2, 1, 300, 300),
+                (3, 20, None, None),
+                (4, 6, None, None),
+                (5, 1, None, 300),
+                (6, 1, None, 300),
+                (None, None, 7, 7),
+            ],
+            id="subtotal_reads_the_finer_grouping",
+        ),
+        pytest.param(
+            TREES,
+            "where count(tree) by city = 1 or pop > 15 "
+            "select city, sum(x) as r, sum(x) by pop as t;",
+            3,
+            [(2, 300, 300), (3, None, None), (None, 7, 7)],
+            id="gate_joins_below_the_finer_grouping_alone",
+        ),
+        pytest.param(
+            KINDS,
+            "where sum(x) by * > 6 "
+            "select kind, sum(x) as r, count(tree) by color as t;",
+            3,
+            [(1, 205, 2), (2, 300, 1)],
+            id="one_row_gate_joins_at_final_alone",
+        ),
+    ],
+)
+def test_joins(model: str, query: str, joins: int, expected: list[tuple]) -> None:
+    assert _joins(model, query) == joins
+    assert _rows(model, query) == expected
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        pytest.param(
+            "where count(tree) by pop < 3 select city;",
+            [(1,), (2,), (3,), (4,), (5,), (6,)],
+            id="a_gates_key_is_not_the_rows",
+        ),
+        pytest.param(
+            "where count(tree) by city = 1 "
+            "select region, sum(x) by climate as t, count(tree) by * as u;",
+            [(7, 300, 2)],
+            id="region_shown_beside_its_subtotal",
+        ),
+        pytest.param(
+            "where sum(x) by pop < 300 or x < 250 select climate, sum(x) as r;",
+            [(70, 205), (None, 7)],
+            id="region_of_no_city_is_not_the_tree_of_no_city",
+        ),
+    ],
+)
+def test_region_keeps_its_own_rows(query: str, expected: list[tuple]) -> None:
+    assert _rows(TREES, query) == expected

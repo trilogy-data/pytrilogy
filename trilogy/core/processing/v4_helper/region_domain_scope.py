@@ -14,6 +14,7 @@ from trilogy.core.models.keyspace import Keyspace, Region
 
 from .constants import GROUPING_DERIVATIONS, ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
+from .group_graph_base import _grain_determines
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
 from .projection import reads_a_rollup, reads_rows_only
@@ -323,7 +324,8 @@ def _rows_enter_below(
     already: one is keyed on what only that source holds (`by pop`), so its
     unmatched rows enter with that join, and every aggregate above reads one
     stream. Where all are keyed on the spans (`by city`), the solid rows group
-    without the source, and the domain joins once above them. One stream has
+    without the source, and the domain joins once above them; an ungated
+    aggregate alone joins it once either way. One stream has
     one answer: every region of the scope must be able to enter there."""
     scopes = [
         _region_scope(r, scope.label, scope.buckets, scope.keyspace, scope.environment)
@@ -333,13 +335,13 @@ def _rows_enter_below(
             r, scope.keyspace, concept_attrs, scope.environment, scope.label
         )
     ]
-    grains = [
-        b.grain_components
-        for b in scope.buckets.values()
-        if b.label == scope.label and b.derivation in GROUPING_DERIVATIONS
+    groupings = [
+        b for b in scope.buckets.values() if b.derivation in GROUPING_DERIVATIONS
     ]
+    grains = [b.grain_components for b in groupings if b.label == scope.label]
     return (
-        any(_keyed_past_the_spans(s, grains) for s in scopes)
+        len(groupings) > 1
+        and any(_keyed_past_the_spans(s, grains) for s in scopes)
         and not _reads_a_stored_aggregate(scope)
         and not _pairs_absent_keys(scope, [s.region for s in scopes])
         and not any(
@@ -377,15 +379,17 @@ def _shows_region_rows(
 ) -> bool:
     """FINAL shows the region's rows themselves, no aggregate's groups: they
     are read beside the aggregates whatever those are keyed on."""
-    shown = {
+    shown = frozenset(
         c.address
         for c in mandatory_list
         if c.derivation == Derivation.ROOT or reads_rows_only(c)
-    }
+    )
     return (
         bool(shown)
         and all(scope.keyspace.carried_on(a, scope.region) for a in shown)
-        and not any(shown <= grain for grain in grains)
+        and not any(
+            _grain_determines(scope.environment, grain, shown) for grain in grains
+        )
     )
 
 

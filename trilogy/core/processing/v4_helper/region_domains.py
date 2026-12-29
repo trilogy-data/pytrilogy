@@ -6,8 +6,9 @@ restated at FINAL for the WHERE atoms over it.
 A region gets a domain only when demanded (an output is a function of what
 its spans reach, or an aggregate counts its rows); otherwise FINAL would add
 all-NULL rows past the WHERE. The padded plan is right exactly while nothing
-takes a value on a padded row, and it is the smaller plan, so it is kept
-until something does. The spans ride hidden on the domain and every bucket
+takes a value on a padded row. It is the smaller plan where the row stream
+joins the region's source below an aggregate anyway (`_rows_enter_below`):
+the rows enter there, and a gate joins the one stream once. The spans ride hidden on the domain and every bucket
 split from it and are the join axis everywhere; only a bucket that MIXES
 kinds of row pads. An aggregate over the region computes its named BASIC
 arguments on the solid rows first, then the domain merges in, so `count(x)`

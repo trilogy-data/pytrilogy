@@ -84,6 +84,15 @@ So extent routing is a decision, taken once, before any node is built.
    **extent-free** for the holder's span: it holds it (`SpanScope.held`). A
    completion has no holder, so any group may pad it, bar a lookup (above).
 
+Where a region's rows enter is decided first (`region_domain_scope`), by where
+the row stream joins the region's source. An aggregate keyed on what only that
+source holds (`by pop`) puts the join below it: the region's rows enter there
+(`DomainKind.PADDED`), and a gate joins the one stream once. Where every
+aggregate is keyed on the spans (`by city`), the solid rows group without the
+source, and the rows come from a domain of their own (`DomainKind.OWN`). They
+do too wherever an aggregate or FINAL would take a value off a padded row
+(`_rows_enter_below` names each case).
+
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and it
 holds every region those spans keep apart: twins (`{model_code}` and
