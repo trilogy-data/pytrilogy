@@ -1,11 +1,16 @@
 """The materialized-root pre-pass: the roots a query reads from stored columns
 instead of planning their lineage."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.condition_utility import combine_where_clauses
+from trilogy.core.models.build.concept import (
+    BuildConcept,
+    BuildGrain,
+    get_concept_row_arguments,
+)
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.condition_utility import combine_where_clauses, where_of
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -34,9 +39,10 @@ from trilogy.core.processing.v4_helper.materialized_scan import (
     _datasource_materializes,
     _exactly_materialized,
     _keyed_grain,
+    _lineage_closure,
     _lineage_derivations,
     _RootDemand,
-    lineage_sourceable,
+    only_stored,
 )
 from trilogy.core.processing.v4_helper.projection import lineage_existence_parts
 
@@ -53,8 +59,42 @@ _COLUMN_READABLE = frozenset(
 )
 
 
+def _reads(
+    concepts: Iterable[BuildConcept],
+    concept: BuildConcept,
+    environment: BuildEnvironment,
+) -> bool:
+    return any(
+        concept.address in {c.address for c in _lineage_closure(c, environment)}
+        for c in concepts
+    )
+
+
+def _moving_conditions(
+    concept: BuildConcept,
+    shown: list[BuildConcept],
+    where: BuildWhereClause,
+    environment: BuildEnvironment,
+) -> BuildWhereClause | None:
+    """The conditions a column that is `concept`'s only source has to survive.
+    The WHERE tests the value over every row, the one stored: none, where only
+    the WHERE reads it, and where the select shows it too, those that do not
+    test it."""
+    atoms = decompose_condition(where.conditional)
+    moving = [
+        atom
+        for atom in atoms
+        if not _reads(get_concept_row_arguments(atom), concept, environment)
+    ]
+    tested = len(moving) < len(atoms)
+    if tested and not _reads(shown, concept, environment):
+        return None
+    return where_of(moving)
+
+
 def _column_reproduces(
     concept: BuildConcept,
+    shown: list[BuildConcept],
     environment: BuildEnvironment,
     datasources: Sequence[BuildDatasource],
     where: BuildWhereClause | None,
@@ -64,15 +104,19 @@ def _column_reproduces(
         return False
     if not where or not derivations & {Derivation.AGGREGATE, Derivation.WINDOW}:
         return True
+    moving = _moving_conditions(concept, shown, where, environment)
     return any(
-        _conditions_cannot_move(concept, derivations, ds, where, environment)
-        and _datasource_materializes(concept, ds, where, environment)
+        _conditions_cannot_move(concept, derivations, ds, moving, environment)
+        and _datasource_materializes(
+            concept, ds, where if ds.non_partial_for else moving, environment
+        )
         for ds in datasources
     )
 
 
 def _binding_only_roots(
     candidates: list[BuildConcept],
+    shown: list[BuildConcept],
     environment: BuildEnvironment,
     datasources: Sequence[BuildDatasource],
     where: BuildWhereClause | None,
@@ -86,7 +130,8 @@ def _binding_only_roots(
     No grain gate is needed. A canonical address pins an aggregate's grain, so
     a column match already means the stored value is this query's value; the
     scan's multiplicity is then source planning's concern, as for any root.
-    What a column cannot absorb is a condition (`_conditions_cannot_move`)."""
+    What a column cannot absorb is a condition that moves the value
+    (`_moving_conditions`, `_conditions_cannot_move`)."""
     out: set[str] = set()
     seen: set[str] = set()
     stack = list(candidates)
@@ -95,14 +140,8 @@ def _binding_only_roots(
         if concept.address in seen or concept.lineage is None:
             continue
         seen.add(concept.address)
-        args = [
-            environment.concepts.get(arg.address) or arg
-            for arg in concept.lineage.concept_arguments
-        ]
-        if (
-            concept.canonical_address in environment.materialized_canonical_concepts
-            and not all(lineage_sourceable(arg, environment, set()) for arg in args)
-            and _column_reproduces(concept, environment, datasources, where)
+        if only_stored(concept, environment) and _column_reproduces(
+            concept, shown, environment, datasources, where
         ):
             out.add(concept.address)
             continue
@@ -389,6 +428,7 @@ def _direct_roots(
     environment, datasources = demand.environment, demand.datasources
     out = _binding_only_roots(
         candidates + _existence_args(conditions, environment),
+        demand.mandatory_list,
         environment,
         datasources,
         demand.where,

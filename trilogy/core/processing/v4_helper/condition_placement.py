@@ -38,6 +38,7 @@ from .constants import (
 from .edges import (
     EdgeMap,
 )
+from .materialized_scan import only_stored
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -510,7 +511,8 @@ def _check_final_atoms_precede_aggregates(
     their inputs: right only when each aggregate output's grain determines what
     the atom reads. Otherwise the aggregate never saw the WHERE, a wrong answer
     no later pass can repair. A keyed aggregate over literals or grain-()
-    roots alone is exempt: its value is the same on every row a WHERE keeps. A
+    roots alone is exempt: its value is the same on every row a WHERE keeps. So
+    is one read from the only table to hold it, which aggregates no row. A
     host under one aggregate does not filter another beside it (`_unseen`). An atom over grain-()
     roots alone keeps every row or none, so the rows it leaves were all
     aggregated."""
@@ -520,6 +522,7 @@ def _check_final_atoms_precede_aggregates(
         for c in scope.mandatory_list
         if _crosses_outer_aggregate(c)
         and not (literal_producible(c) or _scalar_rooted(c))
+        and not (c.address in scope.scanned and only_stored(c, environment))
     ]
     if not aggregates:
         return

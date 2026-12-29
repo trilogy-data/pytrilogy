@@ -295,7 +295,7 @@ def _post_aggregation_hosts(
     values = {
         c.address
         for c in atom.row_arguments
-        if not (stored_scalar(c) and _shows_rows(scope))
+        if not (stored_scalar(c, scope.scanned) and _shows_rows(scope))
     }
     producer_gids = _post_aggregation_producers(values, buckets, lineage_only)
     if producer_gids:

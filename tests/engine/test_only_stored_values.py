@@ -13,6 +13,7 @@ import duckdb
 import pytest
 
 from trilogy import Dialects, Executor
+from trilogy.core.exceptions import NoDatasourceException
 from trilogy.core.models.environment.environment import Environment
 
 VALUES = """
@@ -36,6 +37,9 @@ auto level <- case
     when total >= 3 then 'all'
     else null
 end;
+auto rk <- rank(kind) over (order by measured desc);
+auto next_rk <- rk + 1;
+auto prior <- lag(measured) over (order by kind asc);
 """
 STORED = {
     "kind": "VARCHAR",
@@ -50,11 +54,14 @@ STORED = {
     "size": "VARCHAR",
     "through": "INTEGER",
     "total": "BIGINT",
+    "rk": "BIGINT",
+    "next_rk": "BIGINT",
+    "prior": "BIGINT",
 }
 ROWS = """VALUES
-    ('a', 'n', 'some', 2, 4, 0.5, 'SOME', 'kind', 2, 'big', 7, 4),
-    ('b', 'n', 'none', 0, 0, 0.0, 'NONE', 'area', 0, 'big', 7, 4),
-    ('c', 's', 'none', 0, 0, 0.0, 'NONE', 'all', 0, 'big', 7, 4)"""
+    ('a', 'n', 'some', 2, 4, 0.5, 'SOME', 'kind', 2, 'big', 7, 4, 1, 2, NULL),
+    ('b', 'n', 'none', 0, 0, 0.0, 'NONE', 'area', 0, 'big', 7, 4, 2, 3, 2),
+    ('c', 's', 'none', 0, 0, 0.0, 'NONE', 'all', 0, 'big', 7, 4, 2, 3, 0)"""
 ROW_VALUES = ["tag", "filled", "twice", "share", "nested"]
 
 
@@ -133,6 +140,124 @@ def test_in_a_where_under_an_aggregate() -> None:
         "where tag = 'none' select count(kind) as kinds;",
         "select count(*) from kinds where tag = 'none'",
     )
+
+
+MOVED_GATES = [
+    ("size", "size = 'big'"),
+    ("size", "size = 'big' or kind = 'b'"),
+    ("total", "total = 4"),
+    ("rk", "rk = 1"),
+    ("rk", "rk = 2"),
+    ("rk", "rk = 2 or kind = 'a'"),
+    ("next_rk", "next_rk = 3"),
+    ("prior", "prior = 2"),
+]
+
+
+@pytest.mark.parametrize("shown", ["kind", "kind, {value}", "{value}", "count(kind)"])
+@pytest.mark.parametrize("value, where", MOVED_GATES)
+def test_a_where_on_a_total_or_a_window(value: str, where: str, shown: str) -> None:
+    """The WHERE tests the value over every row: the one stored."""
+    shown = shown.format(value=value)
+    _check(
+        _reader("kind", value),
+        f"where {where} select {shown};",
+        f"select distinct {shown} from kinds where {where}",
+    )
+
+
+@pytest.mark.parametrize("value, where", MOVED_GATES)
+def test_a_where_on_a_total_or_a_window_that_keeps_none(value: str, where: str) -> None:
+    executor = _reader("kind", value, rows=f"{ROWS} LIMIT 0")
+    rows = executor.execute_text(f"where {where} select kind, {value};")
+    # a total is one row whatever the WHERE keeps
+    assert rows[-1].fetchall() == ([(None, 0)] if value == "total" else [])
+
+
+@pytest.mark.parametrize("value, where", MOVED_GATES)
+def test_a_tested_value_beside_another_condition(value: str, where: str) -> None:
+    _check(
+        _reader("kind", "area", value),
+        f"where ({where}) and area in ('n', 's') select kind, area;",
+        f"select kind, area from kinds where ({where}) and area in ('n', 's')",
+    )
+
+
+@pytest.mark.parametrize(
+    "shown", ["kind", "count(kind)", "sum(filled)", "area, sum(filled)"]
+)
+@pytest.mark.parametrize(
+    "where",
+    [
+        "total = 4",
+        "total = 9",
+        "total = 9 or kind = 'b'",
+        "filled / total > 0.3",
+        "filled + 3 > total",
+        "size = 'small'",
+        "concat(size, kind) = 'bigb'",
+    ],
+)
+def test_a_stored_total_filters_the_rows_an_aggregate_reads(
+    where: str, shown: str
+) -> None:
+    executor = _reader("kind", "area", "filled", "total", "size")
+    sql = f"select {shown} from kinds where {where}"
+    if shown.startswith("area"):
+        sql += " group by area"
+    expected = [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()]
+    rows = executor.execute_text(f"where {where} select {shown};")[-1].fetchall()
+    assert sorted(tuple(r) for r in rows) == sorted(expected)
+
+
+@pytest.mark.parametrize("value, where", [g for g in MOVED_GATES if "or" not in g[1]])
+def test_a_tested_value_shown_beside_an_aggregate(value: str, where: str) -> None:
+    _check(
+        _reader("kind", "filled", value),
+        f"where {where} select kind, sum(filled) as added, {value};",
+        f"select kind, filled, {value} from kinds where {where}",
+    )
+
+
+@pytest.mark.parametrize("value", ["size", "total"])
+def test_a_gate_over_an_aggregate_and_a_stored_total(value: str) -> None:
+    gate = {"size": "size = 'small'", "total": "total = 9"}[value]
+    _check(
+        _reader("kind", "area", "filled", value),
+        f"where {gate} or sum(filled) by area > 1 select kind;",
+        "select kind from kinds where area = 'n'",
+    )
+
+
+@pytest.mark.parametrize("value, where", MOVED_GATES)
+def test_a_tested_value_beside_a_condition_on_another_table(
+    value: str, where: str
+) -> None:
+    executor = _reader("kind", value)
+    executor.execute_raw_sql("CREATE TABLE areas AS SELECT kind, area FROM kinds")
+    executor.parse_text(
+        "root datasource areas (kind, area) grain (kind) address areas;"
+    )
+    _check(
+        executor,
+        f"where ({where}) and area = 'n' select kind;",
+        f"select kind from kinds where ({where}) and area = 'n'",
+    )
+
+
+def test_a_where_on_a_value_over_a_stored_window() -> None:
+    _check(
+        _reader("kind", "rk"),
+        "where next_rk = 3 select kind;",
+        "select kind from kinds where rk + 1 = 3",
+    )
+
+
+@pytest.mark.parametrize("where", ["area = 'n'", "rk = 2 and area = 'n'"])
+def test_a_window_shown_over_other_rows_is_refused(where: str) -> None:
+    """Shown, a rank is over the rows the WHERE kept: not the one stored."""
+    with pytest.raises(NoDatasourceException):
+        _reader("kind", "area", "rk").execute_text(f"where {where} select kind, rk;")
 
 
 def test_a_value_read_from_another_stored_one() -> None:

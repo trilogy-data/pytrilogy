@@ -365,7 +365,12 @@ def raise_if_where_population_split(
     skipped outputs by their upstream row sources instead and name the split.
     Checked before discovery, which would otherwise plan the stranded output as an
     unfiltered cross join under an EXISTS gate. Scalars over grain-() roots read
-    one row whatever the WHERE selects, so the EXISTS gate is all they need."""
+    one row whatever the WHERE selects, so the EXISTS gate is all they need. So
+    does a value only a table holds that the WHERE itself tests: what it is
+    computed from is in no source to be related."""
+    # the v4 helpers import this module
+    from trilogy.core.processing.v4_helper.materialized_scan import only_stored
+
     if conditions is None:
         return
     filter_args = [c for c in conditions.row_arguments if not _crossjoinable(c)]
@@ -376,10 +381,12 @@ def raise_if_where_population_split(
         filter_components |= _reachable_components(arg, environment, comp_of)
     if not filter_components:
         return
+    tested = {c.address for c in conditions.row_arguments}
     stranded = [
         c
         for c in outputs
         if not _scalar_rooted(c)
+        and not (c.address in tested and only_stored(c, environment))
         and (components := _reachable_components(c, environment, comp_of))
         and not components & filter_components
     ]

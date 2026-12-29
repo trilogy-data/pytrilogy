@@ -425,6 +425,13 @@ def test_query_grained_value_matches_only_at_its_binding_grain():
         ("WHERE order_date = '2024-01-01'::date SELECT order_id, cust_total;", set()),
         # any filter reshapes a window's partition
         ("WHERE region = 'east' SELECT customer_id, raw_rank;", set()),
+        # but the WHERE tests the rank over every row: the one stored
+        ("WHERE raw_rank = 1 SELECT customer_id, raw_rank;", {"local.raw_rank"}),
+        (
+            "WHERE raw_rank = 1 and region = 'east' SELECT customer_id;",
+            {"local.raw_rank"},
+        ),
+        ("WHERE raw_rank = 1 and region = 'east' SELECT customer_id, raw_rank;", set()),
         # order_totals stores cust_total below its grain, where order_date is
         # expressible but not constant per customer
         (

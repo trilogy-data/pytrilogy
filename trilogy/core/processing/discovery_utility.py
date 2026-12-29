@@ -1,3 +1,5 @@
+from collections.abc import Collection
+
 from trilogy.constants import DEFAULT_NAMESPACE
 from trilogy.core.constants import rowset_alias_prefix
 from trilogy.core.enums import Derivation, FunctionType, Granularity
@@ -98,21 +100,26 @@ def _scalar_rooted(concept: BuildConcept, _seen: set[str] | None = None) -> bool
     )
 
 
-def stored_scalar(concept: BuildConcept) -> bool:
-    """A one-row value a table holds (`property <*>.pop`)."""
-    return (
-        concept.derivation == Derivation.ROOT
-        and concept.granularity == Granularity.SINGLE_ROW
+def stored_scalar(concept: BuildConcept, roots: Collection[str] = frozenset()) -> bool:
+    """A one-row value a table holds (`property <*>.pop`), or one the plan reads
+    from a table among its `roots` (a stored `count(id) by *`)."""
+    return concept.granularity == Granularity.SINGLE_ROW and (
+        concept.derivation == Derivation.ROOT or concept.address in roots
     )
 
 
-def row_reads(atom: BoolExpr) -> list[BuildConcept]:
-    """The columns a condition reads, through its expressions."""
+def row_reads(
+    atom: BoolExpr, roots: Collection[str] = frozenset()
+) -> list[BuildConcept]:
+    """The columns a condition reads, through its expressions but those among
+    `roots`."""
     out: list[BuildConcept] = []
     stack = list(atom.row_arguments)
     while stack:
         concept = stack.pop()
-        if concept.derivation == Derivation.BASIC:
+        if concept.address in roots:
+            out.append(concept)
+        elif concept.derivation == Derivation.BASIC:
             stack.extend(
                 a for a in concept.concept_arguments if isinstance(a, BuildConcept)
             )
@@ -121,10 +128,10 @@ def row_reads(atom: BoolExpr) -> list[BuildConcept]:
     return out
 
 
-def tests_stored_scalars(atom: BoolExpr) -> bool:
+def tests_stored_scalars(atom: BoolExpr, roots: Collection[str] = frozenset()) -> bool:
     """A condition that reads stored one-row values alone (`fun > 50`)."""
-    reads = row_reads(atom)
-    return bool(reads) and all(stored_scalar(c) for c in reads)
+    reads = row_reads(atom, roots)
+    return bool(reads) and all(stored_scalar(c, roots) for c in reads)
 
 
 def reads_one_row(concept: BuildConcept) -> bool:

@@ -215,13 +215,17 @@ def _feed_scalars_beside_rows(
                 if (
                     src not in graph
                     or arg.granularity != Granularity.SINGLE_ROW
-                    or arg.derivation != Derivation.ROOT
+                    or attrs[src].derivation != Derivation.ROOT
                 ):
                     continue
                 if rows:
                     gates = aggregates
                 else:
-                    gates = totals if tests_stored_scalars(atom) else []
+                    gates = (
+                        totals
+                        if tests_stored_scalars(atom, walk.materialized_roots)
+                        else []
+                    )
                 for dst in gates or (shown if gated else []):
                     if not graph.has_edge(src, dst):
                         add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)

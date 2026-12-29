@@ -116,6 +116,21 @@ def lineage_sourceable(
     )
 
 
+def only_stored(concept: BuildConcept, environment: BuildEnvironment) -> bool:
+    """A source holds the derived value and none gives what it is computed
+    from, so it can only be read: a published table without the rows behind it."""
+    return (
+        concept.lineage is not None
+        and concept.canonical_address in environment.materialized_canonical_concepts
+        and not all(
+            lineage_sourceable(
+                environment.concepts.get(arg.address) or arg, environment, set()
+            )
+            for arg in concept.lineage.concept_arguments
+        )
+    )
+
+
 def _lineage_closure(
     concept: BuildConcept, environment: BuildEnvironment
 ) -> list[BuildConcept]:

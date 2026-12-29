@@ -42,7 +42,7 @@ from trilogy.core.processing.unrecorded_rows import (
     keys_read,
     without_records,
 )
-from trilogy.core.processing.v4_helper.materialized_scan import lineage_sourceable
+from trilogy.core.processing.v4_helper.materialized_scan import only_stored
 
 ROW_VALUES = (Derivation.AGGREGATE, Derivation.WINDOW)
 
@@ -143,18 +143,6 @@ def _computed_above(concept: BuildConcept, shown: set[str], grain: set[str]) -> 
     )
 
 
-def _only_stored(concept: BuildConcept, environment: BuildEnvironment) -> bool:
-    """A source holds the value and none gives what it is computed from, so it
-    can only be read: a published table without the rows behind it."""
-    return (
-        concept.derivation == Derivation.BASIC
-        and concept.canonical_address in environment.materialized_canonical_concepts
-        and not all(
-            lineage_sourceable(a, environment, set()) for a in _arguments(concept)
-        )
-    )
-
-
 def _place(
     concept: BuildConcept,
     sides: SelectSides,
@@ -164,7 +152,7 @@ def _place(
 ) -> None:
     if concept.derivation == Derivation.CONSTANT:
         sides.constants.append(concept)
-    elif _only_stored(concept, environment):
+    elif concept.derivation == Derivation.BASIC and only_stored(concept, environment):
         (sides.scalars if is_single(concept) else sides.rows).append(concept)
     elif concept.derivation == Derivation.BASIC and (
         is_single(concept) or _computed_above(concept, shown, grain)

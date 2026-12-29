@@ -127,7 +127,7 @@ def _gated_totals(
 ) -> list[str]:
     """The totals that read a gate of one-row values, where they are all that is
     shown: each is one row whatever the gate keeps, so it aggregates none."""
-    if not tests_stored_scalars(atom):
+    if not tests_stored_scalars(atom, scope.scanned):
         return []
     totals = {
         reader

@@ -27,6 +27,7 @@ from trilogy.core.processing.v4_helper import (
     build_strategy_node,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap
+from trilogy.core.processing.v4_helper.materialized_scan import only_stored
 from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront
 from trilogy.core.processing.v4_helper.plan_front import plan_front
 from trilogy.core.processing.v4_helper.region_domains import (
@@ -359,18 +360,24 @@ def _summary_fallbacks(
     materialized_roots: frozenset[str], environment: BuildEnvironment
 ) -> list[frozenset[str]]:
     """The summary roots to retry with, in order, when all of them failed."""
+    concepts = {
+        address: environment.concepts[address]
+        for address in materialized_roots
+        if address in environment.concepts
+    }
+    # without one that can only be read there is no plan
+    kept = frozenset(a for a, c in concepts.items() if only_stored(c, environment))
     # a rolled total that cannot be placed costs only itself, not every
     # other summary read
     totals = frozenset(
-        address
-        for address in materialized_roots
-        if address in environment.concepts
-        and environment.concepts[address].granularity == Granularity.SINGLE_ROW
+        a for a, c in concepts.items() if c.granularity == Granularity.SINGLE_ROW
     )
-    fallbacks = [frozenset[str]()]
-    if totals and totals != materialized_roots:
-        fallbacks.insert(0, materialized_roots - totals)
-    return fallbacks
+    fallbacks = [(materialized_roots - totals) | kept, kept]
+    return [
+        roots
+        for i, roots in enumerate(fallbacks)
+        if roots != materialized_roots and roots not in fallbacks[:i]
+    ]
 
 
 def _trace_fallback(

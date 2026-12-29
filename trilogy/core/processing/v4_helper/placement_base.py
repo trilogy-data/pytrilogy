@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
+from functools import cached_property
 
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -311,6 +312,16 @@ class _PlacementScope:
     rowset_final_groups: set[str]
     # groups computing a value some WHERE atom reads
     condition_producers: set[str]
+
+    @cached_property
+    def scanned(self) -> frozenset[str]:
+        """What the plan reads from a table: ROOTs, and the derived values a
+        table stores (`materialized_roots`)."""
+        return frozenset(
+            address
+            for address, ca in self.attrs_by_address.items()
+            if ca.derivation == Derivation.ROOT
+        )
 
     def rowset_boundary_deferred(self, gid: str) -> bool:
         return len(self.rowset_final_groups) > 1 and gid in self.rowset_final_groups

@@ -65,7 +65,7 @@ def _candidate_groups(
         hosts.append(gid)
     # A stored scalar's own scan tests it: a row stream reaches it only past the
     # total a gate reads (`count(fun) by * > 6 and fun > 40`).
-    if all(stored_scalar(c) for c in atom.row_arguments):
+    if all(stored_scalar(c, scope.scanned) for c in atom.row_arguments):
         holders = [gid for gid in hosts if row_inputs <= group_members[gid]]
         hosts = holders or hosts
     # A constant has no rows of its own to filter: hosting the atom, it
