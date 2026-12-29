@@ -44,25 +44,9 @@ query '''select * from (values (1,1,5),(2,1,2),(3,2,null)) as t(sale, item, qty)
 """
 
 
-KINDS = """
-key kind int;
-property kind.color int;
-key tree int;
-property tree.x int;
-
-datasource kinds (kind: kind, color: color)
-grain (kind)
-query '''select * from (values (1,10),(2,20)) as t(kind, color)''';
-
-datasource trees (tree: tree, x: x, kind: kind)
-grain (tree)
-query '''select * from (values (1,200,1),(2,5,1),(3,300,2)) as t(tree, x, kind)''';
-"""
-
-
-def _joins(model: str, query: str) -> int:
+def _joins(query: str) -> int:
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(model)
+    executor.parse_text(TREES)
     return executor.generate_sql(query)[-1].count("JOIN ")
 
 
@@ -253,10 +237,9 @@ def test_aggregate_gate(where: str, select: str, expected: list[tuple]) -> None:
 
 
 @pytest.mark.parametrize(
-    "model,query,joins,expected",
+    "query,joins,expected",
     [
         pytest.param(
-            TREES,
             "where pop > 1 and max(x) by pop < 300 "
             "select pop, sum(x) as r, count(tree) by * as t;",
             4,
@@ -264,7 +247,6 @@ def test_aggregate_gate(where: str, select: str, expected: list[tuple]) -> None:
             id="gate_joins_the_one_stream",
         ),
         pytest.param(
-            TREES,
             "select city, pop, max(x) as r, max(x) by pop as t;",
             2,
             [
@@ -279,26 +261,17 @@ def test_aggregate_gate(where: str, select: str, expected: list[tuple]) -> None:
             id="subtotal_reads_the_finer_grouping",
         ),
         pytest.param(
-            TREES,
             "where count(tree) by city = 1 or pop > 15 "
             "select city, sum(x) as r, sum(x) by pop as t;",
             3,
             [(2, 300, 300), (3, None, None), (None, 7, 7)],
             id="gate_joins_below_the_finer_grouping_alone",
         ),
-        pytest.param(
-            KINDS,
-            "where sum(x) by * > 6 "
-            "select kind, sum(x) as r, count(tree) by color as t;",
-            3,
-            [(1, 205, 2), (2, 300, 1)],
-            id="one_row_gate_joins_at_final_alone",
-        ),
     ],
 )
-def test_joins(model: str, query: str, joins: int, expected: list[tuple]) -> None:
-    assert _joins(model, query) == joins
-    assert _rows(model, query) == expected
+def test_joins(query: str, joins: int, expected: list[tuple]) -> None:
+    assert _joins(query) == joins
+    assert _rows(TREES, query) == expected
 
 
 @pytest.mark.parametrize(

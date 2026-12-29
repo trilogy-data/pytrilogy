@@ -97,7 +97,9 @@ def _inject_conditions(
             condition_group_ids.add(gid)
         for gid in placement.carried_by:
             attrs[gid].keeps_rejected_rows = True
-    detach_final_span_domain_producers(group_graph, group_edges, buckets, placements)
+    detach_final_span_domain_producers(
+        group_graph, group_edges, buckets, placements, keyspace
+    )
     return condition_group_ids
 
 

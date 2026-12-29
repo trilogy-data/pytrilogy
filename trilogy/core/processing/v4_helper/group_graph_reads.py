@@ -8,6 +8,7 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import (
     BuildEnvironment,
 )
+from trilogy.core.models.keyspace import Keyspace
 
 from .constants import (
     FINAL_NODE_ID,
@@ -85,7 +86,7 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
         placed,
     )
     trace_group_graph("sources regrafted", graph, edges, attrs)
-    _read_through_groupings(graph, edges, attrs, sets, stmt.environment)
+    _read_through_groupings(graph, edges, attrs, sets, stmt)
     trace_group_graph("sources read through groupings", graph, edges, attrs)
     return sets
 
@@ -95,12 +96,13 @@ def _read_through_groupings(
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
     sets: ConceptSets,
-    environment: BuildEnvironment,
+    stmt: _GroupGraphInputs,
 ) -> None:
     """Drop an aggregate's edge from the rows a grouping it re-aggregates was
-    built from, where that grouping's grain fixes what it takes off them
-    (`max(x) by pop` over `max(x) by city`): the grouping carries it (`pop`)
-    up, where the rows would be joined back to it for it."""
+    built from, where that grouping's grain fixes what it takes off them and a
+    region of the rows carries it (`max(x) by pop` over `max(x) by city`): the
+    grouping carries it (`pop`) up, and the region's rows group once. What no
+    region carries would only widen the rows the grouping reads."""
     for gid in list(group_graph.nodes):
         if gid == FINAL_NODE_ID or attrs[gid].derivation != Derivation.AGGREGATE:
             continue
@@ -113,7 +115,10 @@ def _read_through_groupings(
             attrs[grouping].grain_components.union(attrs[grouping].primary_members)
         )
         rows = lineage_predecessors(group_graph, group_edges, grouping)
-        if not _grain_determines(environment, attrs[grouping].grain_components, rest):
+        if not (
+            _grain_determines(stmt.environment, attrs[grouping].grain_components, rest)
+            and _a_region_carries(stmt.keyspace, rest)
+        ):
             continue
         for parent in parents:
             if (
@@ -124,6 +129,13 @@ def _read_through_groupings(
                 )
             ):
                 remove_edge(group_graph, group_edges, parent, gid)
+
+
+def _a_region_carries(keyspace: Keyspace, addresses: frozenset[str]) -> bool:
+    return any(
+        region.has_own_rows and all(keyspace.carried_on(a, region) for a in addresses)
+        for region in keyspace.live_regions
+    )
 
 
 @dataclass(frozen=True)

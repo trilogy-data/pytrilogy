@@ -148,11 +148,35 @@ def _reads_only_carried(
     return bool(carried) and all(carried)
 
 
+_TESTED_ON_REGION_ROWS = (
+    PlacementReason.FINAL_SPAN_DOMAIN,
+    PlacementReason.FINAL_RECONVERGENCE,
+)
+
+
+def _tested_at(placements: list[ConditionPlacement], bucket: GroupBucket) -> set[str]:
+    """The groups an atom reading any value of `bucket` was placed at."""
+    members = set(bucket.primary_members)
+    return {
+        gid
+        for p in placements
+        if members & {a.address for a in p.atom.row_arguments}
+        for gid in (*p.group_ids, *p.carried_by)
+    }
+
+
+def _one_row(bucket: GroupBucket) -> bool:
+    return bucket.derivation == Derivation.AGGREGATE and bucket.grain_components <= {
+        ALL_ROWS_ADDRESS
+    }
+
+
 def detach_final_span_domain_producers(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
     buckets: dict[str, GroupBucket],
     placements: list[ConditionPlacement],
+    keyspace: Keyspace,
 ) -> None:
     """An atom restated at FINAL over a region domain's rows is applied there
     only. The constraint edges from its value's producer (a condition branch)
@@ -172,23 +196,18 @@ def detach_final_span_domain_producers(
     would drop whole items there, which the domain then pads back with the
     count read off the filtered stream.
 
-    So is a gate of one row FINAL tests (`sum(x) by * > 6`): under each
-    aggregate it is a join that decides nothing. A single reader joins it in
-    FINAL's place."""
+    A gate of one row (`sum(x) by * > 6`) FINAL tests is the same over a region
+    whose rows enter the row stream: no domain, and nothing below to join."""
+    holds_regions = any(r.has_own_rows for r in keyspace.live_regions)
     for placement in placements:
-        if placement.reason not in (
-            PlacementReason.FINAL_SPAN_DOMAIN,
-            PlacementReason.FINAL_RECONVERGENCE,
-        ):
+        if placement.reason not in _TESTED_ON_REGION_ROWS:
             continue
-        spanned = placement.reason is PlacementReason.FINAL_SPAN_DOMAIN
         inputs = {a.address for a in placement.atom.row_arguments}
         for gid, bucket in buckets.items():
             if not inputs & set(bucket.primary_members):
                 continue
-            if not spanned and not (
-                _one_row(bucket)
-                and len(_constrained(group_graph, group_edges, gid)) > 1
+            if placement.reason is PlacementReason.FINAL_RECONVERGENCE and not (
+                holds_regions and _one_row(bucket)
             ):
                 continue
             hosts = _tested_at(placements, bucket)
@@ -199,31 +218,6 @@ def detach_final_span_domain_producers(
                     and edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
                 ):
                     remove_edge(group_graph, group_edges, gid, succ)
-
-
-def _tested_at(placements: list[ConditionPlacement], bucket: GroupBucket) -> set[str]:
-    """The groups an atom reading any value of `bucket` was placed at."""
-    members = set(bucket.primary_members)
-    return {
-        gid
-        for p in placements
-        if members & {a.address for a in p.atom.row_arguments}
-        for gid in (*p.group_ids, *p.carried_by)
-    }
-
-
-def _constrained(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> list[str]:
-    return [
-        succ
-        for succ in group_graph.successors(gid)
-        if edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
-    ]
-
-
-def _one_row(bucket: GroupBucket) -> bool:
-    return bucket.derivation == Derivation.AGGREGATE and bucket.grain_components <= {
-        ALL_ROWS_ADDRESS
-    }
 
 
 def key_aggregates_apart(
