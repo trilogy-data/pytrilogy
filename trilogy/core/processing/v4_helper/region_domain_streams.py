@@ -148,12 +148,6 @@ def _reads_only_carried(
     return bool(carried) and all(carried)
 
 
-_TESTED_ON_REGION_ROWS = (
-    PlacementReason.FINAL_SPAN_DOMAIN,
-    PlacementReason.FINAL_RECONVERGENCE,
-)
-
-
 def _tested_at(placements: list[ConditionPlacement], bucket: GroupBucket) -> set[str]:
     """The groups an atom reading any value of `bucket` was placed at."""
     members = set(bucket.primary_members)
@@ -165,10 +159,12 @@ def _tested_at(placements: list[ConditionPlacement], bucket: GroupBucket) -> set
     }
 
 
+def _groups(bucket: GroupBucket) -> bool:
+    return bucket.derivation == Derivation.AGGREGATE
+
+
 def _one_row(bucket: GroupBucket) -> bool:
-    return bucket.derivation == Derivation.AGGREGATE and bucket.grain_components <= {
-        ALL_ROWS_ADDRESS
-    }
+    return _groups(bucket) and bucket.grain_components <= {ALL_ROWS_ADDRESS}
 
 
 def detach_final_span_domain_producers(
@@ -196,25 +192,28 @@ def detach_final_span_domain_producers(
     would drop whole items there, which the domain then pads back with the
     count read off the filtered stream.
 
-    A gate of one row (`sum(x) by * > 6`) FINAL tests is the same over a region
-    whose rows enter the row stream: no domain, and nothing below to join."""
+    A region whose rows enter the row stream has no domain, and a gate of one
+    row FINAL tests (`sum(x) by * > 6`) is kept off its aggregates the same:
+    it decides nothing under them."""
     holds_regions = any(r.has_own_rows for r in keyspace.live_regions)
     for placement in placements:
-        if placement.reason not in _TESTED_ON_REGION_ROWS:
+        over_domain = placement.reason is PlacementReason.FINAL_SPAN_DOMAIN
+        if not over_domain and not (
+            holds_regions and placement.reason is PlacementReason.FINAL_RECONVERGENCE
+        ):
             continue
         inputs = {a.address for a in placement.atom.row_arguments}
         for gid, bucket in buckets.items():
             if not inputs & set(bucket.primary_members):
                 continue
-            if placement.reason is PlacementReason.FINAL_RECONVERGENCE and not (
-                holds_regions and _one_row(bucket)
-            ):
+            if not over_domain and not _one_row(bucket):
                 continue
             hosts = _tested_at(placements, bucket)
             for succ in list(group_graph.successors(gid)):
                 if (
                     succ != FINAL_NODE_ID
                     and succ not in hosts
+                    and (over_domain or _groups(buckets[succ]))
                     and edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
                 ):
                     remove_edge(group_graph, group_edges, gid, succ)
