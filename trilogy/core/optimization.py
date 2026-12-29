@@ -149,6 +149,8 @@ def subquery_sources(
     they are not row sources, so they never appear in ``dependency_nodes``."""
     if not isinstance(cte, CTE):
         return []
+    if not cte.existence_source_map and not cte.semi_join_filters:
+        return []
     names: list[str] = [
         source
         for sources in cte.existence_source_map.values()

@@ -84,6 +84,17 @@ class EnvUnit:
     footprint: frozenset[str]
     written: tuple[str, ...]
 
+    def rebound(self, author_ref: Any) -> EnvUnit:
+        """This unit for a duplicate of its environment."""
+        return EnvUnit(
+            self.section,
+            self.key,
+            author_ref,
+            self.canonical_addr,
+            self.footprint,
+            self.written,
+        )
+
 
 @dataclass
 class EnvBaseline:

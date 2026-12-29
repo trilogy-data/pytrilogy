@@ -31,6 +31,7 @@ deterministic in edge insertion order.
 
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from typing import Self
 
 from trilogy.core.domain_edges import (
     BindingEdge,
@@ -58,23 +59,28 @@ class DomainGraph(DomainGraphProofs):
                 graph.add_edge(edge)
         return graph
 
-    def with_conditions_met(self, met: Callable[[BindingEdge], bool]) -> "DomainGraph":
+    def with_conditions_met(self, met: Callable[[BindingEdge], bool]) -> Self:
         """Copy where a conditioned binding `met` accepts is complete
         outright: for a statement its WHERE implies, a `complete where`
         datasource holds the whole domain."""
-        promoted = [
-            (
-                replace(b, complete=True, condition=None)
-                if b.condition is not None and met(b)
-                else b
-            )
-            for b in self.binding_edges
-        ]
-        if all(p is b for p, b in zip(promoted, self.binding_edges)):
-            return self
-        return DomainGraph(
-            edges=self.edges, binding_edges=promoted, fd_edges=self.fd_edges
+        holding = tuple(
+            i
+            for i, b in enumerate(self.binding_edges)
+            if b.condition is not None and met(b)
         )
+        if not holding:
+            return self
+        # one copy per set of met bindings, so statements filtered alike share
+        # its closures
+        known = self._conditions_met.get(holding)
+        if known is None:
+            promoted = list(self.binding_edges)
+            for i in holding:
+                promoted[i] = replace(promoted[i], complete=True, condition=None)
+            known = self._conditions_met[holding] = type(self)(
+                edges=self.edges, binding_edges=promoted, fd_edges=self.fd_edges
+            )
+        return known
 
     def with_overlay(self, edges: Iterable[DomainEdge] | None = None) -> "DomainGraph":
         """Copy-on-write view: a new graph with this graph's edges plus the

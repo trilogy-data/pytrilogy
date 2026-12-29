@@ -109,15 +109,16 @@ def add_concept(
                 )
             generic = get_default_grain_concept(source, default_concept_graph)
             generic_node = concept_to_node(generic, stash=node_stash)
-            add_concept(
-                generic,
-                g,
-                concept_mapping,
-                default_concept_graph,
-                seen,
-                node_stash,
-                sink,
-            )
+            if generic_node not in seen:
+                add_concept(
+                    generic,
+                    g,
+                    concept_mapping,
+                    default_concept_graph,
+                    seen,
+                    node_stash,
+                    sink,
+                )
 
             sink.add_edge(generic_node, node_name)
     for ps_address in concept.pseudonyms:
@@ -137,9 +138,16 @@ def add_concept(
         sink.add_edge(node_name, pseudonym_node)
         g.pseudonyms.add((pseudonym_node, node_name))
         g.pseudonyms.add((node_name, pseudonym_node))
-        add_concept(
-            pseudonym, g, concept_mapping, default_concept_graph, seen, node_stash, sink
-        )
+        if pseudonym_node not in seen:
+            add_concept(
+                pseudonym,
+                g,
+                concept_mapping,
+                default_concept_graph,
+                seen,
+                node_stash,
+                sink,
+            )
 
 
 def get_default_grain_concept(
@@ -185,6 +193,30 @@ def rollup_edges(
     )
 
 
+def _stored_partials(datasource: BuildDatasource | BuildUnionDatasource) -> set[tuple]:
+    """The rollup signatures of the aggregates `datasource`, or an arm of it, stores."""
+    arms = (
+        datasource.children
+        if isinstance(datasource, BuildUnionDatasource)
+        else [datasource]
+    )
+    return {
+        signature
+        for arm in arms
+        for column in arm.columns
+        if (signature := column.concept.rollup_signature) is not None
+    }
+
+
+def _rolls_from(concept: BuildConcept, stored: set[tuple]) -> bool:
+    """`source_rollup_concepts` answers only an aggregate, or the unfiltered
+    form of an `agg(x ? c)`, the source stores a partial of."""
+    if concept.rollup_signature in stored:
+        return True
+    filtered = concept.filtered_rollup
+    return filtered is not None and filtered[0] in stored
+
+
 def _source_rollup_edges(
     concepts: list[BuildConcept],
     sources: list[tuple[str, BuildDatasource | BuildUnionDatasource]],
@@ -204,7 +236,10 @@ def _source_rollup_edges(
             if isinstance(datasource, BuildDatasource)
             else set()
         )
+        stored = _stored_partials(datasource)
         for concept in targets:
+            if not _rolls_from(concept, stored):
+                continue
             # Already bound by address — the existing column edge covers it.
             if concept.address in bound:
                 continue

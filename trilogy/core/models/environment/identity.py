@@ -4,6 +4,7 @@ the state a duplicated environment compares against its origin."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from operator import attrgetter, is_
 from typing import TYPE_CHECKING
 from weakref import ReferenceType
 
@@ -15,19 +16,24 @@ if TYPE_CHECKING:
     from trilogy.core.models.environment.environment import Environment
 
 
+_CONCEPT_PARTS = attrgetter(
+    "lineage",
+    "grain",
+    "keys",
+    "pseudonyms",
+    "datatype",
+    "modifiers",
+    "purpose",
+    "derivation",
+    "granularity",
+)
+
+
 def _concept_state(concept: Concept) -> tuple:
     """What an in-place edit of a concept moves: each part by identity (held,
     so a replacement cannot reuse its id) and each set's size."""
     return (
-        concept.lineage,
-        concept.grain,
-        concept.keys,
-        concept.pseudonyms,
-        concept.datatype,
-        concept.modifiers,
-        concept.purpose,
-        concept.derivation,
-        concept.granularity,
+        *_CONCEPT_PARTS(concept),
         len(concept.pseudonyms),
         len(concept.keys or ()),
         len(concept.modifiers),
@@ -55,9 +61,13 @@ def _source_state(datasource: Datasource) -> tuple:
 
 
 def _same_state(left: tuple, right: tuple) -> bool:
-    return len(left) == len(right) and all(
-        now is then or (type(now) is int and now == then)
-        for now, then in zip(left, right)
+    # an equal size is not always the same int object
+    return len(left) == len(right) and (
+        all(map(is_, left, right))
+        or all(
+            now is then or (type(now) is int and now == then)
+            for now, then in zip(left, right)
+        )
     )
 
 

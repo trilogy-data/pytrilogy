@@ -3,7 +3,6 @@ extended or as a delta, one unit at a time."""
 
 from __future__ import annotations
 
-from dataclasses import replace as dc_replace
 from typing import TYPE_CHECKING
 
 from trilogy.core.domain_minting import assemble_full_graph
@@ -158,7 +157,7 @@ class FactoryEnvironment(FactoryLineage):
             found = held.get((section, key))
             if found is not None and key not in dirty:
                 self._env_copy_unit(new, donor.environment, found)
-                units.append(dc_replace(found, author_ref=author_ref))
+                units.append(found.rebound(author_ref))
             else:
                 units.append(
                     self._env_run_recorded_unit(
