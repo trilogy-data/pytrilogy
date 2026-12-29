@@ -11,7 +11,7 @@ from trilogy.core.models.keyspace import Keyspace, Region
 from .constants import FINAL_NODE_ID, EdgeKind
 from .edges import EdgeMap, edge_kind, remove_edge
 from .keyspace_entities import lineage_reads
-from .models import GroupAttrs, GroupBucket, RootReason
+from .models import DomainKind, GroupAttrs, GroupBucket, RootReason
 from .placement_base import ConditionPlacement, PlacementReason
 from .region_domain_base import RegionDomain, _pads_region, _splits_for_region
 
@@ -60,6 +60,27 @@ def carry_region_spans(
             for span in sorted(region.spans):
                 if span not in scan.primary_members:
                     _carry(scan, span)
+
+
+def carry_filtered_spans(
+    buckets: dict[str, GroupBucket],
+    domains: list[RegionDomain],
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> None:
+    """The row stream holds a FILTERED region's rows, so it carries the spans
+    it is elected holder of (`extent_ownership.elect_extent_owners`)."""
+    for domain in domains:
+        if domain.kind is not DomainKind.FILTERED:
+            continue
+        for bucket in buckets.values():
+            if (
+                bucket.label == domain.label
+                and bucket.reason is RootReason.ROW_STREAM
+                and _pads_region(bucket, domain.region, keyspace, environment)
+            ):
+                for span in sorted(domain.region.spans - set(bucket.primary_members)):
+                    _carry(bucket, span)
 
 
 def _carry(bucket: GroupBucket, span: str) -> None:

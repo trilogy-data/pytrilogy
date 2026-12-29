@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import is_grain_pinned
 from trilogy.core.models.keyspace import Keyspace, Region
 
-from .constants import ROW_STREAM_DERIVATIONS, DepthLabel
+from .constants import GROUPING_DERIVATIONS, ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
@@ -366,6 +368,46 @@ def _undelivered_filters(
     )
 
 
+def _rows_hold_the_region(
+    scope: _RegionScope, members: dict[str, str], conditions: list[BuildWhereClause]
+) -> bool:
+    """One row stream padded with the region's rows is every row a WHERE over
+    stored columns keeps: no other region pads beside it, or the WHERE reads
+    only what this one carries and rejects a row holding none of it (`where
+    aname = 'Yankee'`). A derived value may be one on the padding, and a set
+    reads rows of its own."""
+    args = [arg for c in conditions for arg in c.row_arguments]
+    if any(a.derivation != Derivation.ROOT for a in args) or any(
+        any(c.existence_arguments) for c in conditions
+    ):
+        return False
+    if args and scope.keyspace.families == (scope.region.spans,):
+        return True
+    return all(arg.address in members for arg in args) and any(
+        members.keys() & gather_non_null_proofs(c.conditional) for c in conditions
+    )
+
+
+def _facts_read_the_region(
+    scope: _RegionScope, conditions: list[BuildWhereClause]
+) -> bool:
+    """The fact rows join the region's dimension whoever holds its rows: a
+    WHERE or an aggregate reads more of it than the span they bind. A window
+    reads the groups, not the facts."""
+    grouped = {
+        address
+        for b in scope.buckets.values()
+        if b.label == scope.label
+        and b.derivation in GROUPING_DERIVATIONS
+        and b.derivation != Derivation.WINDOW
+        for address in b.grain_components
+    }
+    read = grouped | {arg.address for c in conditions for arg in c.row_arguments}
+    return any(
+        scope.keyspace.carried_on(a, scope.region) for a in read - scope.region.spans
+    )
+
+
 def _null_members(scope: _RegionScope) -> frozenset[str]:
     # a fact binding the span `?` holds a NULL member no dimension row does:
     # `coalesce(name, 'unknown')` is 'unknown' on its rows, which a domain of
@@ -389,6 +431,7 @@ def _region_domain(
     environment: BuildEnvironment,
     keyspace: Keyspace,
     condition_arg_addresses: frozenset[str],
+    conditions: list[BuildWhereClause],
     mandatory_list: list[BuildConcept],
     relation_spans: set[str],
     rollup_padded: frozenset[str],
@@ -427,6 +470,12 @@ def _region_domain(
         note = f"no host filters its rows by {undelivered}"
         logger.info(f"region {region.describe()} keeps its padded plan: {note}")
         return scope.domain(DomainKind.PADDED, note=note)
+    if (
+        not (named or inline or rowset)
+        and _rows_hold_the_region(scope, members, conditions)
+        and _facts_read_the_region(scope, conditions)
+    ):
+        return scope.domain(DomainKind.FILTERED)
     own = _own_bucket(
         region, label, scope.eligible, rowset, members, _null_members(scope)
     )

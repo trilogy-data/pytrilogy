@@ -50,6 +50,16 @@ So extent routing is a decision, taken once, before any node is built.
    sources and no row stream expose it, the span is not elected and each
    branch pads it, as a span no group exposes is padded.
 
+   Under a WHERE the facts already join the dimension to be filtered, and a
+   domain beside them would read it again to restore its unmatched members.
+   Where one row stream holds every row the WHERE keeps (`DomainKind.FILTERED`:
+   nothing takes a value on a padded row, and no other region pads beside it or
+   the WHERE rejects a row holding none of this one), the region gets no domain:
+   the row stream carries its spans and is the holder. It keeps the region's
+   members whole, since one peeled off would take the filter with it, and its
+   merges extend the spans because they own them (`SpanScope.own`), whatever
+   columns they emit.
+
    A span kept only by a completion (`Keyspace.completion_kept_spans`: `notes`
    beside `customers`), or by a base-region completion (`returns` beside
    `lines`), has no rows of its own: every row is the complete source's, which

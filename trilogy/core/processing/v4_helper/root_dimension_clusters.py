@@ -19,7 +19,7 @@ from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.utility import walk_lineage
 
 from .constants import GROUPING_DERIVATIONS, DepthLabel
-from .models import GroupBucket, RootReason
+from .models import DomainKind, GroupBucket, RootReason
 from .region_domain_base import RegionDomain
 from .root_partition_base import _entity_key, _grouping_keys, _peel_into_entity_bucket
 
@@ -229,6 +229,16 @@ def _keep_extension_families_together(
     ):
         for address in members:
             del assignment[address]
+
+
+def _held_by_the_row_stream(domains: list[RegionDomain], label: str) -> frozenset[str]:
+    return frozenset().union(
+        *(
+            d.carried
+            for d in domains
+            if d.kind is DomainKind.FILTERED and d.label == label
+        )
+    )
 
 
 def _domain_holding(
@@ -558,6 +568,10 @@ def _split_root_dimension_clusters(
         assignment = _peel_assignment(
             facts, bucket, member_addrs, candidates, composite_grains, condition_roots
         )
+        # the row stream holds a filtered region's rows: a member peeled off it
+        # takes the filter along and leaves the region's rejected rows behind
+        for address in _held_by_the_row_stream(domains, bucket.label):
+            assignment.pop(address, None)
         if not assignment:
             continue
         _keep_extension_families_together(

@@ -107,13 +107,24 @@ def _region_domain_grouping_hosts(
 
 
 def _window_hosts(
-    candidates: list[str], buckets: dict[str, GroupBucket]
+    candidates: list[str],
+    hosts: tuple[str, ...],
+    buckets: dict[str, GroupBucket],
+    group_graph: nx.DiGraph,
 ) -> tuple[str, ...]:
     """The select-phase windows over the rows: the WHERE keeps their rows
     before they rank them (a pre-window input filter), as it does where
-    nothing pads. FINAL still tests the region's rows."""
+    nothing pads. FINAL still tests the region's rows. A window over a
+    grouping host's own groups ranks rows that host already filtered, which no
+    longer hold the value tested."""
     return tuple(
-        gid for gid in candidates if buckets[gid].derivation == Derivation.WINDOW
+        gid
+        for gid in candidates
+        if buckets[gid].derivation == Derivation.WINDOW
+        and not any(
+            h in hosts and buckets[h].grain_components == buckets[gid].grain_components
+            for h in group_graph.predecessors(gid)
+        )
     )
 
 
@@ -256,7 +267,7 @@ def _region_domain_placement(
     # input
     read = _lineage_closure(row_inputs, scope.environment)
     hosts = tuple(h for h in hosts if not read & set(buckets[h].primary_members))
-    hosts += _window_hosts(candidates, buckets)
+    hosts += _window_hosts(candidates, hosts, buckets, group_graph)
     scalars = _row_scalar_hosts(
         row_inputs, candidates, buckets, group_graph, scope.group_edges
     )
