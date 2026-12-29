@@ -44,7 +44,8 @@ def undemanded_spans(
     # a rowset body's region this plan reads nothing of is padded below the
     # boundary; the boundary plans its body without it (`rowset.owned_spans`)
     demanded: set[str] = set()
-    undemanded: set[str] = set()
+    held: set[str] = set()
+    lacked: set[str] = set()
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
@@ -53,10 +54,11 @@ def undemanded_spans(
         ):
             demanded |= region.spans
         else:
-            undemanded |= region.spans
-    # `city` keeps apart the cities of no tree and the regions of no city: a
-    # statement asking for either extends it
-    return keyspace.unread_spans | (undemanded - demanded)
+            held |= region.spans & region.present
+            lacked |= region.spans - region.present
+    # extending `region` brings in the regions of no city; `city`, which they
+    # lack, may be the span of the cities of no tree the statement asks for
+    return keyspace.unread_spans | held | (lacked - demanded)
 
 
 def _gated_out(
