@@ -1,8 +1,10 @@
 from collections.abc import Iterable
 from enum import Enum
+from functools import lru_cache
 from logging import Logger
 from typing import cast
 
+from trilogy.core.constants import CONCEPT_NODE_PREFIX
 from trilogy.core.enums import Derivation, FunctionType, Granularity, Purpose
 from trilogy.core.graph import DiGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
@@ -601,7 +603,6 @@ def _copy_datasource(
         g.add_edge(*edge)
 
 
-CONCEPT_NODE_PREFIX = "c~"
 DATASOURCE_NODE_PREFIX = "ds~"
 
 
@@ -622,19 +623,14 @@ def is_datasource_node(node: str) -> bool:
     return node.startswith(DATASOURCE_NODE_PREFIX)
 
 
+@lru_cache(maxsize=8192)
 def node_address(node: str) -> str:
     """The address a concept node names, without its grain."""
     return node.split("~", maxsplit=1)[1].split("@", maxsplit=1)[0]
 
 
-def concept_to_node(input: BuildConcept, stash: dict[str, str] | None = None) -> str:
-    lookup = input.canonical_address_grain
-    if stash and lookup in stash:
-        return stash[lookup]
-    r = f"{address_node(input.canonical_address)}@{input.grain.str_no_condition}"
-    if stash is not None:
-        stash[lookup] = r
-    return r
+def concept_to_node(input: BuildConcept) -> str:
+    return input.graph_node
 
 
 def datasource_to_node(input: BuildDatasource) -> str:

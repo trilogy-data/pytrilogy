@@ -10,7 +10,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
 from trilogy.constants import DEFAULT_NAMESPACE, VIRTUAL_CONCEPT_PREFIX
-from trilogy.core.constants import ALL_ROWS_ADDRESS
+from trilogy.core.constants import ALL_ROWS_ADDRESS, CONCEPT_NODE_PREFIX
 from trilogy.core.enums import (
     ZERO_ON_EMPTY_AGGREGATES,
     Derivation,
@@ -687,6 +687,11 @@ class BuildConcept(Addressable, BuildConceptArgs, DataTyped):
     @cached_property
     def canonical_address_grain(self) -> str:
         return f"{self.canonical_address}@{self.grain!s}"
+
+    @cached_property
+    def graph_node(self) -> str:
+        """This concept's node name in a planning graph."""
+        return f"{CONCEPT_NODE_PREFIX}{self.canonical_address}@{self.grain.str_no_condition}"
 
     def canonical_str(self) -> str:
         return self.canonical_address_grain
