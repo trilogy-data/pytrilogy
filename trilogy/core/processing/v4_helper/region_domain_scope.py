@@ -5,17 +5,18 @@ from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
 from trilogy.constants import logger
+from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import is_grain_pinned
 from trilogy.core.models.keyspace import Keyspace, Region
 
-from .constants import ROW_STREAM_DERIVATIONS, DepthLabel
+from .constants import GROUPING_DERIVATIONS, ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
-from .projection import reads_a_rollup
+from .projection import reads_a_rollup, reads_rows_only
 from .region_domain_base import (
     RegionDomain,
     _counted,
@@ -313,6 +314,118 @@ def _shared_rows_domain(
     return None
 
 
+def _rows_enter_below(
+    scope: _RegionScope,
+    concept_attrs: dict[str, ConceptAttrs],
+    mandatory_list: list[BuildConcept],
+) -> bool:
+    """Whether the row stream joins a region's own source below an aggregate
+    already: one is keyed on what only that source holds (`by pop`), so its
+    unmatched rows enter with that join, and every aggregate above reads one
+    stream. Where all are keyed on the spans (`by city`), the solid rows group
+    without the source, and the domain joins once above them. One stream has
+    one answer: every region of the scope must be able to enter there."""
+    scopes = [
+        _region_scope(r, scope.label, scope.buckets, scope.keyspace, scope.environment)
+        for r in scope.keyspace.live_regions
+        if r.has_own_rows
+        and _region_is_demanded(
+            r, scope.keyspace, concept_attrs, scope.environment, scope.label
+        )
+    ]
+    grains = [
+        b.grain_components
+        for b in scope.buckets.values()
+        if b.label == scope.label and b.derivation in GROUPING_DERIVATIONS
+    ]
+    return (
+        any(_keyed_past_the_spans(s, grains) for s in scopes)
+        and not _reads_a_stored_aggregate(scope)
+        and not _pairs_absent_keys(scope, [s.region for s in scopes])
+        and not any(
+            _null_members(s)
+            or _shows_region_rows(s, grains, mandatory_list)
+            or _aggregates_on_padding(s)
+            for s in scopes
+        )
+    )
+
+
+def _keyed_past_the_spans(scope: _RegionScope, grains: list[frozenset[str]]) -> bool:
+    return any(
+        key not in scope.region.spans and scope.keyspace.carried_on(key, scope.region)
+        for grain in grains
+        for key in grain
+    )
+
+
+def _reads_a_stored_aggregate(scope: _RegionScope) -> bool:
+    """The row stream holds an aggregate off its summary, one row per group:
+    joined below another aggregate it repeats."""
+    return any(
+        (concept := scope.environment.concepts.get(member)) is not None
+        and concept.derivation == Derivation.AGGREGATE
+        for bucket in scope.eligible
+        for member in bucket.primary_members
+    )
+
+
+def _shows_region_rows(
+    scope: _RegionScope,
+    grains: list[frozenset[str]],
+    mandatory_list: list[BuildConcept],
+) -> bool:
+    """FINAL shows the region's rows themselves, no aggregate's groups: they
+    are read beside the aggregates whatever those are keyed on."""
+    shown = {
+        c.address
+        for c in mandatory_list
+        if c.derivation == Derivation.ROOT or reads_rows_only(c)
+    }
+    return (
+        bool(shown)
+        and all(scope.keyspace.carried_on(a, scope.region) for a in shown)
+        and not any(shown <= grain for grain in grains)
+    )
+
+
+def _aggregates_on_padding(scope: _RegionScope) -> bool:
+    """An aggregate keyed on what the region lacks reads what it carries
+    (`group(seats) by flight_id`, of a model no flight has): the padded rows
+    are a NULL group of it, holding a value."""
+    region, keyspace = scope.region, scope.keyspace
+    return any(
+        keyspace.carried_on(arg.address, region)
+        for b in scope.buckets.values()
+        if b.derivation in GROUPING_DERIVATIONS
+        and not all(
+            keyspace.defined_on(key, region)
+            for key in b.grain_components - {ALL_ROWS_ADDRESS}
+        )
+        for member in b.primary_members
+        if (concept := scope.environment.concepts.get(member)) and concept.lineage
+        for arg in concept.lineage.concept_arguments
+    )
+
+
+def _pairs_absent_keys(scope: _RegionScope, regions: list[Region]) -> bool:
+    """An aggregate is keyed on what one of `regions` lacks and a fact row's
+    NULL span leaves NULL too: a region of no city is not the trees of no
+    city, and one stream would group the two."""
+    keyspace = scope.keyspace
+    nullable = {
+        key
+        for b in scope.buckets.values()
+        if b.derivation in GROUPING_DERIVATIONS
+        for key in b.grain_components
+        for r in keyspace.live_regions
+        if r.has_own_rows
+        and r.spans <= keyspace.value_null_spans
+        and keyspace.carried_on(key, r)
+    }
+    return any(not keyspace.defined_on(key, r) for r in regions for key in nullable)
+
+
 def _domain_members(
     scope: _RegionScope, sources: list[GroupBucket], rowset: list[GroupBucket]
 ) -> dict[str, str]:
@@ -410,6 +523,10 @@ def _region_domain(
     shared = _shared_rows_domain(scope, named, inline, relation_spans, rollup_padded)
     if shared is not None:
         return shared
+    if not (named or inline) and _rows_enter_below(
+        scope, concept_attrs, mandatory_list
+    ):
+        return scope.domain(DomainKind.PADDED, note="joined below an aggregate")
     sources = [
         b for b in scope.eligible if _pads_region(b, region, keyspace, environment)
     ]

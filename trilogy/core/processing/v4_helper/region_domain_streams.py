@@ -172,17 +172,28 @@ def detach_final_span_domain_producers(
     would drop whole items there, which the domain then pads back with the
     count read off the filtered stream."""
     for placement in placements:
-        if placement.reason is not PlacementReason.FINAL_SPAN_DOMAIN:
+        if placement.reason not in (
+            PlacementReason.FINAL_SPAN_DOMAIN,
+            PlacementReason.FINAL_RECONVERGENCE,
+        ):
             continue
+        spanned = placement.reason is PlacementReason.FINAL_SPAN_DOMAIN
         inputs = {a.address for a in placement.atom.row_arguments}
         hosts = {
             gid
             for p in placements
-            if str(p.atom) == str(placement.atom)
+            if inputs & {a.address for a in p.atom.row_arguments}
             for gid in (*p.group_ids, *p.carried_by)
         }
         for gid, bucket in buckets.items():
             if not inputs & set(bucket.primary_members):
+                continue
+            # one row several groups would join, none of them testing it; one
+            # reader joins it where FINAL would
+            if not spanned and not (
+                _one_row(bucket)
+                and len(_constrained(group_graph, group_edges, gid)) > 1
+            ):
                 continue
             for succ in list(group_graph.successors(gid)):
                 if (
@@ -191,6 +202,20 @@ def detach_final_span_domain_producers(
                     and edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
                 ):
                     remove_edge(group_graph, group_edges, gid, succ)
+
+
+def _constrained(group_graph: nx.DiGraph, group_edges: EdgeMap, gid: str) -> list[str]:
+    return [
+        succ
+        for succ in group_graph.successors(gid)
+        if edge_kind(group_edges, gid, succ) == EdgeKind.CONSTRAINT
+    ]
+
+
+def _one_row(bucket: GroupBucket) -> bool:
+    return bucket.derivation == Derivation.AGGREGATE and bucket.grain_components <= {
+        ALL_ROWS_ADDRESS
+    }
 
 
 def key_aggregates_apart(

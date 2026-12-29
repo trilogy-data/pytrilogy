@@ -85,7 +85,45 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
         placed,
     )
     trace_group_graph("sources regrafted", graph, edges, attrs)
+    _read_through_groupings(graph, edges, attrs, sets, stmt.environment)
+    trace_group_graph("sources read through groupings", graph, edges, attrs)
     return sets
+
+
+def _read_through_groupings(
+    group_graph: nx.DiGraph,
+    group_edges: EdgeMap,
+    attrs: dict[str, GroupAttrs],
+    sets: ConceptSets,
+    environment: BuildEnvironment,
+) -> None:
+    """Drop an aggregate's edge from the rows a grouping it re-aggregates was
+    built from, where that grouping's grain fixes what it takes off them
+    (`max(x) by pop` over `max(x) by city`): the grouping carries it (`pop`)
+    up, where the rows would be joined back to it for it."""
+    for gid in list(group_graph.nodes):
+        if gid == FINAL_NODE_ID or attrs[gid].derivation != Derivation.AGGREGATE:
+            continue
+        parents = lineage_predecessors(group_graph, group_edges, gid)
+        groupings = [p for p in parents if attrs[p].derivation == Derivation.AGGREGATE]
+        if len(groupings) != 1 or attrs[groupings[0]].label != attrs[gid].label:
+            continue
+        grouping = groupings[0]
+        rest = (sets.inputs_of(gid) | attrs[gid].grain_components) - (
+            attrs[grouping].grain_components.union(attrs[grouping].primary_members)
+        )
+        rows = lineage_predecessors(group_graph, group_edges, grouping)
+        if not _grain_determines(environment, attrs[grouping].grain_components, rest):
+            continue
+        for parent in parents:
+            if (
+                parent in rows
+                and attrs[parent].derivation == Derivation.ROOT
+                and (
+                    rest <= sets.outputs_of(parent) | set(attrs[parent].primary_members)
+                )
+            ):
+                remove_edge(group_graph, group_edges, parent, gid)
 
 
 @dataclass(frozen=True)
