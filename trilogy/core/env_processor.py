@@ -89,11 +89,10 @@ def add_concept(
     concept_mapping: dict[str, BuildConcept],
     default_concept_graph: dict[str, BuildConcept],
     seen: set[str],
-    node_stash: dict[str, str],
     sink: _GraphSink,
 ):
     # if we have sources, recursively add them
-    node_name = concept_to_node(concept, node_stash)
+    node_name = concept_to_node(concept)
     if node_name in seen:
         return
     seen.add(node_name)
@@ -108,14 +107,13 @@ def add_concept(
                     f"Invalid non-build concept {source} passed into graph generation from {concept}"
                 )
             generic = get_default_grain_concept(source, default_concept_graph)
-            generic_node = concept_to_node(generic, stash=node_stash)
+            generic_node = concept_to_node(generic)
             add_concept(
                 generic,
                 g,
                 concept_mapping,
                 default_concept_graph,
                 seen,
-                node_stash,
                 sink,
             )
 
@@ -125,7 +123,7 @@ def add_concept(
             raise SyntaxError(f"Concept {concept} has invalid pseudonym {ps_address}")
         pseudonym = concept_mapping[ps_address]
         pseudonym = get_default_grain_concept(pseudonym, default_concept_graph)
-        pseudonym_node = concept_to_node(pseudonym, stash=node_stash)
+        pseudonym_node = concept_to_node(pseudonym)
         if (pseudonym_node, node_name) in sink.edge_set and (
             node_name,
             pseudonym_node,
@@ -137,9 +135,7 @@ def add_concept(
         sink.add_edge(node_name, pseudonym_node)
         g.pseudonyms.add((pseudonym_node, node_name))
         g.pseudonyms.add((node_name, pseudonym_node))
-        add_concept(
-            pseudonym, g, concept_mapping, default_concept_graph, seen, node_stash, sink
-        )
+        add_concept(pseudonym, g, concept_mapping, default_concept_graph, seen, sink)
 
 
 def get_default_grain_concept(
@@ -156,7 +152,6 @@ def get_default_grain_concept(
 def rollup_edges(
     concepts: list[BuildConcept],
     datasources: Sequence[BuildDatasource],
-    node_stash: dict[str, str],
 ) -> list[tuple[str, str]]:
     """Edges from a summary table to each aggregate it can roll up to.
 
@@ -181,7 +176,6 @@ def rollup_edges(
         concepts,
         [(datasource_to_node(ds), ds) for ds in binding],
         datasources,
-        node_stash,
     )
 
 
@@ -213,7 +207,6 @@ def _source_rollup_edges(
     concepts: list[BuildConcept],
     sources: list[tuple[str, BuildDatasource | BuildUnionDatasource]],
     datasources: Sequence[BuildDatasource],
-    node_stash: dict[str, str],
 ) -> list[tuple[str, str]]:
     if not sources:
         return []
@@ -243,15 +236,13 @@ def _source_rollup_edges(
                 target_grain=concept.grain,
             ):
                 continue
-            cnode = concept_to_node(concept, node_stash)
+            cnode = concept_to_node(concept)
             edges.append((ds_node, cnode))
             edges.append((cnode, ds_node))
     return edges
 
 
-def _add_rowset_anchors(
-    g: ReferenceGraph, concepts: list[BuildConcept], node_stash: dict[str, str]
-) -> None:
+def _add_rowset_anchors(g: ReferenceGraph, concepts: list[BuildConcept]) -> None:
     # A rowset has no datasource node, so its outputs are otherwise uncoordinated
     # in the graph — unlike a datasource's columns, which the datasource node
     # co-locates. Add a co-locating anchor node per rowset connecting its outputs,
@@ -269,7 +260,7 @@ def _add_rowset_anchors(
             and concept.purpose != Purpose.METRIC
         ):
             rowset_members.setdefault(concept.lineage.rowset.name, []).append(
-                concept_to_node(concept, node_stash)
+                concept_to_node(concept)
             )
     for rowset_name, members in rowset_members.items():
         if len(members) < 2:
@@ -288,7 +279,6 @@ def _add_datasource(
     dataset: BuildDatasource,
     basic_graph: BasicConceptGraph,
     default_concept_graph: dict[str, BuildConcept],
-    node_stash: dict[str, str],
 ) -> None:
     node = datasource_to_node(dataset)
     g.datasources[node] = dataset
@@ -308,7 +298,7 @@ def _add_datasource(
     # adds endpoint nodes as needed, so explicit add_node is unnecessary.
     edges: list[tuple[str, str]] = []
     for concept in eligible:
-        cnode = concept_to_node(concept, node_stash)
+        cnode = concept_to_node(concept)
         g.concepts[cnode] = concept
 
         edges.append((node, cnode))
@@ -320,7 +310,7 @@ def _add_datasource(
 
         if concept != default:
 
-            dcnode = concept_to_node(default, node_stash)
+            dcnode = concept_to_node(default)
             g.concepts[dcnode] = default
             edges.append((cnode, dcnode))
             edges.append((dcnode, cnode))
@@ -336,7 +326,6 @@ def generate_adhoc_graph(
     g.scope = scope
     datasources = scope.datasources
     concept_mapping = {x.address: x for x in concepts}
-    node_stash: dict[str, str] = {}
     seen: set[str] = set()
     for concept in concepts:
         if not isinstance(concept, BuildConcept):
@@ -346,16 +335,14 @@ def generate_adhoc_graph(
     # land in two batched core calls
     sink = _GraphSink()
     for concept in concepts:
-        add_concept(
-            concept, g, concept_mapping, default_concept_graph, seen, node_stash, sink
-        )
+        add_concept(concept, g, concept_mapping, default_concept_graph, seen, sink)
     sink.flush(g)
 
-    _add_rowset_anchors(g, concepts, node_stash)
+    _add_rowset_anchors(g, concepts)
     basic_graph = build_basic_concept_graph(concepts)
     for dataset in datasources:
-        _add_datasource(g, dataset, basic_graph, default_concept_graph, node_stash)
-    g.add_edges_from(rollup_edges(concepts, datasources, node_stash))
+        _add_datasource(g, dataset, basic_graph, default_concept_graph)
+    g.add_edges_from(rollup_edges(concepts, datasources))
     return g
 
 
@@ -392,7 +379,6 @@ def generate_graph(
             list(environment.concepts.values()),
             unions,
             list(g.scope.datasources),
-            {},
         )
     )
     return g

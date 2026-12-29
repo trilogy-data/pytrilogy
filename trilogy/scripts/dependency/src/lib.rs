@@ -30,7 +30,7 @@ pub use directory_resolver::{
     EdgeReason, FileInfo,
 };
 pub use fd_closure::{AddressId, FdIndex, FdRow};
-pub use graph::{ComputedNode, GraphCore};
+pub use graph::{ComputedNode, GraphCore, NodeName};
 pub use network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 pub use semantic::{
     function_output_type, BridgeArg, resolve_concepts, resolve_concepts_in_file, ConceptInfo, ConceptOrigin, DataType, Derivation,

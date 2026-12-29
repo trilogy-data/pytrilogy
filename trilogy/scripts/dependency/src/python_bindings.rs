@@ -1,10 +1,13 @@
 use pyo3::prelude::*;
+use pyo3::pybacked::PyBackedStr;
 use pyo3::exceptions::PyAttributeError;
 use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyString};
+use std::convert::Infallible;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 use crate::fd_closure::{AddressId, FdIndex, FdRow};
-use crate::graph::{ComputedNode, GraphCore};
+use crate::graph::{ComputedNode, GraphCore, NodeName};
 use crate::network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 use crate::resolver::ImportResolver;
 use crate::semantic::{function_output_type, resolve_concepts, BridgeArg, FileSystemLoader};
@@ -135,10 +138,53 @@ fn enumerate_network_covers(
     (covers, limit)
 }
 
+/// A node name as python's own string, under the hash python caches on it.
+#[derive(Clone)]
+struct PyName {
+    name: PyBackedStr,
+    hash: isize,
+}
+
+impl FromPyObject<'_> for PyName {
+    fn extract_bound(name: &Bound<'_, PyAny>) -> PyResult<Self> {
+        Ok(Self { name: name.extract()?, hash: name.hash()? })
+    }
+}
+
+impl<'py> IntoPyObject<'py> for PyName {
+    type Target = PyAny;
+    type Output = Bound<'py, PyAny>;
+    type Error = Infallible;
+
+    fn into_pyobject(self, py: Python<'py>) -> Result<Self::Output, Self::Error> {
+        self.name.into_pyobject(py)
+    }
+}
+
+impl NodeName for PyName {
+    fn as_str(&self) -> &str {
+        &self.name
+    }
+}
+
+impl PartialEq for PyName {
+    fn eq(&self, other: &Self) -> bool {
+        let (left, right): (&str, &str) = (&self.name, &other.name);
+        std::ptr::eq(left, right) || left == right
+    }
+}
+
+impl Eq for PyName {}
+
+impl Hash for PyName {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_isize(self.hash);
+    }
+}
 #[pyclass]
 #[derive(Clone)]
 struct PyGraphCore {
-    graph: GraphCore,
+    graph: GraphCore<PyName>,
 }
 
 #[pymethods]
@@ -154,79 +200,79 @@ impl PyGraphCore {
         self.graph.directed()
     }
 
-    fn add_node(&mut self, node: &str) {
+    fn add_node(&mut self, node: PyName) {
         self.graph.add_node(node);
     }
 
-    fn has_node(&self, node: &str) -> bool {
-        self.graph.has_node(node)
+    fn has_node(&self, node: PyName) -> bool {
+        self.graph.has_node(&node)
     }
 
-    fn add_edge(&mut self, left: &str, right: &str) {
+    fn add_edge(&mut self, left: PyName, right: PyName) {
         self.graph.add_edge(left, right);
     }
 
-    fn add_nodes(&mut self, nodes: Vec<String>) {
+    fn add_nodes(&mut self, nodes: Vec<PyName>) {
         self.graph.add_nodes(nodes);
     }
 
-    fn add_edges(&mut self, edges: Vec<(String, String)>) {
+    fn add_edges(&mut self, edges: Vec<(PyName, PyName)>) {
         self.graph.add_edges(edges);
     }
 
-    fn has_edge(&self, left: &str, right: &str) -> bool {
-        self.graph.has_edge(left, right)
+    fn has_edge(&self, left: PyName, right: PyName) -> bool {
+        self.graph.has_edge(&left, &right)
     }
 
-    fn remove_node(&mut self, node: &str) {
-        self.graph.remove_node(node);
+    fn remove_node(&mut self, node: PyName) {
+        self.graph.remove_node(&node);
     }
 
-    fn remove_nodes(&mut self, nodes: Vec<String>) {
+    fn remove_nodes(&mut self, nodes: Vec<PyName>) {
         self.graph.remove_nodes(nodes);
     }
 
-    fn remove_edges(&mut self, edges: Vec<(String, String)>) {
+    fn remove_edges(&mut self, edges: Vec<(PyName, PyName)>) {
         self.graph.remove_edges(edges);
     }
 
-    fn nodes(&self) -> Vec<String> {
+    fn nodes(&self) -> Vec<PyName> {
         self.graph.nodes()
     }
 
-    fn edges(&self) -> Vec<(String, String)> {
+    fn edges(&self) -> Vec<(PyName, PyName)> {
         self.graph.edges()
     }
 
-    fn neighbors(&self, node: &str) -> Vec<String> {
-        self.graph.neighbors(node)
+    fn neighbors(&self, node: PyName) -> Vec<PyName> {
+        self.graph.neighbors(&node)
     }
 
-    fn predecessors(&self, node: &str) -> Vec<String> {
-        self.graph.predecessors(node)
+    fn predecessors(&self, node: PyName) -> Vec<PyName> {
+        self.graph.predecessors(&node)
     }
 
-    fn successors(&self, node: &str) -> Vec<String> {
-        self.graph.successors(node)
+    fn successors(&self, node: PyName) -> Vec<PyName> {
+        self.graph.successors(&node)
     }
 
-    fn all_neighbors(&self, node: &str) -> Vec<String> {
-        self.graph.all_neighbors(node)
+    fn all_neighbors(&self, node: PyName) -> Vec<PyName> {
+        self.graph.all_neighbors(&node)
     }
 
-    fn in_degree(&self, node: &str) -> usize {
-        self.graph.in_degree(node)
+    fn in_degree(&self, node: PyName) -> usize {
+        self.graph.in_degree(&node)
     }
 
-    fn out_degree(&self, node: &str) -> usize {
-        self.graph.out_degree(node)
+    fn out_degree(&self, node: PyName) -> usize {
+        self.graph.out_degree(&node)
     }
 
     fn clone_graph(&self) -> Self {
         self.clone()
     }
 
-    fn induced_subgraph(&self, nodes: Vec<String>) -> Self {
+    fn induced_subgraph(&self, nodes: Vec<PyName>) -> Self {
         Self {
             graph: self.graph.induced_subgraph(nodes),
         }
@@ -238,14 +284,14 @@ impl PyGraphCore {
         }
     }
 
-    fn connected_components(&self) -> Vec<Vec<String>> {
+    fn connected_components(&self) -> Vec<Vec<PyName>> {
         self.graph.connected_components()
     }
 
     fn component_ids<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
         let ids = PyDict::new(py);
         for (node, id) in self.graph.component_ids() {
-            ids.set_item(node, id)?;
+            ids.set_item(&node.name, id)?;
         }
         Ok(ids)
     }
@@ -253,11 +299,11 @@ impl PyGraphCore {
     fn detach_derivations(
         &mut self,
         reads: PyRef<'_, PyGraphCore>,
-        derivations: Vec<(String, Vec<String>, Vec<String>)>,
-        readable: Vec<String>,
-        relations: Vec<(String, String)>,
+        derivations: Vec<(PyName, Vec<PyName>, Vec<PyName>)>,
+        readable: Vec<PyName>,
+        relations: Vec<(PyName, PyName)>,
     ) {
-        let derivations: Vec<ComputedNode> = derivations
+        let derivations: Vec<ComputedNode<PyName>> = derivations
             .into_iter()
             .map(|(node, skipped, unrelated)| ComputedNode { node, skipped, unrelated })
             .collect();
@@ -269,33 +315,33 @@ impl PyGraphCore {
         self.graph.is_weakly_connected()
     }
 
-    fn topological_sort(&self) -> PyResult<Vec<String>> {
+    fn topological_sort(&self) -> PyResult<Vec<PyName>> {
         self.graph
             .topological_sort()
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))
     }
 
-    fn strongly_connected_components(&self) -> Vec<Vec<String>> {
+    fn strongly_connected_components(&self) -> Vec<Vec<PyName>> {
         self.graph.strongly_connected_components()
     }
 
-    fn shortest_path(&self, source: &str, target: &str) -> Option<Vec<String>> {
-        self.graph.shortest_path(source, target)
+    fn shortest_path(&self, source: PyName, target: PyName) -> Option<Vec<PyName>> {
+        self.graph.shortest_path(&source, &target)
     }
 
-    fn shortest_path_length(&self, source: &str, target: &str) -> Option<usize> {
-        self.graph.shortest_path_length(source, target)
+    fn shortest_path_length(&self, source: PyName, target: PyName) -> Option<usize> {
+        self.graph.shortest_path_length(&source, &target)
     }
 
-    fn ego_graph_nodes(&self, center: &str, radius: usize) -> Vec<String> {
-        self.graph.ego_graph_nodes(center, radius)
+    fn ego_graph_nodes(&self, center: PyName, radius: usize) -> Vec<PyName> {
+        self.graph.ego_graph_nodes(&center, radius)
     }
 
     fn multi_source_dijkstra_path(
         &self,
-        sources: Vec<String>,
-        weights: Vec<(String, String, f64)>,
-    ) -> PyResult<Vec<(String, Vec<String>)>> {
+        sources: Vec<PyName>,
+        weights: Vec<(PyName, PyName, f64)>,
+    ) -> PyResult<Vec<(PyName, Vec<PyName>)>> {
         self.graph
             .multi_source_dijkstra_path(sources, weights)
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))
@@ -303,9 +349,9 @@ impl PyGraphCore {
 
     fn steiner_tree_nodes(
         &self,
-        terminals: Vec<String>,
-        weights: Vec<(String, String, f64)>,
-    ) -> PyResult<Vec<String>> {
+        terminals: Vec<PyName>,
+        weights: Vec<(PyName, PyName, f64)>,
+    ) -> PyResult<Vec<PyName>> {
         self.graph
             .steiner_tree_nodes(terminals, weights)
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))
