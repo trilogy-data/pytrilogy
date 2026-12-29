@@ -42,6 +42,7 @@ from trilogy.core.processing.unrecorded_rows import (
     keys_read,
     without_records,
 )
+from trilogy.core.processing.v4_helper.materialized_scan import lineage_sourceable
 
 ROW_VALUES = (Derivation.AGGREGATE, Derivation.WINDOW)
 
@@ -142,16 +143,34 @@ def _computed_above(concept: BuildConcept, shown: set[str], grain: set[str]) -> 
     )
 
 
+def _only_stored(concept: BuildConcept, environment: BuildEnvironment) -> bool:
+    """A source holds the value and none gives what it is computed from, so it
+    can only be read: a published table without the rows behind it."""
+    return (
+        concept.derivation == Derivation.BASIC
+        and concept.canonical_address in environment.materialized_canonical_concepts
+        and not all(
+            lineage_sourceable(a, environment, set()) for a in _arguments(concept)
+        )
+    )
+
+
 def _place(
-    concept: BuildConcept, sides: SelectSides, shown: set[str], grain: set[str]
+    concept: BuildConcept,
+    sides: SelectSides,
+    shown: set[str],
+    grain: set[str],
+    environment: BuildEnvironment,
 ) -> None:
     if concept.derivation == Derivation.CONSTANT:
         sides.constants.append(concept)
+    elif _only_stored(concept, environment):
+        (sides.scalars if is_single(concept) else sides.rows).append(concept)
     elif concept.derivation == Derivation.BASIC and (
         is_single(concept) or _computed_above(concept, shown, grain)
     ):
         for argument in _arguments(concept):
-            _place(argument, sides, shown, grain)
+            _place(argument, sides, shown, grain, environment)
         if not _arguments(concept):
             sides.constants.append(concept)
     elif not is_single(concept):
@@ -201,7 +220,13 @@ def select_sides(
     where = built.where_clause
     shown = {c.address for c in outputs}
     for concept in outputs:
-        _place(concept, sides, shown - {concept.address}, built.grain.components)
+        _place(
+            concept,
+            sides,
+            shown - {concept.address},
+            built.grain.components,
+            environment,
+        )
     if sides.rows:
         # beside a key (a one-row body's column is one) a bare aggregate groups
         # by it
