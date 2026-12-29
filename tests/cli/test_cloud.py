@@ -4930,8 +4930,7 @@ class TestScheduleReconciliation:
         )
         assert logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
 
-    def test_a_changed_cron_replaces_the_schedule(self, logged_in, run_cloud, tmp_path):
-        """There is no schedule update route, so delete+create is the edit."""
+    def test_a_changed_cron_edits_the_schedule(self, logged_in, run_cloud, tmp_path):
         root = self._repo(tmp_path)
         logged_in.set("GET", f"/orgs/{logged_in.org}/jobs", [])
         logged_in.set(
@@ -4942,12 +4941,13 @@ class TestScheduleReconciliation:
             f"/orgs/{logged_in.org}/schedules",
             [self._bound("sched-1", "etl-schedule", "0 0 3 * * *", ["etl"])],
         )
+        path = f"/orgs/{logged_in.org}/schedules"
+        logged_in.set("PUT", f"{path}/sched-1", _schedule_payload("s", "0 0 7 * * *"))
         assert run_cloud("sync", str(root)).exit_code == 0
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        )
-        posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
-        assert posted[0]["cron_expr"] == "0 0 7 * * *"
+        body = logged_in.body_for("PUT", f"{path}/sched-1")
+        assert body["cron_expr"] == "0 0 7 * * *"
+        assert not logged_in.requests_for("DELETE", f"{path}/sched-1")
+        assert not logged_in.requests_for("POST", path)
 
     def test_a_multi_job_schedule_is_left_alone(self, logged_in, run_cloud, tmp_path):
         """A grouping is someone's deliberate tick identity, not something a
@@ -5191,6 +5191,11 @@ schedule = "0 0 6 * * *"
             _schedule_payload("space-refresh-schedule", "0 0 6 * * *"),
         )
         api.set("DELETE", f"/orgs/{api.org}/schedules/*", {})
+        api.set(
+            "PUT",
+            f"/orgs/{api.org}/schedules/*",
+            _schedule_payload("space-refresh-schedule", "0 0 6 * * *"),
+        )
 
     def test_the_workspace_holds_the_tree_and_the_jobs_hold_an_entrypoint(
         self, logged_in, run_cloud, tmp_path
@@ -5384,7 +5389,7 @@ schedule = "0 0 7 * * *"
         assert len(posted) == 2
         assert all(len(p["job_ids"]) == 1 for p in posted)
 
-    def test_adding_a_job_replaces_the_schedule_instead_of_duplicating_it(
+    def test_adding_a_job_edits_the_schedule_instead_of_duplicating_it(
         self, logged_in, run_cloud, tmp_path
     ):
         """The failure this test exists for was live on dev: yesterday's
@@ -5393,7 +5398,7 @@ schedule = "0 0 7 * * *"
         beside it, and the two original jobs fire *twice a tick*.
 
         Ownership is therefore "binds only jobs this toml declares", which
-        recognizes the older row and replaces it.
+        recognizes the older row and edits it.
         """
         root = self._repo(tmp_path)
         yesterday = _schedule_payload(
@@ -5404,17 +5409,58 @@ schedule = "0 0 7 * * *"
 
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
-        assert logged_in.requests_for(
-            "DELETE", f"/orgs/{logged_in.org}/schedules/sched-1"
-        ), "the superseded schedule must be removed, not left firing"
-        posted = logged_in.requests_for("POST", f"/orgs/{logged_in.org}/schedules")
-        assert len(posted) == 1 and len(posted[0]["job_ids"]) == 2
+        path = f"/orgs/{logged_in.org}/schedules"
+        put = logged_in.body_for("PUT", f"{path}/sched-1")
+        assert len(put["job_ids"]) == 2 and put["replaces"] == []
+        assert not logged_in.requests_for("DELETE", f"{path}/sched-1")
+        assert not logged_in.requests_for("POST", path)
 
-    def test_pruning_a_job_replaces_the_schedule_it_was_on(
+    @pytest.mark.parametrize("status", [500, 404, 403, 405])
+    def test_a_refused_edit_never_leaves_the_jobs_unscheduled(
+        self, logged_in, run_cloud, tmp_path, status
+    ):
+        """A failed edit keeps the old schedule. Only an API without the route
+        gets the delete and create it understands."""
+        root = self._repo(tmp_path)
+        old = _schedule_payload("old", "0 0 6 * * *", job_names=[])
+        old["job_ids"] = ["job-refresh"]
+        self._seed(logged_in, schedules=[old])
+        path = f"/orgs/{logged_in.org}/schedules"
+        logged_in.fail("PUT", f"{path}/sched-1", status, "refused")
+
+        result = run_cloud("sync", str(root))
+        no_route = status in (403, 405)
+        assert (result.exit_code == 0) == no_route, result.output
+        assert len(logged_in.requests_for("DELETE", f"{path}/sched-1")) == no_route
+        assert len(logged_in.requests_for("POST", path)) == no_route
+
+    def test_two_schedules_merged_onto_one_cron_become_one(
+        self, logged_in, run_cloud, tmp_path
+    ):
+        """The one already on the cron is edited and takes over the other, in
+        one request."""
+        root = self._repo(tmp_path)
+        rows = []
+        for i, (cron, job) in enumerate(
+            [("0 0 5 * * *", "job-refresh"), ("0 0 6 * * *", "job-publish")], 1
+        ):
+            row = _schedule_payload(f"s{i}", cron, job_names=[])
+            rows.append(row | {"id": f"sched-{i}", "job_ids": [job]})
+        self._seed(logged_in, schedules=rows)
+
+        result = run_cloud("sync", str(root))
+        assert result.exit_code == 0, result.output
+        path = f"/orgs/{logged_in.org}/schedules"
+        body = logged_in.body_for("PUT", f"{path}/sched-2")
+        assert body["replaces"] == ["sched-1"]
+        assert set(body["job_ids"]) == {"job-refresh", "job-publish"}
+        assert not logged_in.requests_for("PUT", f"{path}/sched-1")
+
+    def test_pruning_a_job_edits_the_schedule_it_was_on(
         self, logged_in, run_cloud, tmp_path
     ):
         """The old schedule still binds the job being pruned. Read as somebody
-        else's, it stayed beside its replacement and every other job fired
+        else's, it stayed beside a second one and every other job fired
         twice."""
         root = self._repo(tmp_path)
         self._seed(logged_in)
@@ -5429,10 +5475,9 @@ schedule = "0 0 7 * * *"
         result = run_cloud("sync", str(root), "--prune")
         assert result.exit_code == 0, result.output
         path = f"/orgs/{logged_in.org}/schedules"
-        assert logged_in.requests_for("DELETE", f"{path}/sched-1")
         assert logged_in.requests_for("DELETE", f"/orgs/{logged_in.org}/jobs/job-gone")
-        posted = logged_in.body_for("POST", path)
-        assert set(posted["job_ids"]) == {"job-refresh", "job-publish"}
+        body = logged_in.body_for("PUT", f"{path}/sched-1")
+        assert set(body["job_ids"]) == {"job-refresh", "job-publish"}
 
     @pytest.mark.parametrize("parameters", [None, {"day": "{{ run_date }}"}])
     def test_an_exact_duplicate_schedule_is_removed(
@@ -5487,49 +5532,58 @@ schedule = "0 0 7 * * *"
         self._seed(api, schedules=[shared])
         return root
 
-    def test_a_schedule_split_across_two_crons_is_deleted_once(
+    def test_a_schedule_split_across_two_crons_is_edited_once(
         self, logged_in, run_cloud, tmp_path
     ):
-        """Superseded for both groups, so each used to delete it, and the
-        second delete's 404 ended the sync with schedules still unmade."""
+        """It belongs to both groups: one edits it, the other makes its own."""
         root = self._split_schedule(logged_in, tmp_path)
         result = run_cloud("sync", str(root))
         assert result.exit_code == 0, result.output
         path = f"/orgs/{logged_in.org}/schedules"
-        assert len(logged_in.requests_for("DELETE", f"{path}/sched-1")) == 1
-        assert len(logged_in.requests_for("POST", path)) == 2
+        bodies = [
+            *logged_in.requests_for("PUT", f"{path}/sched-1"),
+            *logged_in.requests_for("POST", path),
+        ]
+        assert len(bodies) == 2
+        assert {b["cron_expr"] for b in bodies} == {"0 0 6 * * *", "0 0 7 * * *"}
+        assert sorted(b["job_ids"] for b in bodies) == [
+            ["job-publish"],
+            ["job-refresh"],
+        ]
+        assert not logged_in.requests_for("DELETE", f"{path}/sched-1")
 
-    @pytest.mark.parametrize("delete_fails", [False, True])
-    def test_no_replacement_is_created_before_the_old_schedule_is_gone(
-        self, logged_in, run_cloud, tmp_path, monkeypatch, delete_fails
+    @pytest.mark.parametrize("edit_fails", [False, True])
+    def test_no_schedule_is_created_beside_one_still_being_edited(
+        self, logged_in, run_cloud, tmp_path, monkeypatch, edit_fails
     ):
-        """Both groups wait for the one delete: a replacement created beside a
-        live old row fires its jobs twice."""
+        """The other group waits for the edit: until it lands, the live row
+        still fires that group's job too."""
         root = self._split_schedule(logged_in, tmp_path)
         path = f"/orgs/{logged_in.org}/schedules"
         posted = threading.Event()
-        posted_during_delete: list[bool] = []
-        real_delete, real_post = CloudClient.delete, CloudClient.post_one
+        posted_during_edit: list[bool] = []
+        real_put, real_post = CloudClient.put, CloudClient.post_one
 
-        def slow_delete(client, target):
-            # Long enough for the other group to post, if it would.
-            posted_during_delete.append(posted.wait(0.5))
-            if delete_fails:
-                raise CloudError("delete failed")
-            return real_delete(client, target)
+        def slow_put(client, target, *args, **kwargs):
+            if target.startswith(path):
+                # Long enough for the other group to post, if it would.
+                posted_during_edit.append(posted.wait(0.5))
+                if edit_fails:
+                    raise CloudError("edit failed")
+            return real_put(client, target, *args, **kwargs)
 
         def post_one(client, target, *args, **kwargs):
             if target == path:
                 posted.set()
             return real_post(client, target, *args, **kwargs)
 
-        monkeypatch.setattr(CloudClient, "delete", slow_delete)
+        monkeypatch.setattr(CloudClient, "put", slow_put)
         monkeypatch.setattr(CloudClient, "post_one", post_one)
 
         result = run_cloud("sync", str(root))
-        assert posted_during_delete == [False]
-        assert (result.exit_code != 0) == delete_fails, result.output
-        expected = 0 if delete_fails else 2
+        assert posted_during_edit == [False]
+        assert (result.exit_code != 0) == edit_fails, result.output
+        expected = 0 if edit_fails else 1
         assert len(logged_in.requests_for("POST", path)) == expected
 
     def test_another_groups_schedule_is_left_alone(
