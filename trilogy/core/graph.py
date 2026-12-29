@@ -353,9 +353,7 @@ class _GraphBase:
     def in_edges(self, node: str | None = None) -> list[tuple[str, str]]:
         if node is None:
             return self._ordered_edges()
-        if node not in self:
-            _raise_missing(node)
-        return [(pred, node) for pred in self._core.predecessors(node)]
+        return [(pred, node) for pred in self.predecessors(node)]
 
     def remove_edge(self, u: str, v: str) -> None:
         if not self._core.has_edge(u, v):
@@ -432,20 +430,20 @@ class _GraphBase:
         )
         self._invalidate_structure_cache()
 
-    def neighbors(self, node: str) -> Iterator[str]:
-        if node not in self:
+    def _known(self, node: str, related: list[str]) -> list[str]:
+        """`related`, which is also empty for a node the graph lacks."""
+        if not related and node not in self:
             _raise_missing(node)
-        return iter(self._core.neighbors(node))
+        return related
+
+    def neighbors(self, node: str) -> Iterator[str]:
+        return iter(self._known(node, self._core.neighbors(node)))
 
     def successors(self, node: str) -> Iterator[str]:
-        if node not in self:
-            _raise_missing(node)
-        return iter(self._core.successors(node))
+        return iter(self._known(node, self._core.successors(node)))
 
     def predecessors(self, node: str) -> Iterator[str]:
-        if node not in self:
-            _raise_missing(node)
-        return iter(self._core.predecessors(node))
+        return iter(self._known(node, self._core.predecessors(node)))
 
     def in_degree(self, node: str) -> int:
         if node not in self:
