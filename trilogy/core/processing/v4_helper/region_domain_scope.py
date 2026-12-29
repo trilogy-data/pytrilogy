@@ -29,6 +29,7 @@ from .region_reads import (
     inline_arguments_taking_a_value,
     keyless,
     nameable,
+    reads_fed_gate,
     restated_over_region,
 )
 
@@ -344,11 +345,14 @@ def _undelivered_filters(
     gated = (
         not padding_values
         and _tests_absence(condition_arg_addresses, region, keyspace)
-        and any(
-            fed_gate(address, region, keyspace, environment)
-            for address in (
-                *condition_arg_addresses,
-                *(c.address for c in mandatory_list),
+        and (
+            any(
+                fed_gate(address, region, keyspace, environment)
+                for address in condition_arg_addresses
+            )
+            or any(
+                reads_fed_gate(output, region, keyspace, environment)
+                for output in mandatory_list
             )
         )
     )

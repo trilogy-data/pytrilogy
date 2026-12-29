@@ -11,7 +11,7 @@ from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunc
 from trilogy.core.models.keyspace import Keyspace, Region
 
 from .extent_ownership import null_on_padding
-from .projection import decided_at_output_grain
+from .projection import decided_at_output_grain, iter_row_lineage
 
 
 def inline_arguments_taking_a_value(
@@ -153,6 +153,20 @@ def fed_gate(
     customers, the ones with no order included)."""
     return keyless(address, keyspace) and aggregates_over_region(
         (address,), region, keyspace, environment
+    )
+
+
+def reads_fed_gate(
+    concept: BuildConcept,
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """`concept` is a `fed_gate` or is computed from one (`count(city) by * +
+    pop`, which has keys of its own)."""
+    return any(
+        fed_gate(c.address, region, keyspace, environment)
+        for c in iter_row_lineage(concept)
     )
 
 
