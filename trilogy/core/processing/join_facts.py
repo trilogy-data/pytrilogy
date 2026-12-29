@@ -232,19 +232,34 @@ class JoinFacts:
         rows on a span the plan pairs it on with no side holds the padded
         rows of a stitch other sides make on that span, and a padded row a
         later join mints pairs back with nothing. The sides the plan pairs
-        on such a span are that stitch."""
+        on such a span are that stitch. So does a lookup keyed by something
+        the region's rows carry (a total by region beside the cities), or the
+        rows the holder adds meet no value of it."""
         holders = _key_holders(self.pair_keys)
         out: dict[str, frozenset[str]] = {}
         for node, side in self.sides.items():
             own = frozenset().union(
                 *(keys for pair, keys in self.pair_keys.items() if node in pair)
             )
-            after = frozenset().union(
-                *(holders.get(span, set()) for span in side.held_spans - own)
-            )
+            spans = side.held_spans - own
+            if side.grain and side.grain <= own and not side.held_spans:
+                spans |= self._spans_beside(node)
+            after = frozenset().union(*(holders.get(span, set()) for span in spans))
             if after - {node}:
                 out[node] = after - {node}
         return out
+
+    def _spans_beside(self, node: str) -> frozenset[str]:
+        """The spans the region holders the plan pairs `node` with hold
+        beside its keys."""
+        return frozenset().union(
+            *(
+                self.side(holder).held_spans - keys
+                for pair, keys in self.pair_keys.items()
+                if node in pair and keys
+                for holder in pair - {node}
+            )
+        )
 
     @cached_property
     def transits(self) -> Mapping[frozenset[str], frozenset[str]]:

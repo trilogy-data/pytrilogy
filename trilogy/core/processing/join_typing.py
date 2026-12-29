@@ -140,9 +140,15 @@ def _region_contract_join(
 
 
 def _bound_alike(left: SideFacts, right: SideFacts, key: str) -> bool:
-    """Both sides bind `key` through the same leaf `~` columns."""
+    """Both sides bind `key` through the same leaf `~` columns, neither alone
+    holding a region's rows: the cities of no tree stand in regions the trees'
+    cities do not."""
     bound = left.span_bindings.get(key)
-    return bool(bound) and bound == right.span_bindings.get(key)
+    return (
+        bool(bound)
+        and bound == right.span_bindings.get(key)
+        and left.held_spans == right.held_spans
+    )
 
 
 def _unextended_join(
@@ -264,8 +270,9 @@ def _nullable_join(
     (get_modifiers) pairs the NULL groups, and a nullable side with no
     null-safe partner keeps the join preserving toward it."""
     left_facts, right_facts = facts.side(left), facts.side(right)
-    if _gate_passes_padding(left_facts, right_facts, facts.applied):
-        return JoinType.INNER
+    left_ungated = _gate_passes_padding(left_facts, right_facts, facts.applied)
+    if left_ungated is not None:
+        return _gated_join(keys, facts, left_facts, right_facts, left_ungated)
     # a NULL key on one side is a row the other side's own filters rejected
     left_is_nullable = bool(
         keys & left_facts.nullables - _rejected_nulls(right_facts, left_facts)
@@ -284,6 +291,24 @@ def _nullable_join(
     unfiltered = _unfiltered_copy(left_facts, right_facts, facts.applied)
     if unfiltered is not None:
         return _preserving(unfiltered)
+    return JoinType.INNER
+
+
+def _gated_join(
+    keys: set[str],
+    facts: JoinFacts,
+    left_facts: SideFacts,
+    right_facts: SideFacts,
+    left_ungated: bool,
+) -> JoinType:
+    """INNER, dropping the rows the gate rejected, unless the gated side holds
+    a value NULL group the rows beside it have none of (a tree of no city
+    beside the cities): its own rows passed the gate."""
+    rows, gated = (
+        (left_facts, right_facts) if left_ungated else (right_facts, left_facts)
+    )
+    if keys & gated.value_nullables - rows.value_nullables and not facts.authored(keys):
+        return _preserving(not left_ungated)
     return JoinType.INNER
 
 
@@ -483,12 +508,15 @@ def _gated_pair(
 
 def _gate_passes_padding(
     left: SideFacts, right: SideFacts, applied: Sequence[BoolExpr]
-) -> bool:
+) -> bool | None:
     """A gated pair (`_gated_pair`) one of whose filters holds on its padding
-    (`sum(x) by k is null`): a row the gated side lacks failed the gate, and
-    preserved it would pass it (`NullReject.gated_side_padding_passes_gate`)."""
+    (`sum(x) by k is null`): whether the left is the ungated side. A row the
+    gated side lacks failed the gate, and preserved it would pass it
+    (`NullReject.gated_side_padding_passes_gate`)."""
     pair = _gated_pair(left, right, applied)
-    return pair is not None and any(map(_passes_on_padding, pair[1]))
+    if pair is None or not any(map(_passes_on_padding, pair[1])):
+        return None
+    return pair[0]
 
 
 def _unfiltered_copy(

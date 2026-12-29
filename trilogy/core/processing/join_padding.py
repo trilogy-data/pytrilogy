@@ -603,6 +603,21 @@ def _padding_guard(
     return tuple(clauses)
 
 
+def _names_facts(side: SideFacts, key: str) -> bool:
+    """`side`'s NULL `key` is a row of its own, a value NULL or a guest's (a
+    tree of no city), not padding for a member no row names (a customer of no
+    order), which no total has a group of."""
+    return key in side.value_nullables | side.guest_padded
+
+
+def _holds_null_group(side: SideFacts, other: SideFacts, key: str) -> bool:
+    """`side` has the rows of `other`'s NULL group on `key`: a value NULL of
+    both, or one region's padding (`_pads_beside`)."""
+    return key in side.value_nullables & other.value_nullables or _pads_beside(
+        other, key, side.span_padding.get(key, frozenset())
+    )
+
+
 def _coalesced_padding_clauses(
     right: str,
     pairs: list[ConceptPair],
@@ -611,9 +626,9 @@ def _coalesced_padding_clauses(
 ) -> list[tuple[GuardTerm, ...]]:
     """A key the join compares null-safely off several lefts (a FULL key,
     coalesced) pairs every left's NULL so: one whose NULLs are only padding
-    (`addresses LEFT customers`) beside one whose NULL group is a value would
-    pair its padded rows with the right's value NULL group. Each such left's
-    rows pair only where it holds the key, or has no row."""
+    (`addresses LEFT customers`) beside one that has the right's NULL group
+    (`_holds_null_group`) would pair its padded rows with that group. Each
+    such left's rows pair only where it holds the key, or has no row."""
     facts = merge.facts
     other = facts.side(right)
     groups: dict[str, list[ConceptPair]] = defaultdict(list)
@@ -622,7 +637,7 @@ def _coalesced_padding_clauses(
     out: list[tuple[GuardTerm, ...]] = []
     for group in groups.values():
         key = merge.canon_node(group[0].right.address)
-        if key not in other.value_nullables or not any(p.is_nullable for p in group):
+        if not any(p.is_nullable for p in group):
             continue
         sides = {
             datasource_node(p.node.identifier): (
@@ -631,17 +646,19 @@ def _coalesced_padding_clauses(
             )
             for p in group
         }
-        if not any(key in side.value_nullables for _, side in sides.values()):
+        if not any(_holds_null_group(side, other, key) for _, side in sides.values()):
             continue
         for node, (pair, side) in sides.items():
             spans = side.span_padding.get(key, frozenset())
-            if not spans or key in side.value_nullables:
-                continue
-            if _pads_beside(other, key, spans):
+            if (
+                not spans
+                or key in side.value_nullables
+                or _pads_beside(other, key, spans)
+            ):
                 continue
             clause: tuple[GuardTerm, ...] = (GuardTerm(pair.left, pair.node, True),)
             if any(node not in present for present in presence):
-                absent = _row_witness(pair.node, [])
+                absent = _row_witness(pair.node, []) or _presence_marker(pair.node)
                 if absent is None:
                     continue
                 clause += (GuardTerm(absent, pair.node, False),)
@@ -697,12 +714,35 @@ def _pairs_solid_padding(
     """`_pairs_region_padding` with the sides swapped: `left` holds a region
     and no NULL `key` of its own, and an earlier join padded it on a solid row
     with no member there (a tree of no city). A group over the same region's
-    rows beside the solid ones holds that row in its NULL group."""
+    rows beside the solid ones, or over solid rows NULL on `key` for want of
+    that member, holds that row in its NULL group."""
     return (
         outer_padded
-        and bool(left.held_spans & right.held_spans)
+        and bool(
+            left.held_spans
+            & (right.held_spans | right.span_padding.get(key, frozenset()))
+        )
         and key not in left.nullables
         and key in right.nullables & right.grain
+    )
+
+
+def _pairs_implied_padding(
+    outer_padded: bool,
+    left: SideFacts,
+    right: SideFacts,
+    key: str,
+    keys: Collection[str],
+) -> bool:
+    """The join's other keys hold `left`'s grain, which determines `key`, and
+    an earlier join padded it: they name the row, and the right's NULL there
+    is the value `left` lacks (the population of a tree's absent city)."""
+    return (
+        outer_padded
+        and bool(left.grain)
+        and left.grain <= set(keys) - {key}
+        and key in left.determined - left.nullables
+        and key in right.nullables
     )
 
 
@@ -750,6 +790,7 @@ def _pair_modifiers(
     if (
         _pairs_region_padding(padded_for, right_facts, key)
         or _pairs_solid_padding(outer_padded, left_facts, right_facts, key)
+        or _pairs_implied_padding(outer_padded, left_facts, right_facts, key, keys)
         or _padded_alike(left_facts, right_facts, key, keys, facts.absent_beside)
         or _pairs_relation_padding(merge, left, key, outer_padded, right_facts)
     ):
@@ -771,6 +812,11 @@ def _pair_modifiers(
                 for other in keys - {key}
             ),
             applied=facts.applied,
+            keys={
+                merge.concepts[(right, k)].address
+                for k in keys
+                if _names_facts(left_facts, k) and _names_facts(right_facts, k)
+            },
         )
         + partial
     )

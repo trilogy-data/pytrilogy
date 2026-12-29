@@ -58,6 +58,19 @@ def _grain_within_a_span(bucket: GroupBucket, buckets: dict[str, GroupBucket]) -
     )
 
 
+def _keeps_groups_whole(
+    bucket: GroupBucket, row_inputs: set[str], scope: _PlacementScope
+) -> bool:
+    """Each group of `bucket`, keyed within a span, reads one value of every
+    aggregate in `row_inputs`: a total by region does of a count by region,
+    not of a count by its cities."""
+    return _grain_within_a_span(bucket, scope.buckets) and build_fd_determines_all(
+        scope.environment,
+        bucket.grain_components,
+        frozenset().union(*(scope.keyspace.keys_of(a) for a in row_inputs)),
+    )
+
+
 def _lineage_closure(addresses: set[str], environment: BuildEnvironment) -> set[str]:
     """`addresses` and every concept their lineage reads, transitively."""
     seen: set[str] = set()
@@ -245,7 +258,8 @@ def _region_domain_placement(
     # member's rows there, and the domain pads the member back
     # (`count(sale_id) by item_sk`): that pair unites at FINAL. A
     # host grouped by something else (`count(customer_id) by
-    # status`) still takes it on its input rows, member by member.
+    # status`, or by a region of the members tested) still takes it on its
+    # input rows, member by member.
     # So does a ROLLUP pass keyed by the span: nothing pads a
     # member back above it, and FINAL would test its subtotal rows.
     hosts = _region_domain_grouping_hosts(
@@ -279,7 +293,7 @@ def _region_domain_placement(
             h
             for h in hosts
             if buckets[h].nulls_grouping_keys
-            or not _grain_within_a_span(buckets[h], buckets)
+            or not _keeps_groups_whole(buckets[h], row_inputs, scope)
         )
     hosts += _totals_past_hosts(row_inputs, hosts, candidates, scope)
     return ConditionPlacement(

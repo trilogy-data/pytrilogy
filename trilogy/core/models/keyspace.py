@@ -174,7 +174,7 @@ class Keyspace:
             if self._output_within(self.span_reach.get(span, frozenset()))
         }
         for region in self.live_regions:
-            if self._output_within(region.reach):
+            if self.carries_output(region):
                 demanded |= region.spans
         return frozenset(demanded)
 

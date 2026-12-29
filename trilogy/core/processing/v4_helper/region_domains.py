@@ -43,15 +43,20 @@ def undemanded_spans(
     coalescing = environment.domain_graph.coalescing_relation_members()
     # a rowset body's region this plan reads nothing of is padded below the
     # boundary; the boundary plans its body without it (`rowset.owned_spans`)
-    out: set[str] = set(keyspace.unread_spans)
+    demanded: set[str] = set()
+    undemanded: set[str] = set()
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(
+        if _region_is_demanded(
             region, keyspace, concept_attrs, environment, totals=True
         ):
-            out |= region.spans
-    return frozenset(out)
+            demanded |= region.spans
+        else:
+            undemanded |= region.spans
+    # `city` keeps apart the cities of no tree and the regions of no city: a
+    # statement asking for either extends it
+    return keyspace.unread_spans | (undemanded - demanded)
 
 
 def _gated_out(
