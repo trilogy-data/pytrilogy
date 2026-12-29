@@ -149,14 +149,31 @@ def test_a_consumer_join_on_a_key_read_off_one_side_narrows_the_merge():
     reads off the aircraft alone (the flights bind it `~`): the aircraft
     lookup above joins on it, so a padded row reaches nothing."""
     executor = _keyed()
+    query = "select airport_name, aircraft_id, model_code, count(id) as n;"
+    planned = [t for _, t in _planned(executor, query)]
+    assert planned == [
+        JoinType.LEFT_OUTER,
+        JoinType.INNER,
+        JoinType.INNER,
+        JoinType.LEFT_OUTER,
+    ]
+    assert _rows(executor, query) == [
+        ("airport0", 0, "M0", 2),
+        ("airport0", 1, "M1", 1),
+        ("airport0", 2, "M2", 1),
+        (None, 3, "M1", 0),
+    ]
+
+
+def test_an_airport_no_flight_reaches_keeps_its_row():
+    executor = _keyed()
     query = "select tail_num, airport_name, count(id) as n;"
-    planned = _planned(executor, query)
-    assert JoinType.LEFT_OUTER not in [t for _, t in planned[1:]], planned
     assert _rows(executor, query) == [
         ("N0", "airport0", 2),
         ("N1", "airport0", 1),
         ("N2", "airport0", 1),
         ("N3", None, 0),
+        (None, "airport1", 0),
     ]
 
 
@@ -428,13 +445,13 @@ def test_a_reader_keeps_its_planned_join_over_a_narrowed_side():
     returns the rows it did: the narrowing dropped only rows it rejects."""
     executor = Dialects.DUCK_DB.default_executor()
     executor.parse_text(PAIRED)
-    query = "select carrier_name, airport_name, count(id) as n, max(seats) as mx;"
+    select = "select carrier_name, airport_name, count(id) as n, max(seats) as mx;"
+    flown = [("carrier0", "airport0", 2, 9), ("carrier1", "airport0", 2, 9)]
+    query = f"where id is not null {select}"
     planned = [t for _, t in _planned(executor, query)]
     assert set(planned) == {JoinType.INNER}, planned
-    assert _rows(executor, query) == [
-        ("carrier0", "airport0", 2, 9),
-        ("carrier1", "airport0", 2, 9),
-    ]
+    assert _rows(executor, query) == flown
+    assert _rows(executor, select) == [*flown, (None, "airport1", 0, None)]
 
 
 def test_a_grouped_filter_reads_its_parents_aggregate_per_row():

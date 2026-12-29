@@ -66,6 +66,10 @@ def _projection_root_concepts(
     addresses: set[str] = set()
     for concept in concepts:
         addresses.add(concept.address)
+        # a span this group does not extend is the fact's own column
+        # (`flight.code`): its dimension's key would only join the dimension
+        if concept.address in environment.span_scope.declined:
+            continue
         grain_components = _grain_components(concept)
         addresses.update(grain_components)
         # A property's keys identify the row it belongs to (address.city ->

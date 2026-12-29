@@ -166,8 +166,12 @@ reads it as theirs. That holds for a span no group owns too, where every
 branch otherwise pads its own copy. An aggregate is not included: its row on
 the region (a count of 0) is the region's own. An extent-free reader's other
 inherited padding is absence its merge sheds, and a solid slice there loses
-rows. What leaves the slice is the `~` each such region's witnesses bind on
-its keys (`Region.witness_spans`, and nothing else): the region is read off
+rows. What leaves the slice is the `~` that pads those regions
+(`_absent_padding_spans`): the spans keeping each apart (`tail` as well as
+`model`: an aircraft no flight reaches pads the grouping as its model does),
+less those of a region the group has a value on (`group(seats) by tail` keeps
+the unflown tail), and the `~` each region's witnesses bind on its keys
+(`Region.witness_spans`): the region is read off
 the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
 parent may join through another (`aircraft_by_tail` binding it `~`) and pad
 the same rows. Where every binding of a key is `~` (the model table and the

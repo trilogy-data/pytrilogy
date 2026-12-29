@@ -167,7 +167,7 @@ def _region_own_reach(
             for s in spans
             if canonical.get(s, s) in full
             or s in reads.coalesced
-            or _spells_present_keys(s, full, reads.keys_by_address)
+            or _spells_present_keys(s, full, reads)
         ),
     )
 
@@ -221,12 +221,14 @@ def _extension_region(
 
 
 def _spells_present_keys(
-    span: str, present: frozenset[str], keys_by_address: dict[str, frozenset[str]]
+    span: str, present: frozenset[str], reads: _RegionReads
 ) -> bool:
-    """A span spelled by a unique property of keys present on the row
-    (`tail_num` of `aircraft_id`) is the row's own, as a present key is."""
-    keys = keys_by_address.get(span, frozenset())
-    return bool(keys) and keys <= present
+    """A span spelled by a property of keys present on the row (`tail_num` of
+    `aircraft_id`) is the row's own, as a present key is, whether or not the
+    statement names it."""
+    facts = reads.facts
+    keys = _entity_keys(span, reads.declared, facts.identifying, reads.environment)
+    return bool(keys) and {facts.canonical.get(k, k) for k in keys} <= present
 
 
 def _absent_grouping(

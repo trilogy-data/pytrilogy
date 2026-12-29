@@ -36,7 +36,7 @@ class _SourceFacts:
     # every address a row has a value for by keyed lookup, with its cause
     # (`_carried`); stamped once every source of the model is known
     carried: Carried = field(default_factory=dict)
-    # the grain with a grain key spelled by a unique property of it the source
+    # the grain with a grain key spelled by a property of it the source
     # binds (`tail_num` for `aircraft_id`): a lookup enters the rows by either
     alternates: tuple[frozenset[str], ...] = ()
 
@@ -94,7 +94,7 @@ class ModelFacts:
         """Addresses a keyed lookup arrives at from `keys` together: a
         composite-key dimension (`grain (name, variant)`) is entered only
         with its whole grain, so no span alone reaches its properties. Each
-        key is a span, the `~` its own lookup carries: one spelled by a unique
+        key is a span, the `~` its own lookup carries: one spelled by a
         property enters the source whose grain it spells (`tail_num` reaches
         the aircraft sourced at `aircraft_id`, `_entry`)."""
         cached = self.reach.get(keys)
@@ -164,23 +164,29 @@ def _source_facts(
         grain=grain,
         grain_is_partial=any(bound.get(g) for g in grain),
         bound=bound,
-        alternates=_unique_alternates(ds, canonical, grain, bound),
+        alternates=_property_alternates(ds, canonical, grain, bound),
     )
 
 
-def _unique_alternates(
+def _property_alternates(
     ds: BuildDatasource,
     canonical: dict[str, str],
     grain: frozenset[str],
     bound: Carried,
 ) -> tuple[frozenset[str], ...]:
-    """`grain` with one key swapped for a unique property of it `ds` binds
-    whole: a row holding the property identifies the source's row."""
+    """`grain` with one key swapped for a property of it `ds` binds whole: a
+    row holding the property joins the source's row by it. One not declared
+    unique (`airport_id.code`) joins the same way, so its `~` keeps the
+    airports no flight names apart all the same."""
     out: list[frozenset[str]] = []
     for column in ds.columns:
         concept = column.concept
         key = canonical.get(concept.address, concept.address)
-        if concept.purpose != Purpose.UNIQUE_PROPERTY or key in grain or bound[key]:
+        if (
+            concept.purpose not in (Purpose.UNIQUE_PROPERTY, Purpose.PROPERTY)
+            or key in grain
+            or bound[key]
+        ):
             continue
         owners = {canonical.get(k, k) for k in concept.keys or ()}
         if len(owners) == 1 and owners <= grain:
@@ -257,7 +263,7 @@ def _carried(
 
 def _entry(source: _SourceFacts, carried: Carried) -> frozenset[str] | None:
     """The identity of `source` a row carrying `carried` looks it up by, with
-    the fewest `~` on its path. A unique property enters only where the row
+    the fewest `~` on its path. A property enters only where the row
     holds it `~`, or where the source binds a key `~`: held whole and binding
     every key whole, it keeps none of the source's rows out and carries no
     `~` on, so entering would only re-key regions no extension row needs.
