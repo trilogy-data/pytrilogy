@@ -220,6 +220,33 @@ counts it, and no other reader of either. Two rules keep a region's rows single:
   no such key is. A WHERE aggregate by one of those keys has a value for the
   facts only, so no host is minted there (`_Stream.tested_apart`).
 
+## No row the WHERE never met
+
+`region_coverage` holds one rule for every way an atom is placed: FINAL reads a
+region's rows from groups past the atom, or tests the atom itself. It follows
+the rows from each domain along the graph's row edges and stops at the atom's
+hosts; a group reached and feeding FINAL holds untested rows. What FINAL needs
+of it that no tested reader of it holds decides:
+
+- nothing: the edge to FINAL goes;
+- a value the tested readers' columns fix (`state` of a tested `user_id`): the
+  group stays, as a lookup;
+- anything else: FINAL is a host of the atom too (`with_final_hosts`).
+
+A host may read the domain's rows itself, through the value it tests (`up_name`
+of every customer, for `up_name in <set>`). An atom no NULL passes then keeps no
+row beside those, so the domain's own edges to the host's readers carry nothing
+new and are dropped (`_edges_past_hosts`).
+
+`with_final_hosts` answers during placement, so the passes after it read the
+hosts as they are. `read_tested_rows` asks the same question of the finished
+placements, drops the edges, and raises on a gap left open. The FINAL's cover,
+its bridges and its region contributors are then elected from the groups with an
+edge to it: a dropped group cannot come back as a side of a join.
+
+The rule keeps unfiltered rows out. It does not say that every row the WHERE
+keeps is there: that is the job of the shared rows above.
+
 ## Identity
 
 Extent routing is not part of a source's identity. A scan routed to pad and

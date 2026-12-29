@@ -55,6 +55,7 @@ from .placement_base import (
 from .placement_exposing import _uncovered_exposing_output_contributor
 from .placement_scope import _placement_scope
 from .projection import decided_at_output_grain, iter_row_lineage, literal_producible
+from .region_coverage import with_final_hosts
 from .staged_where import (
     CROSS_ROW_DERIVATIONS,
     concept_is_cross_row,
@@ -347,6 +348,14 @@ def _clause_placements(
     clause_start = len(placements)
     for atom in decompose_condition(clause.conditional):
         placements.extend(_place_atom(atom, scope))
+    placements[:] = with_final_hosts(
+        scope.group_graph,
+        scope.group_edges,
+        scope.buckets,
+        placements,
+        frozenset(c.address for c in scope.mandatory_list),
+        scope.environment,
+    )
     placements.extend(_uncovered_grouping_placements(placements[clause_start:], scope))
     placements[clause_start:] = _drop_covered_final_reapplies(
         placements[clause_start:], scope

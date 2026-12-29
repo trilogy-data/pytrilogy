@@ -227,9 +227,9 @@ def host_region_rows(
         *((p, EdgeKind.CONSTRAINT) for p in feeds.gates),
     ):
         add_edge(group_graph, group_edges, parent, host, kind)
-        for aggregate in stream.aggregates:
-            if group_graph.has_edge(parent, aggregate):
-                remove_edge(group_graph, group_edges, parent, aggregate)
+        for reader in (*stream.aggregates, FINAL_NODE_ID):
+            if group_graph.has_edge(parent, reader):
+                remove_edge(group_graph, group_edges, parent, reader)
     for aggregate in stream.aggregates:
         add_edge(group_graph, group_edges, host, aggregate, EdgeKind.LINEAGE)
     add_edge(group_graph, group_edges, host, FINAL_NODE_ID, EdgeKind.MERGE)

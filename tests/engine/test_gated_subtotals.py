@@ -369,3 +369,48 @@ def test_totals_share_the_passing_rows(
     where: str, select: str, expected: list[tuple]
 ) -> None:
     assert _rows(SPARSE_TREES, f"where {where} select {select};") == expected
+
+
+# Only cities 3 to 5 (region 6) and 1 and 2 (region 7) stand in a region, and no
+# tree stands in a city: regions 5 and 8 have no `pop` to test.
+UNPLANTED_TREES = (
+    TREES.replace("(7,70),(8,80),(9,90)", "(5,71),(6,80),(7,80),(8,71)")
+    .replace(
+        "(1,10,7),(2,1,7),(3,20,8),(4,6,null),(5,1,7),(6,1,null)",
+        "(1,16,7),(2,2,7),(3,1,6),(4,1,6),(5,2,6)",
+    )
+    .replace(
+        "(1,200,1),(2,5,1),(3,300,2),(4,7,null)",
+        "(1,1,null),(2,1,null),(3,300,null)",
+    )
+)
+
+
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        (
+            (
+                "where count(tree) by pop < 3 select region, max(x) as big, "
+                "count(tree) by pop as beside, count(tree) by region as n;"
+            ),
+            [(6, None, 0, 0), (7, None, 0, 0)],
+        ),
+        (
+            (
+                "where sum(x) by city > 6 or pop > 15 select region, sum(x) as total, "
+                "count(tree) by climate as n;"
+            ),
+            [(7, None, 0), (None, 302, 3)],
+        ),
+        (
+            (
+                "where sum(x) by city > 6 or pop > 15 select city, count(tree) as n, "
+                "sum(x) by region as total;"
+            ),
+            [(1, 0, None), (None, 3, 302)],
+        ),
+    ],
+)
+def test_no_region_the_where_never_met(query: str, expected: list[tuple]) -> None:
+    assert _rows(UNPLANTED_TREES, query) == expected

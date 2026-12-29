@@ -786,14 +786,17 @@ def _elect_final_cover(
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
 ) -> _FinalCover:
-    """Elect the FINAL's contributors from `groups`, off what each renders."""
+    """Elect the FINAL's contributors off what each of `groups` renders. Only a
+    group with an edge to FINAL is one: placement drops the edge of a group
+    holding rows the WHERE never tested (`region_coverage`)."""
+    feeding = [gid for gid in groups if group_graph.has_edge(gid, FINAL_NODE_ID)]
     cover = _FinalCover(
         list(groups),
         elect_cover(
             group_graph,
             group_edges,
             attrs,
-            groups,
+            feeding,
             mandatory_list,
             environment,
             attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership(),
@@ -805,7 +808,7 @@ def _elect_final_cover(
     if not cover.per_group:
         return cover
     _add_partial_completion_contributors(
-        groups, cover.per_group, attrs, rendered, environment, group_graph
+        feeding, cover.per_group, attrs, rendered, environment, group_graph
     )
     plan = _Plan(group_graph, group_edges, attrs)
     _fold_descendant_contributors(plan, cover, environment)
@@ -816,7 +819,7 @@ def _elect_final_cover(
     # last: the promotion above drops a contributor left with no concepts,
     # which is all a row-only domain ever has
     _add_region_domain_contributors(
-        group_graph, attrs, groups, cover.per_group, cover.projections, environment
+        group_graph, attrs, feeding, cover.per_group, cover.projections, environment
     )
     return cover
 
