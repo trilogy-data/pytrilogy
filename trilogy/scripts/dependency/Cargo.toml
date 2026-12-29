@@ -50,6 +50,7 @@ pathdiff = "0.2"
 # invalid export name, breaking wasm32-unknown-emscripten (Pyodide) builds.
 # 0.26 is what pydantic-core ships emscripten wheels with.
 pyo3 = { version = "0.26", optional = true }
+rustc-hash = "2.1.5"
 
 [features]
 default = []

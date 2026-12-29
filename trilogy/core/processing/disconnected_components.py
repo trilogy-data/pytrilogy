@@ -11,7 +11,6 @@ from trilogy.core.models.build.environment import BuildEnvironment, EnvCache
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.processing.discovery_utility import _anchor_nodes, _reads_through
-from trilogy.core.union_find import find
 
 if TYPE_CHECKING:
     from trilogy.core.graph_models import ReferenceGraph
@@ -282,47 +281,28 @@ def _detach_bridging_derivations(
     them through its own node. Its input edges are dropped, then restored only
     once its inputs sit in one component (a benign chain re-attaches layer by
     layer; a bridge stays loose, and the gate reads it by its anchors)."""
-    detached: dict[str, list[str]] = {}
-    severed: set[tuple[str, str]] = set()
-    for node, concept in g.concepts.items():
-        if not _reads_through(concept, bound) or node not in cg:
+    concepts = g.concepts
+    derivations: list[tuple[str, list[str], list[str]]] = []
+    for node, concept in concepts.items():
+        if not _reads_through(concept, bound):
             continue
+        skipped: list[str] = []
+        unrelated: list[str] = []
         # a membership's set side relates nothing: severed for good
-        if sets := _existence_addresses(concept):
-            severed.update(
-                (node, source)
-                for source in g.predecessors(node)
-                if source in g.concepts and g.concepts[source].address in sets
-            )
-        inputs = [
-            i
-            for i in _graph_inputs(g, node, grain_only)
-            if (node, i) not in severed
-            and (i, node) not in severed
-            and cg.has_edge(node, i)
-        ]
-        if inputs:
-            severed.update((node, i) for i in inputs)
-            detached[node] = inputs
-    cg.remove_edges_from(severed)
-    if not detached:
-        return
-    component: dict[str, int] = {}
-    for i, members in enumerate(gx.connected_components(cg)):
-        for member in members:
-            component[member] = i
-    parent = {i: i for i in set(component.values())}
-    restored = True
-    while detached and restored:
-        restored = False
-        for node, inputs in list(detached.items()):
-            roots = {find(parent, component[i]) for i in inputs if i in component}
-            if len(roots) != 1:
-                continue
-            parent[find(parent, component[node])] = roots.pop()
-            cg.add_edges_from([(node, i) for i in inputs])
-            del detached[node]
-            restored = True
+        sets = _existence_addresses(concept)
+        keys = grain_only.get(concept.address)
+        if sets or keys:
+            for source in g.predecessors(node):
+                read = concepts.get(source)
+                if read is None:
+                    continue
+                if read.address in sets:
+                    unrelated.append(source)
+                elif keys and read.address in keys:
+                    skipped.append(source)
+        derivations.append((node, skipped, unrelated))
+    readable = [node for node, c in concepts.items() if not _crossjoinable(c)]
+    cg.detach_derivations(g, derivations, readable, g.pseudonyms)
 
 
 def _component_map(
@@ -368,11 +348,7 @@ def _component_map(
             if concept.address in excluded_addresses and node in cg:
                 cg.remove_node(node)
 
-    comp_of: dict[str, int] = {}
-    for i, component in enumerate(gx.connected_components(cg)):
-        for node in component:
-            comp_of[node] = i
-    return comp_of, g
+    return gx.component_ids(cg), g
 
 
 def connectivity_map(
