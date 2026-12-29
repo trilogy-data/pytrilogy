@@ -6,6 +6,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
+from _preql_import_resolver import PyFdIndex
+
 from trilogy.core.enums import Derivation, Granularity, Purpose, WindowType
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.datasource import BuildDatasource
@@ -145,17 +147,13 @@ class _FDFacts:
     are read off the BuildConcepts once rather than per iteration
     (`equivalent_addresses` and the keys set both allocate per read)."""
 
-    # (address, grain components, keys) for concepts AND datasource columns.
-    # Deduplicated on the whole triple, never on address alone: a datasource
-    # column can carry a different grain than the environment's concept of the
-    # same address, and each spelling is its own FD.
-    rows: tuple[tuple[str, frozenset[str], frozenset[str]], ...]
-    # address -> its equivalents and the environment keys it adds (as the
-    # key's concept address or an equivalent: a key can differ from its
-    # concept's own address, and the closure carries both), filled lazily for
-    # addresses that are not environment keys (`concepts.get` resolves
-    # namespace-prefixed spellings)
-    named_with: dict[str, frozenset[str]]
+    # the rows, every address's other names and the padded keys. An address's
+    # names are its equivalents and the environment keys it adds (as the key's
+    # concept address or an equivalent: a key can differ from its concept's
+    # own address, and a closure carries both)
+    index: PyFdIndex
+    # every address `index` has the names of
+    named: set[str]
     # (determinants, include_empty_grain) -> closure. The closure is a pure
     # function of these facts, so memoizing it here needs no soundness argument
     # beyond the one `_FACTS_CACHE` already makes, and eviction rides on the
@@ -167,30 +165,23 @@ class _FDFacts:
     minimized: dict[frozenset[str], frozenset[str]]
     # address -> the row determinants of every datasource binding it
     bound_on: dict[str, frozenset[str]]
-    # address -> the rows whose grain or keys read it
-    row_triggers: dict[str, list[int]]
     # each member of a statement join's key a side's padding reaches
     padded_keys: dict[str, _PaddedKey]
     # rowset column -> the columns of its rowset that determine it
     # (`_rowset_rows`)
     lifted: dict[str, tuple[frozenset[str], ...]]
 
-    def names_for(
-        self, environment: BuildEnvironment, address: str
-    ) -> frozenset[str]:
-        # The environment is passed in rather than held: the table outlives the
-        # call (see `_FACTS_CACHE`), and a field here would pin every
-        # environment it was ever built for.
-        cached = self.named_with.get(address)
-        if cached is None:
-            concept = environment.concepts.get(address)
-            cached = (
-                frozenset(concept.equivalent_addresses)
-                if concept is not None
-                else frozenset()
-            )
-            self.named_with[address] = cached
-        return cached
+    def name(self, environment: BuildEnvironment, addresses: Iterable[str]) -> None:
+        """Name the `addresses` that are not environment keys: `concepts.get`
+        resolves namespace-prefixed spellings."""
+        # The environment is passed in rather than held: a field here would
+        # pin every environment the table was ever built for.
+        for address in addresses:
+            if address in self.named:
+                continue
+            self.named.add(address)
+            if concept := environment.concepts.get(address):
+                self.index.add_names(address, concept.equivalent_addresses)
 
 
 _FACTS_CACHE: EnvCache[_FDFacts] = EnvCache()
@@ -239,29 +230,23 @@ def _facts_of(
     by_address: dict[str, tuple[frozenset[str], ...]] = {}
     for address, determinants, _ in lifted:
         by_address[address] = (*by_address.get(address, ()), determinants)
-    concepts = environment.concepts
-    named_with = {key: concept.equivalent_addresses for key, concept in concepts.items()}
-    for key, concept in concepts.items():
-        for address in concept.equivalent_addresses:
-            if address not in named_with:
-                read = concepts.get(address)
-                named_with[address] = read.equivalent_addresses if read else set()
-            named_with[address].add(key)
-    row_triggers: dict[str, list[int]] = {}
-    for i, (_, grain, keys) in enumerate(rows):
-        for address in grain | keys:
-            row_triggers.setdefault(address, []).append(i)
-    return _FDFacts(
-        rows=tuple(rows),
-        named_with={a: frozenset(names) for a, names in named_with.items()},
+    padded_keys = _padded_keys(environment)
+    facts = _FDFacts(
+        index=PyFdIndex(
+            rows,
+            [(k, c.address, c.pseudonyms) for k, c in environment.concepts.items()],
+            {member: key.blocked for member, key in padded_keys.items()},
+        ),
+        named=set(environment.concepts),
         closures={},
         minimized={},
         bound_on=_bound_on(environment),
-        row_triggers=row_triggers,
-        padded_keys=_padded_keys(environment),
+        padded_keys=padded_keys,
         joined={},
         lifted=by_address,
     )
+    facts.name(environment, facts.index.addresses())
+    return facts
 
 
 @dataclass(frozen=True)
@@ -298,21 +283,6 @@ def _padded_keys(environment: BuildEnvironment) -> dict[str, _PaddedKey]:
     return out
 
 
-def _fires(
-    determinants: frozenset[str],
-    target: str,
-    closure: set[str],
-    padding: dict[str, _PaddedKey],
-) -> bool:
-    """`determinants` fix `target`: all are in the closure, and none is a
-    padded member reading through to it, NULL on the rows its side pads."""
-    if not determinants or not determinants <= closure:
-        return False
-    if target not in padding:
-        return True
-    return not any(target in padding[d].blocked for d in determinants if d in padding)
-
-
 def build_fd_closure(
     environment: BuildEnvironment,
     determinants: Iterable[str],
@@ -326,37 +296,8 @@ def build_fd_closure(
     memoized = facts.closures.get(memo_key)
     if memoized is not None:
         return memoized
-    # A worklist over the rules each new address can fire: the closure is a
-    # least fixpoint, so the order rules fire in cannot change it. A rule's
-    # padding block is read off all its determinants, never the one that fired
-    # it last, or the closure would follow the seed's hash order (1255).
-    padding = facts.padded_keys if split_padded else {}
-    closure: set[str] = set()
-    pending = list(seed)
-    if include_empty_grain and seed:
-        # every seed reaches what the grainless rows alone do: start there
-        closure.update(build_fd_closure(environment, (), split_padded=split_padded))
-    elif include_empty_grain:
-        pending.extend(address for address, grain, _ in facts.rows if not grain)
-    while pending:
-        address = pending.pop()
-        if address in closure:
-            continue
-        closure.add(address)
-        padded = padding.get(address)
-        blocked = padded.blocked if padded else frozenset()
-        pending.extend(facts.names_for(environment, address) - blocked - closure)
-        for i in facts.row_triggers.get(address, ()):
-            target, grain, keys = facts.rows[i]
-            if target in closure:
-                continue
-            # Declared keys are an FD even when the concept carries no grain
-            # (a filter virtual with keys and an empty grain).
-            if _fires(grain, target, closure, padding) or _fires(
-                keys, target, closure, padding
-            ):
-                pending.append(target)
-    result = frozenset(closure)
+    facts.name(environment, seed)
+    result = facts.index.closure(seed, include_empty_grain, split_padded)
     facts.closures[memo_key] = result
     return result
 

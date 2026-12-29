@@ -352,7 +352,9 @@ jobs:
     - name: Validate wheel in Pyodide venv
       run: |
         pyodide venv .venv-pyodide
-        .venv-pyodide/bin/pip install --find-links dist pytrilogy
+        # The built wheel by path: PyPI may already have this version,
+        # which pip would otherwise pick over --find-links.
+        .venv-pyodide/bin/pip install dist/pytrilogy-*.whl
         .venv-pyodide/bin/python -c "
         import _preql_import_resolver
         from trilogy import parse, Dialects

@@ -416,6 +416,22 @@ class _GraphBase:
                 self._edge_attrs.pop(_edge_key(self, left, right), None)
         self._invalidate_structure_cache()
 
+    def detach_derivations(
+        self,
+        reads: _GraphBase,
+        derivations: list[tuple[str, list[str], list[str]]],
+        readable: list[str],
+        relations: set[tuple[str, str]],
+    ) -> None:
+        """Drop each `(node, skipped, unrelated)` derivation's edges to the
+        `readable` nodes `reads` gives it, less its `skipped` ones and the
+        `relations`, then restore them where they sit in one component. Edges
+        to `unrelated` nodes are dropped for good."""
+        self._core.detach_derivations(
+            reads._core, derivations, readable, list(relations)
+        )
+        self._invalidate_structure_cache()
+
     def neighbors(self, node: str) -> Iterator[str]:
         if node not in self:
             _raise_missing(node)
@@ -521,6 +537,11 @@ def all_neighbors(graph: _GraphBase, node: str) -> Iterator[str]:
     if node not in graph:
         _raise_missing(node)
     return iter(graph._core.all_neighbors(node))
+
+
+def component_ids(graph: _GraphBase) -> dict[str, int]:
+    """Node -> its weakly-connected component, numbered by first node."""
+    return graph._core.component_ids()
 
 
 def connected_components(graph: _GraphBase) -> Iterator[set[str]]:
