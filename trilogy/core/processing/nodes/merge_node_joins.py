@@ -129,10 +129,12 @@ def joined_scope(scope: SpanScope, sides: list[StrategyNode]) -> SpanScope:
     group reads through a parent (`SpanScope.reads`) is extended only where a
     side reads the holder's node (`region_reads`), which source search plans
     in place of a re-scan of the holder's table
-    (`source_holders._read_holders`). Anywhere else the merge holds it."""
-    if not scope.reads:
+    (`source_holders._read_holders`). Anywhere else the merge holds it, unless
+    the group is a holder itself (`SpanScope.own`)."""
+    borrowed = scope.reads - scope.own
+    if not borrowed:
         return scope
-    joined = scope.reads - frozenset().union(*(region_reads(side) for side in sides))
+    joined = borrowed - frozenset().union(*(region_reads(side) for side in sides))
     return dc_replace(scope, held=scope.held | joined) if joined else scope
 
 
