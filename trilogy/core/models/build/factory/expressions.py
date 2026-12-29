@@ -245,16 +245,60 @@ class FactoryExpressions(FactoryPins):
             for address in self.pseudonym_map.get(concept.address, ())
         )
 
+    def _only_stored(self, base: ConceptRef) -> bool:
+        """A source holds `base` and none binds a column it is computed from:
+        the stored value is the only one there is to test."""
+        bound = {
+            column.concept.address
+            for source in self.environment.datasources.values()
+            for column in source.columns
+        }
+        if base.address not in bound:
+            return False
+        pending = [base.address]
+        seen: set[str] = set()
+        while pending:
+            address = pending.pop()
+            if address in seen or (address in bound and address != base.address):
+                continue
+            seen.add(address)
+            found = self.statement_concepts.get(
+                address
+            ) or self.environment.concepts.get(address)
+            if not isinstance(found, Concept):
+                continue
+            if found.lineage is not None:
+                pending += [a.address for a in found.lineage.concept_arguments]
+            elif bound.isdisjoint(self.pseudonym_map.get(address, ())):
+                return True
+        return False
+
     def _build_named(self, base: ConceptRef) -> Any:
         """A name read in an expression. One the WHERE scopes builds as the
         expression it names, so both spellings plan alike."""
         named = self._where_scoped(base)
-        if named is None or requires_concept_nesting(named) or self._reads_rows(named):
+        if (
+            named is None
+            or requires_concept_nesting(named)
+            or self._reads_rows(named)
+            or self._only_stored(base)
+        ):
             return self._build_concept_ref(base)
         return self.build(named)
 
+    def _build_unscoped(self, base: ConceptRef) -> BuildConcept:
+        """`base` as the select builds it, what it is computed from included:
+        a source is matched on the whole of it."""
+        salt, self.virtual_scope_salt = self.virtual_scope_salt, None
+        try:
+            return self._build_concept_ref(base)
+        finally:
+            self.virtual_scope_salt = salt
+
     def _build_concept_ref(self, base: ConceptRef) -> BuildConcept:
         named = self._where_scoped(base)
+        if named is not None and self._only_stored(base):
+            return self._build_unscoped(base)
         if named is not None:
             return self.instantiate_concept(named)[1]
         if base.address in self.local_concepts:

@@ -1,5 +1,8 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BinaryHeap, VecDeque};
+use std::sync::Arc;
+
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 const FLOAT_TOLERANCE: f64 = 1e-9;
 
@@ -8,13 +11,12 @@ type NodeId = usize;
 #[derive(Clone, Default)]
 pub struct GraphCore {
     directed: bool,
-    node_to_id: HashMap<String, NodeId>,
-    id_to_node: Vec<String>,
+    node_to_id: HashMap<Arc<str>, NodeId>,
+    id_to_node: Vec<Arc<str>>,
     node_order: Vec<NodeId>,
-    succ: Vec<HashSet<NodeId>>,
-    pred: Vec<HashSet<NodeId>>,
-    succ_order: Vec<Vec<NodeId>>,
-    pred_order: Vec<Vec<NodeId>>,
+    /// neighbors in insertion order, each once
+    succ: Vec<Vec<NodeId>>,
+    pred: Vec<Vec<NodeId>>,
 }
 
 #[derive(Copy, Clone)]
@@ -46,17 +48,24 @@ impl PartialOrd for IndexState {
     }
 }
 
+/// A node computed from its inputs, for `GraphCore::detach_derivations`.
+pub struct ComputedNode {
+    pub node: String,
+    /// inputs left as they are
+    pub skipped: Vec<String>,
+    /// inputs whose edges are dropped for good
+    pub unrelated: Vec<String>,
+}
+
 impl GraphCore {
     pub fn new(directed: bool) -> Self {
         Self {
             directed,
-            node_to_id: HashMap::new(),
+            node_to_id: HashMap::default(),
             id_to_node: Vec::new(),
             node_order: Vec::new(),
             succ: Vec::new(),
             pred: Vec::new(),
-            succ_order: Vec::new(),
-            pred_order: Vec::new(),
         }
     }
 
@@ -68,15 +77,26 @@ impl GraphCore {
         if self.has_node(node) {
             return;
         }
-        let owned = node.to_string();
+        self.push_node(node.into());
+    }
+
+    fn push_node(&mut self, node: Arc<str>) -> NodeId {
         let id = self.id_to_node.len();
-        self.node_to_id.insert(owned.clone(), id);
-        self.id_to_node.push(owned);
+        self.node_to_id.insert(node.clone(), id);
+        self.id_to_node.push(node);
         self.node_order.push(id);
-        self.succ.push(HashSet::new());
-        self.pred.push(HashSet::new());
-        self.succ_order.push(Vec::new());
-        self.pred_order.push(Vec::new());
+        self.succ.push(Vec::new());
+        self.pred.push(Vec::new());
+        id
+    }
+
+    fn has_edge_ids(&self, left: NodeId, right: NodeId) -> bool {
+        let (out, into) = (&self.succ[left], &self.pred[right]);
+        if out.len() <= into.len() {
+            out.contains(&right)
+        } else {
+            into.contains(&left)
+        }
     }
 
     pub fn has_node(&self, node: &str) -> bool {
@@ -118,10 +138,7 @@ impl GraphCore {
         let Some(right_id) = self.node_to_id.get(right).copied() else {
             return false;
         };
-        self.succ
-            .get(left_id)
-            .map(|neighbors| neighbors.contains(&right_id))
-            .unwrap_or(false)
+        self.has_edge_ids(left_id, right_id)
     }
 
     pub fn remove_edge(&mut self, left: &str, right: &str) {
@@ -144,38 +161,26 @@ impl GraphCore {
         let Some(node_id) = self.node_to_id.remove(node) else {
             return;
         };
-        let outgoing = self.succ_order[node_id].clone();
-        let incoming = self.pred_order[node_id].clone();
-
-        for neighbor in outgoing {
-            if self.pred[neighbor].remove(&node_id) {
-                remove_ordered_neighbor(&mut self.pred_order[neighbor], node_id);
-            }
-            if !self.directed && self.succ[neighbor].remove(&node_id) {
-                remove_ordered_neighbor(&mut self.succ_order[neighbor], node_id);
+        for neighbor in std::mem::take(&mut self.succ[node_id]) {
+            remove_ordered_neighbor(&mut self.pred[neighbor], node_id);
+            if !self.directed {
+                remove_ordered_neighbor(&mut self.succ[neighbor], node_id);
             }
         }
-
-        for neighbor in incoming {
-            if self.succ[neighbor].remove(&node_id) {
-                remove_ordered_neighbor(&mut self.succ_order[neighbor], node_id);
-            }
-            if !self.directed && self.pred[neighbor].remove(&node_id) {
-                remove_ordered_neighbor(&mut self.pred_order[neighbor], node_id);
+        for neighbor in std::mem::take(&mut self.pred[node_id]) {
+            remove_ordered_neighbor(&mut self.succ[neighbor], node_id);
+            if !self.directed {
+                remove_ordered_neighbor(&mut self.pred[neighbor], node_id);
             }
         }
 
         self.node_order.retain(|existing| *existing != node_id);
-        self.succ[node_id].clear();
-        self.pred[node_id].clear();
-        self.succ_order[node_id].clear();
-        self.pred_order[node_id].clear();
     }
 
     pub fn remove_nodes(&mut self, nodes: Vec<String>) {
         let removed = nodes
             .into_iter()
-            .filter_map(|node| self.node_to_id.get(&node).copied())
+            .filter_map(|node| self.node_to_id.get(node.as_str()).copied())
             .collect::<HashSet<_>>();
         if removed.is_empty() {
             return;
@@ -183,7 +188,7 @@ impl GraphCore {
         if removed.len() <= 8 || removed.len() * 8 < self.node_order.len() {
             let names = removed
                 .iter()
-                .map(|id| self.id_to_node[*id].clone())
+                .map(|id| self.id_to_node[*id].to_string())
                 .collect::<Vec<_>>();
             for name in names {
                 self.remove_node(&name);
@@ -194,22 +199,18 @@ impl GraphCore {
             self.node_to_id.remove(&self.id_to_node[*node_id]);
             self.succ[*node_id].clear();
             self.pred[*node_id].clear();
-            self.succ_order[*node_id].clear();
-            self.pred_order[*node_id].clear();
         }
         self.node_order.retain(|node_id| !removed.contains(node_id));
         for node_id in &self.node_order {
             self.succ[*node_id].retain(|neighbor| !removed.contains(neighbor));
             self.pred[*node_id].retain(|neighbor| !removed.contains(neighbor));
-            self.succ_order[*node_id].retain(|neighbor| !removed.contains(neighbor));
-            self.pred_order[*node_id].retain(|neighbor| !removed.contains(neighbor));
         }
     }
 
     pub fn nodes(&self) -> Vec<String> {
         self.node_order
             .iter()
-            .map(|node_id| self.id_to_node[*node_id].clone())
+            .map(|node_id| self.id_to_node[*node_id].to_string())
             .collect()
     }
 
@@ -217,16 +218,16 @@ impl GraphCore {
         let mut edges = Vec::with_capacity(
             self.node_order
                 .iter()
-                .map(|node_id| self.succ_order[*node_id].len())
+                .map(|node_id| self.succ[*node_id].len())
                 .sum(),
         );
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for left_id in &self.node_order {
-            for right_id in &self.succ_order[*left_id] {
+            for right_id in &self.succ[*left_id] {
                 if self.directed || seen.insert(canonical_id_edge(*left_id, *right_id)) {
                     edges.push((
-                        self.id_to_node[*left_id].clone(),
-                        self.id_to_node[*right_id].clone(),
+                        self.id_to_node[*left_id].to_string(),
+                        self.id_to_node[*right_id].to_string(),
                     ));
                 }
             }
@@ -250,16 +251,16 @@ impl GraphCore {
         let Some(node_id) = self.node_to_id.get(node).copied() else {
             return Vec::new();
         };
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut output = Vec::new();
-        for neighbor in &self.pred_order[node_id] {
+        for neighbor in &self.pred[node_id] {
             if seen.insert(*neighbor) {
-                output.push(self.id_to_node[*neighbor].clone());
+                output.push(self.id_to_node[*neighbor].to_string());
             }
         }
-        for neighbor in &self.succ_order[node_id] {
+        for neighbor in &self.succ[node_id] {
             if seen.insert(*neighbor) {
-                output.push(self.id_to_node[*neighbor].clone());
+                output.push(self.id_to_node[*neighbor].to_string());
             }
         }
         output
@@ -286,7 +287,7 @@ impl GraphCore {
     pub fn induced_subgraph(&self, nodes: Vec<String>) -> Self {
         let keep = nodes
             .into_iter()
-            .filter_map(|node| self.node_to_id.get(&node).copied())
+            .filter_map(|node| self.node_to_id.get(node.as_str()).copied())
             .collect::<HashSet<_>>();
         let ordered_keep = self
             .node_order
@@ -295,18 +296,9 @@ impl GraphCore {
             .filter(|node_id| keep.contains(node_id))
             .collect::<Vec<_>>();
         let mut graph = Self::new(self.directed);
-        let mut id_map = HashMap::new();
+        let mut id_map = HashMap::default();
         for old_id in &ordered_keep {
-            let name = &self.id_to_node[*old_id];
-            graph.add_node(name);
-            id_map.insert(
-                *old_id,
-                graph
-                    .node_to_id
-                    .get(name)
-                    .copied()
-                    .expect("new node should exist"),
-            );
+            id_map.insert(*old_id, graph.push_node(self.id_to_node[*old_id].clone()));
         }
         for old_id in &ordered_keep {
             let new_id = id_map[old_id];
@@ -315,14 +307,6 @@ impl GraphCore {
                 .filter_map(|neighbor| id_map.get(neighbor).copied())
                 .collect();
             graph.pred[new_id] = self.pred[*old_id]
-                .iter()
-                .filter_map(|neighbor| id_map.get(neighbor).copied())
-                .collect();
-            graph.succ_order[new_id] = self.succ_order[*old_id]
-                .iter()
-                .filter_map(|neighbor| id_map.get(neighbor).copied())
-                .collect();
-            graph.pred_order[new_id] = self.pred_order[*old_id]
                 .iter()
                 .filter_map(|neighbor| id_map.get(neighbor).copied())
                 .collect();
@@ -335,22 +319,13 @@ impl GraphCore {
             return self.clone();
         }
         let mut graph = Self::new(false);
-        let mut id_map = HashMap::new();
+        let mut id_map = HashMap::default();
         for node_id in &self.node_order {
-            let name = &self.id_to_node[*node_id];
-            graph.add_node(name);
-            id_map.insert(
-                *node_id,
-                graph
-                    .node_to_id
-                    .get(name)
-                    .copied()
-                    .expect("new node should exist"),
-            );
+            id_map.insert(*node_id, graph.push_node(self.id_to_node[*node_id].clone()));
         }
         for left_id in &self.node_order {
             let new_left = id_map[left_id];
-            for right_id in &self.succ_order[*left_id] {
+            for right_id in &self.succ[*left_id] {
                 let new_right = id_map[right_id];
                 graph.insert_edge_ids(new_left, new_right);
             }
@@ -370,14 +345,14 @@ impl GraphCore {
             let mut component = Vec::new();
             seen[*node_id] = true;
             while let Some(current) = queue.pop_front() {
-                component.push(self.id_to_node[current].clone());
-                for neighbor in &self.pred_order[current] {
+                component.push(self.id_to_node[current].to_string());
+                for neighbor in &self.pred[current] {
                     if !seen[*neighbor] {
                         seen[*neighbor] = true;
                         queue.push_back(*neighbor);
                     }
                 }
-                for neighbor in &self.succ_order[current] {
+                for neighbor in &self.succ[current] {
                     if !seen[*neighbor] {
                         seen[*neighbor] = true;
                         queue.push_back(*neighbor);
@@ -387,6 +362,127 @@ impl GraphCore {
             components.push(component);
         }
         components
+    }
+
+    /// The weakly-connected component of each node, numbered by first node.
+    pub fn component_ids(&self) -> Vec<(&str, usize)> {
+        let labels = self.component_labels();
+        self.node_order
+            .iter()
+            .map(|node| (&*self.id_to_node[*node], labels[*node]))
+            .collect()
+    }
+
+    fn component_labels(&self) -> Vec<usize> {
+        const UNSEEN: usize = usize::MAX;
+        let mut labels = vec![UNSEEN; self.id_to_node.len()];
+        let mut stack = Vec::new();
+        let mut count = 0;
+        for node in &self.node_order {
+            if labels[*node] != UNSEEN {
+                continue;
+            }
+            labels[*node] = count;
+            stack.push(*node);
+            while let Some(current) = stack.pop() {
+                for neighbor in self.pred[current].iter().chain(&self.succ[current]) {
+                    if labels[*neighbor] == UNSEEN {
+                        labels[*neighbor] = count;
+                        stack.push(*neighbor);
+                    }
+                }
+            }
+            count += 1;
+        }
+        labels
+    }
+
+    /// Drop each derivation's edges to the nodes `reads` gives it, then
+    /// restore them where its inputs sit in one component. `self` is the
+    /// undirected connectivity copy of `reads`; see
+    /// `_detach_bridging_derivations` (python) for what the arguments hold.
+    pub fn detach_derivations(
+        &mut self,
+        reads: &GraphCore,
+        derivations: &[ComputedNode],
+        readable: &[String],
+        relations: &[(String, String)],
+    ) {
+        // `reads` node -> its node here, where an input can be read from it
+        let mut inputs_here: Vec<Option<NodeId>> = vec![None; reads.id_to_node.len()];
+        for name in readable {
+            if let Some(&source) = reads.node_to_id.get(name.as_str()) {
+                inputs_here[source] = self.node_to_id.get(name.as_str()).copied();
+            }
+        }
+        let relations: HashSet<(NodeId, NodeId)> = relations
+            .iter()
+            .filter_map(|(left, right)| {
+                Some((
+                    *reads.node_to_id.get(left.as_str())?,
+                    *reads.node_to_id.get(right.as_str())?,
+                ))
+            })
+            .collect();
+        let mut severed: HashSet<(NodeId, NodeId)> = HashSet::default();
+        let mut detached: Vec<(NodeId, Vec<NodeId>)> = Vec::new();
+        for derivation in derivations {
+            let (Some(&node), Some(&read_node)) = (
+                self.node_to_id.get(derivation.node.as_str()),
+                reads.node_to_id.get(derivation.node.as_str()),
+            ) else {
+                continue;
+            };
+            severed.extend(
+                derivation
+                    .unrelated
+                    .iter()
+                    .filter_map(|source| Some((node, *self.node_to_id.get(source.as_str())?))),
+            );
+            let inputs: Vec<NodeId> = reads.pred[read_node]
+                .iter()
+                .filter(|source| {
+                    !relations.contains(&(**source, read_node))
+                        && !derivation.skipped.iter().any(|s| **s == *reads.id_to_node[**source])
+                })
+                .filter_map(|source| inputs_here[*source])
+                .filter(|&input| {
+                    !severed.contains(&(node, input))
+                        && !severed.contains(&(input, node))
+                        && self.has_edge_ids(node, input)
+                })
+                .collect();
+            if !inputs.is_empty() {
+                severed.extend(inputs.iter().map(|input| (node, *input)));
+                detached.push((node, inputs));
+            }
+        }
+        for (node, input) in severed {
+            self.remove_edge_ids(node, input);
+        }
+        self.restore_unbridged(detached);
+    }
+
+    fn restore_unbridged(&mut self, mut detached: Vec<(NodeId, Vec<NodeId>)>) {
+        let labels = self.component_labels();
+        let mut components = IndexDisjointSet::new(self.id_to_node.len());
+        loop {
+            let before = detached.len();
+            detached.retain(|(node, inputs)| {
+                let root = components.find(labels[inputs[0]]);
+                if inputs.iter().any(|input| components.find(labels[*input]) != root) {
+                    return true;
+                }
+                components.union(labels[*node], root);
+                for input in inputs {
+                    self.insert_edge_ids(*node, *input);
+                }
+                false
+            });
+            if detached.len() == before {
+                return;
+            }
+        }
     }
 
     pub fn is_weakly_connected(&self) -> bool {
@@ -412,8 +508,8 @@ impl GraphCore {
 
         let mut output = Vec::new();
         while let Some(node_id) = ready.pop_front() {
-            output.push(self.id_to_node[node_id].clone());
-            for neighbor in &self.succ_order[node_id] {
+            output.push(self.id_to_node[node_id].to_string());
+            for neighbor in &self.succ[node_id] {
                 indegree[*neighbor] -= 1;
                 if indegree[*neighbor] == 0 {
                     ready.push_back(*neighbor);
@@ -448,7 +544,7 @@ impl GraphCore {
             on_stack[root] = true;
             let mut work: Vec<(NodeId, usize)> = vec![(root, 0)];
             while let Some(&(node, child)) = work.last() {
-                if let Some(&succ) = self.succ_order[node].get(child) {
+                if let Some(&succ) = self.succ[node].get(child) {
                     if let Some(top) = work.last_mut() {
                         top.1 += 1;
                     }
@@ -472,7 +568,7 @@ impl GraphCore {
                     let mut component = Vec::new();
                     while let Some(member) = stack.pop() {
                         on_stack[member] = false;
-                        component.push(self.id_to_node[member].clone());
+                        component.push(self.id_to_node[member].to_string());
                         if member == node {
                             break;
                         }
@@ -497,7 +593,7 @@ impl GraphCore {
         visited[source_id] = true;
 
         while let Some(current) = queue.pop_front() {
-            for neighbor in &self.succ_order[current] {
+            for neighbor in &self.succ[current] {
                 if visited[*neighbor] {
                     continue;
                 }
@@ -531,7 +627,7 @@ impl GraphCore {
             if depth >= radius {
                 continue;
             }
-            for neighbor in &self.succ_order[current] {
+            for neighbor in &self.succ[current] {
                 if !visited[*neighbor] {
                     visited[*neighbor] = true;
                     queue.push_back((*neighbor, depth + 1));
@@ -542,7 +638,7 @@ impl GraphCore {
         self.node_order
             .iter()
             .filter(|node_id| visited[**node_id])
-            .map(|node_id| self.id_to_node[*node_id].clone())
+            .map(|node_id| self.id_to_node[*node_id].to_string())
             .collect()
     }
 
@@ -556,7 +652,7 @@ impl GraphCore {
                 .into_iter()
                 .map(|source| {
                     self.node_to_id
-                        .get(&source)
+                        .get(source.as_str())
                         .copied()
                         .ok_or_else(|| format!("Node not found: {source}"))
                 })
@@ -622,9 +718,9 @@ impl GraphCore {
                 continue;
             };
             output.push((
-                self.id_to_node[*node_id].clone(),
+                self.id_to_node[*node_id].to_string(),
                 path.iter()
-                    .map(|path_id| self.id_to_node[*path_id].clone())
+                    .map(|path_id| self.id_to_node[*path_id].to_string())
                     .collect(),
             ));
         }
@@ -641,7 +737,7 @@ impl GraphCore {
                 .into_iter()
                 .map(|terminal| {
                     self.node_to_id
-                        .get(&terminal)
+                        .get(terminal.as_str())
                         .copied()
                         .ok_or_else(|| format!("Node not found: {terminal}"))
                 })
@@ -651,7 +747,7 @@ impl GraphCore {
             return Ok(Vec::new());
         }
         if terminal_ids.len() == 1 {
-            return Ok(vec![self.id_to_node[terminal_ids[0]].clone()]);
+            return Ok(vec![self.id_to_node[terminal_ids[0]].to_string()]);
         }
 
         let weighted_neighbors = self.build_weighted_neighbors(weights)?;
@@ -701,36 +797,26 @@ impl GraphCore {
     }
 
     fn insert_edge_ids(&mut self, left_id: NodeId, right_id: NodeId) {
-        if self.succ[left_id].insert(right_id) {
-            self.succ_order[left_id].push(right_id);
+        if self.has_edge_ids(left_id, right_id) {
+            return;
         }
-        if self.pred[right_id].insert(left_id) {
-            self.pred_order[right_id].push(left_id);
-        }
-        if !self.directed {
-            if self.succ[right_id].insert(left_id) {
-                self.succ_order[right_id].push(left_id);
-            }
-            if self.pred[left_id].insert(right_id) {
-                self.pred_order[left_id].push(right_id);
-            }
+        self.succ[left_id].push(right_id);
+        self.pred[right_id].push(left_id);
+        if !self.directed && left_id != right_id {
+            self.succ[right_id].push(left_id);
+            self.pred[left_id].push(right_id);
         }
     }
 
     fn remove_edge_ids(&mut self, left_id: NodeId, right_id: NodeId) {
-        if self.succ[left_id].remove(&right_id) {
-            remove_ordered_neighbor(&mut self.succ_order[left_id], right_id);
+        if !self.has_edge_ids(left_id, right_id) {
+            return;
         }
-        if self.pred[right_id].remove(&left_id) {
-            remove_ordered_neighbor(&mut self.pred_order[right_id], left_id);
-        }
+        remove_ordered_neighbor(&mut self.succ[left_id], right_id);
+        remove_ordered_neighbor(&mut self.pred[right_id], left_id);
         if !self.directed {
-            if self.succ[right_id].remove(&left_id) {
-                remove_ordered_neighbor(&mut self.succ_order[right_id], left_id);
-            }
-            if self.pred[left_id].remove(&right_id) {
-                remove_ordered_neighbor(&mut self.pred_order[left_id], right_id);
-            }
+            remove_ordered_neighbor(&mut self.succ[right_id], left_id);
+            remove_ordered_neighbor(&mut self.pred[left_id], right_id);
         }
     }
 
@@ -739,13 +825,13 @@ impl GraphCore {
             return Vec::new();
         };
         let neighbors = if reverse {
-            &self.pred_order[node_id]
+            &self.pred[node_id]
         } else {
-            &self.succ_order[node_id]
+            &self.succ[node_id]
         };
         neighbors
             .iter()
-            .map(|neighbor| self.id_to_node[*neighbor].clone())
+            .map(|neighbor| self.id_to_node[*neighbor].to_string())
             .collect()
     }
 
@@ -755,14 +841,14 @@ impl GraphCore {
         source: NodeId,
         target: NodeId,
     ) -> Vec<String> {
-        let mut path = vec![self.id_to_node[target].clone()];
+        let mut path = vec![self.id_to_node[target].to_string()];
         let mut current = target;
         while current != source {
             let Some(parent) = previous[current] else {
                 break;
             };
             current = parent;
-            path.push(self.id_to_node[current].clone());
+            path.push(self.id_to_node[current].to_string());
         }
         path.reverse();
         path
@@ -783,12 +869,15 @@ impl GraphCore {
         weights: Vec<(String, String, f64)>,
     ) -> Result<Vec<Vec<(NodeId, f64)>>, String> {
         let mut overrides =
-            HashMap::with_capacity(weights.len() * if self.directed { 1 } else { 2 });
+            HashMap::with_capacity_and_hasher(
+                weights.len() * if self.directed { 1 } else { 2 },
+                Default::default(),
+            );
         for (left, right, weight) in weights {
-            let Some(left_id) = self.node_to_id.get(&left).copied() else {
+            let Some(left_id) = self.node_to_id.get(left.as_str()).copied() else {
                 return Err(format!("Node not found: {left}"));
             };
-            let Some(right_id) = self.node_to_id.get(&right).copied() else {
+            let Some(right_id) = self.node_to_id.get(right.as_str()).copied() else {
                 return Err(format!("Node not found: {right}"));
             };
             overrides.insert((left_id, right_id), weight);
@@ -799,8 +888,8 @@ impl GraphCore {
 
         let mut weighted_neighbors = vec![Vec::<(NodeId, f64)>::new(); self.id_to_node.len()];
         for node_id in &self.node_order {
-            let mut neighbors = Vec::with_capacity(self.succ_order[*node_id].len());
-            for neighbor in &self.succ_order[*node_id] {
+            let mut neighbors = Vec::with_capacity(self.succ[*node_id].len());
+            for neighbor in &self.succ[*node_id] {
                 neighbors.push((
                     *neighbor,
                     overrides
@@ -832,7 +921,7 @@ impl GraphCore {
         }
 
         let mut original_edges = Vec::new();
-        let mut seen_edges = HashSet::new();
+        let mut seen_edges = HashSet::default();
         for left_id in &ordered_expanded_nodes {
             for (right_id, weight) in &weighted_neighbors[*left_id] {
                 if position[*right_id] == usize::MAX {
@@ -851,7 +940,7 @@ impl GraphCore {
                 .then_with(|| ranks[left.2].cmp(&ranks[right.2]))
         });
 
-        let mut tree = vec![HashSet::<NodeId>::new(); self.id_to_node.len()];
+        let mut tree = vec![HashSet::<NodeId>::default(); self.id_to_node.len()];
         let mut induced_dsu = IndexDisjointSet::new(self.id_to_node.len());
         for (_weight, left, right) in original_edges {
             if induced_dsu.union(left, right) {
@@ -895,7 +984,7 @@ impl GraphCore {
                     && !removed[**node_id]
                     && (!tree[**node_id].is_empty() || terminals_set.contains(node_id))
             })
-            .map(|node_id| self.id_to_node[*node_id].clone())
+            .map(|node_id| self.id_to_node[*node_id].to_string())
             .collect()
     }
 
@@ -907,7 +996,7 @@ impl GraphCore {
         ranks: &[usize],
     ) -> HashMap<NodeId, (f64, Vec<NodeId>)> {
         if targets.is_empty() {
-            return HashMap::new();
+            return HashMap::default();
         }
         let mut remaining = targets.iter().copied().collect::<HashSet<_>>();
         let mut heap = BinaryHeap::new();
@@ -1009,7 +1098,7 @@ impl IndexDisjointSet {
 }
 
 fn dedupe_preserve_order<T: Eq + std::hash::Hash + Copy>(values: Vec<T>) -> Vec<T> {
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     let mut output = Vec::new();
     for value in values {
         if seen.insert(value) {
@@ -1040,4 +1129,61 @@ fn path_less(left: &[NodeId], right: &[NodeId], ranks: &[usize]) -> bool {
         }
     }
     left.len() < right.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn derivation(node: &str) -> ComputedNode {
+        ComputedNode { node: node.to_string(), skipped: Vec::new(), unrelated: Vec::new() }
+    }
+
+    /// `x -> xs`, `y -> ys`, and `both` read off `xs` and `ys`.
+    fn reads(relate: bool) -> GraphCore {
+        let mut graph = GraphCore::new(true);
+        for (left, right) in [("x", "xs"), ("y", "ys"), ("xs", "both"), ("ys", "both")] {
+            graph.add_edge(left, right);
+        }
+        if relate {
+            graph.add_edge("x", "y");
+        }
+        graph
+    }
+
+    fn detached(reads: &GraphCore, derivations: &[ComputedNode]) -> GraphCore {
+        let mut graph = reads.to_undirected_graph();
+        graph.detach_derivations(reads, derivations, &reads.nodes(), &[]);
+        graph
+    }
+
+    #[test]
+    fn a_bridge_over_two_components_stays_loose() {
+        let graph = detached(&reads(false), &["xs", "ys", "both"].map(derivation));
+        assert_eq!(graph.connected_components().len(), 3);
+        assert!(!graph.has_edge("both", "xs"));
+    }
+
+    #[test]
+    fn a_chain_over_one_component_reattaches() {
+        let graph = detached(&reads(true), &["both", "xs", "ys"].map(derivation));
+        assert_eq!(graph.connected_components().len(), 1);
+    }
+
+    #[test]
+    fn an_unrelated_input_is_severed_for_good() {
+        let mut both = derivation("both");
+        both.skipped = vec!["ys".to_string()];
+        both.unrelated = both.skipped.clone();
+        let graph = detached(&reads(false), &[both]);
+        assert!(graph.has_edge("both", "xs") && !graph.has_edge("both", "ys"));
+    }
+
+    #[test]
+    fn component_ids_follow_node_order() {
+        let mut graph = GraphCore::new(false);
+        graph.add_nodes(vec!["a".to_string(), "b".to_string()]);
+        graph.add_edge("c", "a");
+        assert_eq!(graph.component_ids(), [("a", 0), ("b", 1), ("c", 0)]);
+    }
 }

@@ -55,12 +55,12 @@ def _member_needs_fk_hop(
     )
 
 
-def _relevant_authored_join_pairs(
+def relevant_authored_join_pairs(
     all_concepts: Sequence[BuildConcept],
     environment: BuildEnvironment,
-) -> tuple[list[AuthoredJoinPair], dict[str, set[str]]]:
+) -> list[AuthoredJoinPair]:
     """Authored relation pairs the request traverses AND that need discovery
-    help, plus the author-space binding index of the request's datasources.
+    help.
 
     Traversed: each side is anchored by a requested-concept datasource the
     other side lacks. One-sided requests and single-scan (denormalized)
@@ -78,21 +78,18 @@ def _relevant_authored_join_pairs(
     which would erase the sides)."""
     candidates = authored_join_pair_candidates(environment)
     if not candidates:
-        return [], {}
+        return []
     requested: set[str] = set()
     for c in all_concepts:
         requested.add(c.address)
         requested.update(c.pseudonyms)
-    bound_by_ds: dict[str, set[str]] = {}
-    for binding in environment.domain_graph.binding_edges:
-        bound_by_ds.setdefault(binding.datasource, set()).add(binding.concept)
     bound_by_ds = {
         identifier: bound
-        for identifier, bound in bound_by_ds.items()
-        if bound & requested
+        for identifier, bound in environment.domain_graph.bound_by_datasource().items()
+        if not bound.isdisjoint(requested)
     }
     if not bound_by_ds:
-        return [], {}
+        return []
     all_bound: set[str] = set()
     for bound in bound_by_ds.values():
         all_bound.update(bound)
@@ -109,14 +106,7 @@ def _relevant_authored_join_pairs(
         right_carriers = _member_carriers(pair.right, bound_by_ds)
         if left_carriers - right_carriers and right_carriers - left_carriers:
             out.append(pair)
-    return out, bound_by_ds
-
-
-def relevant_authored_join_pairs(
-    all_concepts: Sequence[BuildConcept],
-    environment: BuildEnvironment,
-) -> list[AuthoredJoinPair]:
-    return _relevant_authored_join_pairs(all_concepts, environment)[0]
+    return out
 
 
 def inject_authored_join_key_terminals(
@@ -131,7 +121,7 @@ def inject_authored_join_key_terminals(
     Each member's keys are injected too, pinning BOTH sides' FK hops as
     mandatory; otherwise the side-paths to the one merged key read as
     alternative resolutions and raise ambiguity."""
-    pairs, _ = _relevant_authored_join_pairs(all_concepts, environment)
+    pairs = relevant_authored_join_pairs(all_concepts, environment)
     if not pairs:
         return all_concepts
     wanted: list[BuildConcept] = []

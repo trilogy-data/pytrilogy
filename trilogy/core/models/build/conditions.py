@@ -50,7 +50,7 @@ class BuildOperandArgs(BuildConceptArgs):
     def concept_arguments(self) -> list[BuildConcept]:
         return [c for o in self.operands for c in get_concept_arguments(o)]
 
-    @property
+    @cached_property
     def row_arguments(self) -> list[BuildConcept]:
         return [c for o in self.operands for c in get_concept_row_arguments(o)]
 
@@ -109,7 +109,7 @@ class BuildParenthetical(DataTyped, ConstantInlineable, BuildConceptArgs):
     def rendered_concept_arguments(self) -> Sequence[BuildConcept]:
         return get_rendered_concept_arguments(self.content)
 
-    @property
+    @cached_property
     def row_arguments(self) -> Sequence[BuildConcept]:
         # a BuildConcept content is itself a row argument, not its expanded
         # lineage (mirrors concept_arguments)
@@ -447,7 +447,7 @@ class BuildSubselectComparison(BuildComparison):
         )
         return comp
 
-    @property
+    @cached_property
     def row_arguments(self) -> list[BuildConcept]:
         row = get_concept_row_arguments(self.left)
         # a written list's columns are of the row tested, not of a set

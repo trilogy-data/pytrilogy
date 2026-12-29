@@ -1,9 +1,10 @@
 use pyo3::prelude::*;
 use pyo3::exceptions::PyAttributeError;
-use pyo3::types::{PyDict, PyList, PySet, PyString};
+use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyString};
 use std::path::PathBuf;
 
-use crate::graph::GraphCore;
+use crate::fd_closure::{AddressId, FdIndex, FdRow};
+use crate::graph::{ComputedNode, GraphCore};
 use crate::network_search::{enumerate_covers, CandidateSpec, LimitKind, NetworkSpec};
 use crate::resolver::ImportResolver;
 use crate::semantic::{function_output_type, resolve_concepts, BridgeArg, FileSystemLoader};
@@ -17,6 +18,7 @@ use crate::trilogy_parser::{
 fn _preql_import_resolver(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyImportResolver>()?;
     m.add_class::<PyGraphCore>()?;
+    m.add_class::<PyFdIndex>()?;
     m.add_class::<PestNode>()?;
     m.add_class::<PestToken>()?;
     m.add_function(wrap_pyfunction!(parse_trilogy_syntax, m)?)?;
@@ -240,6 +242,29 @@ impl PyGraphCore {
         self.graph.connected_components()
     }
 
+    fn component_ids<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
+        let ids = PyDict::new(py);
+        for (node, id) in self.graph.component_ids() {
+            ids.set_item(node, id)?;
+        }
+        Ok(ids)
+    }
+
+    fn detach_derivations(
+        &mut self,
+        reads: PyRef<'_, PyGraphCore>,
+        derivations: Vec<(String, Vec<String>, Vec<String>)>,
+        readable: Vec<String>,
+        relations: Vec<(String, String)>,
+    ) {
+        let derivations: Vec<ComputedNode> = derivations
+            .into_iter()
+            .map(|(node, skipped, unrelated)| ComputedNode { node, skipped, unrelated })
+            .collect();
+        self.graph
+            .detach_derivations(&reads.graph, &derivations, &readable, &relations);
+    }
+
     fn is_weakly_connected(&self) -> bool {
         self.graph.is_weakly_connected()
     }
@@ -284,6 +309,121 @@ impl PyGraphCore {
         self.graph
             .steiner_tree_nodes(terminals, weights)
             .map_err(|e| PyErr::new::<pyo3::exceptions::PyValueError, _>(e))
+    }
+}
+
+/// `FdIndex` over address strings. Closures hand back the strings they were
+/// given, whose hashes python has already computed.
+#[pyclass]
+struct PyFdIndex {
+    index: FdIndex,
+    ids: Py<PyDict>,
+    addresses: Vec<Py<PyAny>>,
+}
+
+/// The dense id of `address`, minted on first sight.
+fn intern(
+    ids: &Bound<'_, PyDict>,
+    addresses: &mut Vec<Py<PyAny>>,
+    address: &Bound<'_, PyAny>,
+) -> PyResult<AddressId> {
+    if let Some(id) = ids.get_item(address)? {
+        return id.extract();
+    }
+    let id = addresses.len();
+    ids.set_item(address, id)?;
+    addresses.push(address.clone().unbind());
+    Ok(id)
+}
+
+fn intern_all<C: FromIterator<AddressId>>(
+    ids: &Bound<'_, PyDict>,
+    addresses: &mut Vec<Py<PyAny>>,
+    group: &Bound<'_, PyAny>,
+) -> PyResult<C> {
+    group
+        .try_iter()?
+        .map(|address| intern(ids, addresses, &address?))
+        .collect()
+}
+
+#[pymethods]
+impl PyFdIndex {
+    /// `rows` are `(target, grain, keys)`, `concepts` each environment key
+    /// with its concept's address and pseudonyms, `blocked` a padded key
+    /// member with those it cannot reach.
+    #[new]
+    fn new(
+        py: Python<'_>,
+        rows: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        concepts: Vec<(Bound<'_, PyAny>, Bound<'_, PyAny>, Bound<'_, PyAny>)>,
+        blocked: &Bound<'_, PyDict>,
+    ) -> PyResult<Self> {
+        let ids = PyDict::new(py);
+        let mut addresses = Vec::new();
+        let keys = concepts
+            .iter()
+            .map(|(key, _, _)| intern(&ids, &mut addresses, key))
+            .collect::<PyResult<Vec<_>>>()?;
+        let rows = rows
+            .iter()
+            .map(|(target, grain, keys)| {
+                Ok(FdRow {
+                    target: intern(&ids, &mut addresses, target)?,
+                    grain: intern_all(&ids, &mut addresses, grain)?,
+                    keys: intern_all(&ids, &mut addresses, keys)?,
+                })
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let mut index = FdIndex::new(rows);
+        for (&key, (_, address, pseudonyms)) in keys.iter().zip(&concepts) {
+            let mut names: Vec<AddressId> = intern_all(&ids, &mut addresses, pseudonyms)?;
+            names.push(intern(&ids, &mut addresses, address)?);
+            for name in names {
+                if name != key {
+                    index.add_name(key, name);
+                    index.add_name(name, key);
+                }
+            }
+        }
+        for (address, group) in blocked {
+            let address = intern(&ids, &mut addresses, &address)?;
+            index.set_blocked(address, intern_all(&ids, &mut addresses, &group)?);
+        }
+        Ok(Self { index, ids: ids.unbind(), addresses })
+    }
+
+    /// Every address given so far.
+    fn addresses(&self, py: Python<'_>) -> Vec<Py<PyAny>> {
+        self.addresses.iter().map(|a| a.clone_ref(py)).collect()
+    }
+
+    fn add_names(
+        &mut self,
+        py: Python<'_>,
+        address: &Bound<'_, PyAny>,
+        names: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let ids = self.ids.bind(py);
+        let address = intern(ids, &mut self.addresses, address)?;
+        for name in names.try_iter()? {
+            let name = intern(ids, &mut self.addresses, &name?)?;
+            self.index.add_name(address, name);
+        }
+        Ok(())
+    }
+
+    fn closure<'py>(
+        &mut self,
+        py: Python<'py>,
+        seed: &Bound<'py, PyAny>,
+        grainless: bool,
+        padded: bool,
+    ) -> PyResult<Bound<'py, PyFrozenSet>> {
+        let ids = self.ids.bind(py);
+        let seed: Vec<AddressId> = intern_all(ids, &mut self.addresses, seed)?;
+        let reached = self.index.closure(&seed, grainless, padded);
+        PyFrozenSet::new(py, reached.iter().map(|id| &self.addresses[*id]))
     }
 }
 

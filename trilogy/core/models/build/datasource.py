@@ -166,6 +166,10 @@ class BuildDatasource:
             if Modifier.PARTIAL not in c.modifiers
         }
 
+    def binds_complete(self, address: str) -> bool:
+        """`address in full_concepts`, without building the set."""
+        return any(c.concept.address == address and c.is_complete for c in self.columns)
+
     @property
     def nullable_concepts(self) -> list[BuildConcept]:
         return [c.concept for c in self.columns if Modifier.NULLABLE in c.modifiers]
@@ -184,12 +188,11 @@ class BuildDatasource:
         # also bound complete here (a second endpoint of a relation folded onto
         # it) is still fully providable — only addresses with NO complete
         # binding are partial for the source.
+        partial = [c.concept for c in self.columns if not c.is_complete]
+        if not partial:
+            return []
         full = self.full_concepts
-        return [
-            c.concept
-            for c in self.columns
-            if Modifier.PARTIAL in c.modifiers and c.concept.address not in full
-        ]
+        return [c for c in partial if c.address not in full]
 
     def aggregate_column_for(
         self, concept: BuildConcept
