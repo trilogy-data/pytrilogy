@@ -1,7 +1,7 @@
 """What a datasource scan materializes: the reads the materialized-root pre-pass
 shares."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
@@ -128,6 +128,17 @@ def only_stored(concept: BuildConcept, environment: BuildEnvironment) -> bool:
             )
             for arg in concept.lineage.concept_arguments
         )
+    )
+
+
+def only_stored_roots(
+    addresses: Iterable[str], environment: BuildEnvironment
+) -> frozenset[str]:
+    return frozenset(
+        address
+        for address in addresses
+        if (concept := environment.concepts.get(address)) is not None
+        and only_stored(concept, environment)
     )
 
 

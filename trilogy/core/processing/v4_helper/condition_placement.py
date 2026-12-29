@@ -38,7 +38,6 @@ from .constants import (
 from .edges import (
     EdgeMap,
 )
-from .materialized_scan import only_stored
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -522,7 +521,7 @@ def _check_final_atoms_precede_aggregates(
         for c in scope.mandatory_list
         if _crosses_outer_aggregate(c)
         and not (literal_producible(c) or _scalar_rooted(c))
-        and not (c.address in scope.scanned and only_stored(c, environment))
+        and c.address not in scope.read_only
     ]
     if not aggregates:
         return

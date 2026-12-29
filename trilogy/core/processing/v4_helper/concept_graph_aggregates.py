@@ -8,13 +8,17 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.processing.discovery_utility import tests_stored_scalars
+from trilogy.core.processing.discovery_utility import (
+    stored_scalar,
+    tests_stored_scalars,
+)
 
 from .concept_graph_alternatives import _lineage_ancestors
 from .concept_graph_base import _effective_label, _Walk, node_id
 from .concept_graph_walk import _add_concept
 from .constants import DepthLabel, EdgeKind
 from .edges import EdgeMap, add_edge, edge_kind, lineage_subgraph
+from .materialized_scan import only_stored_roots
 from .models import ConceptAttrs
 from .projection import decided_at_output_grain, literal_producible
 
@@ -190,6 +194,7 @@ def _feed_scalars_beside_rows(
     rows an aggregate reads, and its one-row root is scanned apart from them.
     Beside a keyed gate it picks the shown rows too, with the gate."""
     graph, edges, attrs = walk.graph, walk.edges, walk.attrs
+    read_only = only_stored_roots(walk.materialized_roots, walk.environment)
     aggregates = [
         n
         for n, node in attrs.items()
@@ -212,20 +217,12 @@ def _feed_scalars_beside_rows(
             gated = any(c.derivation == Derivation.AGGREGATE for c in rows)
             for arg in atom.row_arguments:
                 src = node_id(_effective_label(arg, "", walk.root_like), arg.address)
-                if (
-                    src not in graph
-                    or arg.granularity != Granularity.SINGLE_ROW
-                    or attrs[src].derivation != Derivation.ROOT
-                ):
+                if src not in graph or not stored_scalar(arg, read_only):
                     continue
                 if rows:
                     gates = aggregates
                 else:
-                    gates = (
-                        totals
-                        if tests_stored_scalars(atom, walk.materialized_roots)
-                        else []
-                    )
+                    gates = totals if tests_stored_scalars(atom, read_only) else []
                 for dst in gates or (shown if gated else []):
                     if not graph.has_edge(src, dst):
                         add_edge(graph, edges, src, dst, EdgeKind.CONSTRAINT)

@@ -36,6 +36,7 @@ from .constants import (
 from .edges import (
     EdgeMap,
 )
+from .materialized_scan import only_stored_roots
 from .models import (
     ConceptAttrs,
     GroupAttrs,
@@ -314,13 +315,16 @@ class _PlacementScope:
     condition_producers: set[str]
 
     @cached_property
-    def scanned(self) -> frozenset[str]:
-        """What the plan reads from a table: ROOTs, and the derived values a
-        table stores (`materialized_roots`)."""
-        return frozenset(
-            address
-            for address, ca in self.attrs_by_address.items()
-            if ca.derivation == Derivation.ROOT
+    def read_only(self) -> frozenset[str]:
+        """The derived values the plan reads from a table, as nothing gives
+        what they are computed from (`only_stored`)."""
+        return only_stored_roots(
+            (
+                address
+                for address, ca in self.attrs_by_address.items()
+                if ca.derivation == Derivation.ROOT
+            ),
+            self.environment,
         )
 
     def rowset_boundary_deferred(self, gid: str) -> bool:

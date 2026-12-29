@@ -27,7 +27,7 @@ from trilogy.core.processing.v4_helper import (
     build_strategy_node,
 )
 from trilogy.core.processing.v4_helper.edges import EdgeMap
-from trilogy.core.processing.v4_helper.materialized_scan import only_stored
+from trilogy.core.processing.v4_helper.materialized_scan import only_stored_roots
 from trilogy.core.processing.v4_helper.models import GroupAttrs, PlanFront
 from trilogy.core.processing.v4_helper.plan_front import plan_front
 from trilogy.core.processing.v4_helper.region_domains import (
@@ -366,7 +366,7 @@ def _summary_fallbacks(
         if address in environment.concepts
     }
     # without one that can only be read there is no plan
-    kept = frozenset(a for a, c in concepts.items() if only_stored(c, environment))
+    kept = only_stored_roots(concepts, environment)
     # a rolled total that cannot be placed costs only itself, not every
     # other summary read
     totals = frozenset(
