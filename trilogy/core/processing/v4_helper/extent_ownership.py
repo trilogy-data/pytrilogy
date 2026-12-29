@@ -101,32 +101,30 @@ def elect_extent_owners(
     # source's, which whatever pads it joins its partial one onto: every copy
     # holds every member, so it has no holder.
     for span in sorted(elected - keyspace.completion_kept_spans):
-        if any(span in r.spans for r in keyspace.live_regions) and (
-            leaf := _region_source(span, exposes, group_graph, attrs)
-        ):
-            holders[leaf] = holders.get(leaf, frozenset()) | {span}
+        if any(span in r.spans for r in keyspace.live_regions):
+            for leaf in _region_sources(span, exposes, group_graph, attrs):
+                holders[leaf] = holders.get(leaf, frozenset()) | {span}
     return ExtentOwnership(holders=holders)
 
 
-def _region_source(
+def _region_sources(
     span: str,
     exposes: dict[str, frozenset[str]],
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
-) -> str | None:
-    """The one exposer of `span` padding its region's rows: the exposer
-    reading no other exposer of it, or among several the statement's row
-    stream. One reached only through a group without the span is not read: a
-    WHERE's `count(city) by *` hands the row stream no city."""
+) -> set[str]:
+    """The exposers of `span` padding its region's rows: the one reading no
+    other exposer of it, or among several the statement's row stream and the
+    sources of its gates. A gate without the span (`count(city) by *`) hands
+    the row stream no city, so each side of it pads its own rows."""
     exposers = {g for g, owned in exposes.items() if span in owned}
-    sources = [
-        g
-        for g in exposers
-        if not any(p in exposers for p in group_graph.predecessors(g))
-    ]
-    if len(sources) > 1:
-        sources = [g for g in sources if attrs[g].reason == RootReason.ROW_STREAM]
-    return sources[0] if len(sources) == 1 else None
+    sources = {g for g in exposers if exposers.isdisjoint(group_graph.predecessors(g))}
+    if len(sources) == 1:
+        return sources
+    streams = {g for g in sources if attrs[g].reason == RootReason.ROW_STREAM}
+    if len(streams) != 1:
+        return set()
+    return streams | (sources & nx.ancestors(group_graph, *streams))
 
 
 def null_on_padding(

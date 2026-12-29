@@ -107,7 +107,7 @@ def _holder_read(
         if not held or asked != dc_replace(
             request,
             conditions=None,
-            scope=dc_replace(request.scope, reads=reads - held),
+            scope=dc_replace(request.scope, reads=reads - held, own=asked.scope.own),
         ):
             continue
         needed = request.outputs | {c.address for c in condition_row_args(conditions)}
@@ -189,6 +189,7 @@ def _group_span_scope(
         scope,
         held=scope.held | (held_spans - own - parent_reads - valued),
         reads=held_spans & parent_reads,
+        own=own,
         unextended=_unextended(scope, attrs, gid, group_graph, valued)
         | absent_spans(group, scope.keyspace)
         | _lookup_spans(group_graph, group, gid, scope.keyspace),
