@@ -185,22 +185,38 @@ key region_id int;
 key visit_id int;
 property customer_id.score int;
 property region_id.pop int;
+property visit_id.length int;
 datasource customers (customer_id, score, region_id: ~region_id) grain (customer_id)
 query '''select * from (values (4,10,2), (5,70,3))
     t(customer_id, score, region_id)''';
 datasource regions (region_id, pop) grain (region_id)
 query '''select * from (values (2,6), (3,5)) t(region_id, pop)''';
-datasource visits (visit_id, customer_id: ~customer_id) grain (visit_id)
-query '''select * from (values (3,4), (6,4)) t(visit_id, customer_id)''';
+datasource visits (visit_id, customer_id: ~customer_id, length) grain (visit_id)
+query '''select * from (values (3,4,1), (6,4,1))
+    t(visit_id, customer_id, length)''';
 """
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
 @pytest.mark.parametrize("value", ["case when score > 6 then score end", "score * 1"])
-def test_a_value_two_dimensions_from_the_fact(value: str, spelling: str):
-    select = "where pop > 2 select region_id, sum({v}) as m, count(visit_id) as c;"
+@pytest.mark.parametrize(
+    "select, expected",
+    [
+        (
+            "where pop > 2 select region_id, sum({v}) as m, count(visit_id) as c;",
+            {(2, 10, 2), (3, 70, 0)},
+        ),
+        (
+            "select length, sum({v}) as m, count(region_id) as c;",
+            {(1, 10, 1), (None, 70, 1)},
+        ),
+    ],
+)
+def test_a_value_two_dimensions_from_the_fact(
+    select: str, expected: set, value: str, spelling: str
+):
     sql, rows = answer(SNOWFLAKE, value, spelling, select)
-    assert sorted(rows) == [(2, 10, 2), (3, 70, 0)], sql
+    assert set(rows) == expected, sql
 
 
 TWO_FACTS_NAME_THE_PRODUCT = """
