@@ -3,8 +3,10 @@ the state a duplicated environment compares against its origin."""
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
-from operator import attrgetter, is_
+from itertools import chain
+from operator import attrgetter, is_, is_not, ne
 from typing import TYPE_CHECKING
 from weakref import ReferenceType
 
@@ -16,7 +18,7 @@ if TYPE_CHECKING:
     from trilogy.core.models.environment.environment import Environment
 
 
-_CONCEPT_PARTS = attrgetter(
+_CONCEPT_FIELDS = (
     "lineage",
     "grain",
     "keys",
@@ -27,59 +29,75 @@ _CONCEPT_PARTS = attrgetter(
     "derivation",
     "granularity",
 )
+_CONCEPT_PARTS = attrgetter(*_CONCEPT_FIELDS)
+_SOURCE_PARTS = attrgetter(
+    "columns",
+    "address",
+    "grain",
+    "where",
+    "non_partial_for",
+    "status",
+    "column_level_partial_addresses",
+)
+_COLUMN_PARTS = attrgetter("alias", "concept", "modifiers")
 
 
-def _concept_state(concept: Concept) -> tuple:
-    """What an in-place edit of a concept moves: each part by identity (held,
-    so a replacement cannot reuse its id) and each set's size."""
-    return (
-        *_CONCEPT_PARTS(concept),
-        len(concept.pseudonyms),
-        len(concept.keys or ()),
-        len(concept.modifiers),
-    )
+@dataclass(frozen=True)
+class HeldState:
+    """What an in-place edit of some objects moves: each part by identity
+    (held, so a replacement cannot reuse its id) and each collection's size.
+    Flat, so comparing two is one pass that runs no Python per object."""
 
+    parts: tuple
+    sizes: tuple[int, ...]
 
-def _source_state(datasource: Datasource) -> tuple:
-    """`_concept_state` for a datasource and each of its columns."""
-    return (
-        datasource.columns,
-        datasource.address,
-        datasource.grain,
-        datasource.where,
-        datasource.non_partial_for,
-        datasource.status,
-        datasource.column_level_partial_addresses,
-        *(
-            part
-            for column in datasource.columns
-            for part in (column, column.alias, column.concept, column.modifiers)
-        ),
-        len(datasource.column_level_partial_addresses),
-        *(len(column.modifiers) for column in datasource.columns),
-    )
-
-
-def _same_state(left: tuple, right: tuple) -> bool:
-    # an equal size is not always the same int object
-    return len(left) == len(right) and (
-        all(map(is_, left, right))
-        or all(
-            now is then or (type(now) is int and now == then)
-            for now, then in zip(left, right)
+    def same(self, other: HeldState) -> bool:
+        return (
+            len(self.parts) == len(other.parts)
+            and self.sizes == other.sizes
+            and all(map(is_, self.parts, other.parts))
         )
+
+
+def concept_state(concepts: Collection[Concept]) -> HeldState:
+    return HeldState(
+        parts=tuple(chain.from_iterable(map(_CONCEPT_PARTS, concepts))),
+        sizes=(
+            *[len(c.pseudonyms) for c in concepts],
+            *[len(c.keys or ()) for c in concepts],
+            *[len(c.modifiers) for c in concepts],
+        ),
     )
 
 
-def _model_state(environment: Environment) -> tuple[tuple, ...]:
-    return (
-        *(_concept_state(c) for c in environment.concepts.data.values()),
-        *(_source_state(d) for d in environment.datasources.values()),
+def edited_concepts(now: HeldState, then: HeldState) -> set[int]:
+    """Positions of the concepts edited between two states of one list."""
+    if now.same(then):
+        return set()
+    width = len(_CONCEPT_FIELDS)
+    count = len(now.parts) // width
+    moved = map(is_not, now.parts, then.parts)
+    resized = map(ne, now.sizes, then.sizes)
+    return {i // width for i, hit in enumerate(moved) if hit} | {
+        i % count for i, hit in enumerate(resized) if hit
+    }
+
+
+def source_state(datasources: Collection[Datasource]) -> HeldState:
+    """`concept_state` for datasources and each of their columns."""
+    columns = [column for d in datasources for column in d.columns]
+    return HeldState(
+        parts=(
+            *chain.from_iterable(map(_SOURCE_PARTS, datasources)),
+            *columns,
+            *chain.from_iterable(map(_COLUMN_PARTS, columns)),
+        ),
+        sizes=(
+            *[len(d.columns) for d in datasources],
+            *[len(d.column_level_partial_addresses) for d in datasources],
+            *[len(column.modifiers) for column in columns],
+        ),
     )
-
-
-def _same_model(left: tuple[tuple, ...], right: tuple[tuple, ...]) -> bool:
-    return len(left) == len(right) and all(map(_same_state, left, right))
 
 
 @dataclass(frozen=True)
@@ -92,11 +110,12 @@ class DuplicateOrigin:
 
     parent: ReferenceType[Environment]
     parent_stamp: tuple
-    parent_state: tuple[tuple, ...]
+    parent_concepts: HeldState
+    parent_sources: HeldState
     # this environment's own concepts at duplication, in the parent's order
     concepts: tuple[Concept, ...]
-    concept_states: tuple[tuple, ...]
-    source_states: tuple[tuple, ...]
+    concept_state: HeldState
+    source_state: HeldState
     stamp_tail: tuple
     merges: tuple[tuple[str, str, JoinType], ...]
 

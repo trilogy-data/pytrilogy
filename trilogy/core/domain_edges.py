@@ -7,7 +7,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
-from trilogy.core.enums import JoinType
+from trilogy.core.enums import FunctionType, JoinType
+from trilogy.core.models.author.concept import ConceptRef
+from trilogy.core.models.author.functions import FilterItem, Function
+from trilogy.core.models.author.lineage import RowsetItem
 
 
 class DomainRelation(Enum):
@@ -178,11 +181,6 @@ def structural_domain_edge(concept: Any) -> DomainEdge | None:
     transfer completeness but not distinctness without an injectivity table
     — design doc open question 2).
     """
-    from trilogy.core.enums import FunctionType
-    from trilogy.core.models.author.concept import ConceptRef
-    from trilogy.core.models.author.functions import FilterItem, Function
-    from trilogy.core.models.author.lineage import RowsetItem
-
     lineage = concept.lineage
     if (
         isinstance(lineage, Function)
