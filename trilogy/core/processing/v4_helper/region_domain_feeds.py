@@ -166,10 +166,13 @@ def _reads_only_the_domain(
     product_id` over the products, one row each. Read beside a solid stream
     at a finer grain (the lines), each product's cost would count once per
     line. Not under a WHERE testing a region's rows (`filtered_beside`): the
-    atom reads the solid stream, before the aggregate."""
+    atom reads the solid stream, before the aggregate. A named value (`cost *
+    2`) counts as what it is computed from, save where each group is one row of
+    the domain: repeats cannot add up there, and one scan answers both."""
     held = {ALL_ROWS_ADDRESS, *domain.primary_members}
+    named = a.aggregate_input_grain != a.grain_components
     return all(
-        read in held or _computed_from(read, held, environment)
+        read in held or (named and _computed_from(read, held, environment))
         for member in a.primary_members
         for read in lineage_reads(member, environment)
     )
