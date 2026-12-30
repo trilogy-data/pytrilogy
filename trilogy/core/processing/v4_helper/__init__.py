@@ -17,7 +17,8 @@ Each stage of discovery lives in its own module:
                         _region_reads, _witness, over keyspace_entities
                         and keyspace_facts)
     region_domains    : a region's own rows as a domain (region_domain_scope,
-                        _feeds, _streams, over region_domain_base)
+                        _feeds, _streams, over region_domain_base);
+                        region_entry says where its rows enter
     group_graph       : stage 2: collapse concepts into co-projectable groups
                         (steps: group_graph_sets, _reads, _contracts,
                         _buckets, _conditions, over group_graph_base;

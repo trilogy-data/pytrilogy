@@ -163,7 +163,8 @@ def test_uncovered_final_is_the_first_planned_group():
 
 def test_bridge_candidates_are_planned_groups_decided_before_the_consumer():
     graph = nx.DiGraph()
-    graph.add_edges_from([("root", "basic"), ("basic", "agg"), ("agg", FINAL_NODE_ID)])
+    graph.add_edges_from([("root", "basic"), ("basic", "agg")])
+    graph.add_edges_from((g, FINAL_NODE_ID) for g in ("root", "basic", "agg"))
     attrs = {
         g: _attrs(Derivation.ROOT) for g in ("root", "basic", "agg", FINAL_NODE_ID)
     }
@@ -173,9 +174,19 @@ def test_bridge_candidates_are_planned_groups_decided_before_the_consumer():
     assert _bridge_candidates(graph, {}, attrs, ["root", "agg"], "agg") == ["root"]
 
 
+def test_a_group_with_no_edge_to_final_bridges_nothing_there():
+    graph = nx.DiGraph()
+    graph.add_edges_from([("domain", "agg"), ("agg", FINAL_NODE_ID)])
+    attrs = {g: _attrs(Derivation.ROOT) for g in ("domain", "agg", FINAL_NODE_ID)}
+    planned = ["domain", "agg"]
+    assert _bridge_candidates(graph, {}, attrs, planned) == ["agg"]
+    assert _bridge_candidates(graph, {}, attrs, planned, "agg") == ["domain"]
+
+
 def test_condition_phase_group_bridges_last():
     graph = nx.DiGraph()
-    graph.add_edges_from([("root", "agg"), ("root_d1", "gate"), ("agg", FINAL_NODE_ID)])
+    graph.add_edges_from([("root", "agg"), ("root_d1", "gate")])
+    graph.add_edges_from((g, FINAL_NODE_ID) for g in ("root", "agg", "root_d1", "gate"))
     attrs = {g: _attrs(Derivation.ROOT) for g in ("root", "agg", FINAL_NODE_ID)}
     for g in ("root_d1", "gate"):
         attrs[g] = GroupAttrs(
@@ -408,7 +419,8 @@ def test_parent_covered_only_by_a_sibling_holding_its_planned_regions():
 
 def test_a_set_bridges_nothing():
     graph = nx.DiGraph()
-    graph.add_edges_from([("root", "set"), ("set", "rows"), ("rows", FINAL_NODE_ID)])
+    graph.add_edges_from([("root", "set"), ("set", "rows")])
+    graph.add_edges_from((g, FINAL_NODE_ID) for g in ("root", "set", "rows"))
     edges = {
         ("root", "set"): EdgeAttrs(kind=EdgeKind.LINEAGE),
         ("set", "rows"): EdgeAttrs(kind=EdgeKind.EXISTENCE),

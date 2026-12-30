@@ -506,13 +506,27 @@ def _only_lookup_joins(joins: Iterable[SourceJoin | UnnestJoin]) -> bool:
     )
 
 
+def _folded_past_null_key(source: QueryDatasource) -> bool:
+    """`source` groups by a key its declared grain dropped as determined
+    (`region` under `city`), which it is only where the grain is not NULL: the
+    regions of no city are a row each."""
+    grain = source.grain.components
+    if not any(c.address in grain for c in source.nullable_concepts):
+        return False
+    return any(
+        c.purpose == Purpose.KEY and c.address not in grain
+        for c in source.output_concepts
+    )
+
+
 def unique_at_declared_grain(source: GrainSource) -> bool:
     """Whether ``source`` emits at most one row per its own declared grain.
 
     A datasource's ``grain(...)`` is a uniqueness contract, and a GROUP
-    re-establishes uniqueness. Everything else passes its inputs' rows
-    through, so it only holds the contract when every row-feeding input is
-    itself unique at a grain the declaration already covers: a projection
+    re-establishes uniqueness (`_folded_past_null_key` aside). Everything else
+    passes its inputs' rows through, so it only holds the contract when every
+    row-feeding input is itself unique at a grain the declaration already
+    covers: a projection
     over a finer-grained input declares the grain it is heading for, not one
     it has reached, and a UNION stack concatenates its arms so a key in two
     arms arrives twice. Lookup joins neither add rows nor need their grain
@@ -521,7 +535,7 @@ def unique_at_declared_grain(source: GrainSource) -> bool:
     if isinstance(source, BuildDatasource):
         return True
     if source.source_type == SourceType.GROUP:
-        return True
+        return not _folded_past_null_key(source)
     if source.source_type == SourceType.UNION:
         return False
     if not _only_lookup_joins(source.joins):

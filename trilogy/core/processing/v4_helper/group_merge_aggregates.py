@@ -10,6 +10,7 @@ from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.build.naming import generate_concept_name
+from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.nodes import StrategyNode
 
 from .constants import EdgeKind
@@ -135,6 +136,22 @@ def _pre_merge_group_parents(
     )
 
 
+def _keyed_on_regions(
+    grain: frozenset[str], spans: frozenset[str], keyspace: Keyspace
+) -> bool:
+    """A value by `grain` is one per row of the regions `spans` keep apart:
+    each carries the keys, or it is one value for the whole statement."""
+    keys = grain - {ALL_ROWS_ADDRESS}
+    return bool(grain) and (
+        keys <= spans
+        or all(
+            keyspace.carried_on(key, region)
+            for region in keyspace.live_regions_within(spans)
+            for key in keys
+        )
+    )
+
+
 def _region_aggregate_parents(
     m: _ParentMerge,
     parent_builds: list[ParentBuild],
@@ -155,9 +172,9 @@ def _region_aggregate_parents(
     # arguments are computed on the solid rows first, then the
     # region's rows pad them.
     domain_spans: frozenset[str] = frozenset().union(*reads)
-    # a condition feeder keyed by the span (`count(return_id) by
-    # item_sk = 0`) is a value per member of the region: it joins
-    # the united rows, not the solid stream, or a member the solid
+    # a condition feeder keyed on what the region carries (`count(return_id)
+    # by item_sk = 0`, or `by brand`) is a value per member of the region: it
+    # joins the united rows, not the solid stream, or a member the solid
     # stream lacks (an item with returns and no sale) is padded
     # past it and reads its count as 0. So does one value for the
     # whole statement (`avg(bal) by *`), NULL on a padded row when
@@ -167,8 +184,11 @@ def _region_aggregate_parents(
         for p, build in zip(parents, parent_builds)
         if p not in domains
         and edge_kind(group_edges, build.group_id, gid) == EdgeKind.CONSTRAINT
-        and attrs[build.group_id].grain_components
-        and attrs[build.group_id].grain_components <= domain_spans | {ALL_ROWS_ADDRESS}
+        and _keyed_on_regions(
+            attrs[build.group_id].grain_components,
+            domain_spans,
+            environment.span_scope.keyspace,
+        )
     ]
     solid_parents = [p for p in parents if p not in domains and p not in feeders]
     solid = _pre_merge_group_parents(m, solid_parents)

@@ -84,6 +84,15 @@ So extent routing is a decision, taken once, before any node is built.
    **extent-free** for the holder's span: it holds it (`SpanScope.held`). A
    completion has no holder, so any group may pad it, bar a lookup (above).
 
+Where a region's rows enter is decided first (`region_entry`), by where
+the row stream joins the region's source. An aggregate keyed on what only that
+source holds (`by pop`) puts the join below it: the region's rows enter there
+(`DomainKind.PADDED`), and a gate joins the one stream once. Where every
+aggregate is keyed on the spans (`by city`), the solid rows group without the
+source, and the rows come from a domain of their own (`DomainKind.OWN`). They
+do too wherever an aggregate or FINAL would take a value off a padded row, or
+the stream would fork under a gate (`rows_enter_below` names each case).
+
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and it
 holds every region those spans keep apart: twins (`{model_code}` and
@@ -191,6 +200,52 @@ undemanded region carries too would keep the same rows but type
 dimension-chain joins FULL where they are INNER. The keyspace says which
 columns ride a span (`Keyspace.carried_on`), and nothing about the carried
 marks reads the election. Past the merge, nothing reads the routing itself.
+
+## Rows a WHERE and several aggregates share
+
+`region_rows.host_region_rows` mints one group under FINAL that unites the
+solid rows with the region domains, applies the WHERE there, and feeds every
+aggregate and FINAL. Without it, aggregates keyed apart
+(`max(x) by climate` beside `sum(x) by region`) meet at FINAL through a domain
+no WHERE has cut, which holds pairs the WHERE rejected.
+
+It is minted only where the rows really are one stream: one ROOT scan at the
+grain of the aggregated values, each domain feeding every aggregate that
+counts it, and no other reader of either. Two rules keep a region's rows single:
+
+- The scan holds a region that has no domain. A domain's scan beside it does
+  not extend that region too (`group_build._spans_beside_domain`), and the scan
+  supplies that region's columns (`GroupAttrs.solid_region_columns`).
+- On the scan, a region's rows are NULL on the keys they lack, as a fact with
+  no such key is. A WHERE aggregate by one of those keys has a value for the
+  facts only, so no host is minted there (`_Stream.tested_apart`).
+
+## No row the WHERE never met
+
+`region_coverage` holds one rule for every way an atom is placed: FINAL reads a
+region's rows from groups past the atom, or tests the atom itself. It follows
+the rows from each domain along the graph's row edges and stops at the atom's
+hosts; a group reached and feeding FINAL holds untested rows. What FINAL needs
+of it that no tested reader of it holds decides:
+
+- nothing: the edge to FINAL goes;
+- a value the tested readers' columns fix (`state` of a tested `user_id`): the
+  group stays, as a lookup;
+- anything else: FINAL is a host of the atom too (`with_final_hosts`).
+
+A host may read the domain's rows itself, through the value it tests (`up_name`
+of every customer, for `up_name in <set>`). An atom no NULL passes then keeps no
+row beside those, so the domain's own edges to the host's readers carry nothing
+new and are dropped (`_edges_past_hosts`).
+
+`with_final_hosts` answers during placement, so the passes after it read the
+hosts as they are. `read_tested_rows` asks the same question of the finished
+placements, drops the edges, and raises on a gap left open. The FINAL's cover,
+its bridges and its region contributors are then elected from the groups with an
+edge to it: a dropped group cannot come back as a side of a join.
+
+The rule keeps unfiltered rows out. It does not say that every row the WHERE
+keeps is there: that is the job of the shared rows above.
 
 ## Identity
 

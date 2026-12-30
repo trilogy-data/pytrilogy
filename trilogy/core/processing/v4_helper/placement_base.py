@@ -67,8 +67,9 @@ class PlacementReason(Enum):
     # A row atom keyed on a pinned value's anchors, restricting the scan the
     # pin is evaluated over to the select's rows.
     PIN_INPUT = "pin_input"
-    # A WHERE over a scoped rowset join, applied once on the joined rows that
-    # every aggregate over them and FINAL read (`joined_rows`).
+    # A WHERE over a scoped rowset join, or over rows united with a region's,
+    # applied once on the rows that every aggregate over them and FINAL read
+    # (`joined_rows`, `region_rows`).
     JOINED_ROWS = "joined_rows"
 
 

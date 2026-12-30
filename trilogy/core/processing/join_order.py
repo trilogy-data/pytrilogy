@@ -259,11 +259,11 @@ def _next_right(
     """The side the walk joins next, and whether it pairs with a walked one."""
     touching = _touching(facts, unjoined, walked)
     whole = [side for side in touching if facts.whole(side, walked)]
+    whole = _stitched(facts, whole, eligible_left) or whole
     whole = [s for s in whole if not facts.awaits_its_key(s, walked)] or whole
     seeds = _island_seeds(facts, unjoined)
     right = min(
-        _stitched(facts, whole, eligible_left)
-        or whole
+        whole
         or _stitched(facts, touching, eligible_left)
         or touching
         or _stitched(facts, seeds, eligible_left)

@@ -41,12 +41,14 @@ def pairing_keys(grain: Iterable[str]) -> frozenset[str]:
 
 
 class JoinedRows(Enum):
-    """The groups holding a scoped rowset join's rows (`joined_rows`)."""
+    """The groups holding rows several aggregates share: a scoped rowset
+    join's (`joined_rows`), or a statement's with its region domains'
+    (`region_rows`)."""
 
     # the rowsets joined, every padded row kept: what a WHERE aggregate over
     # the joined rows reads
     PADDED = "padded_rows"
-    # that join under the WHERE: what the select's aggregates and FINAL read
+    # those rows under the WHERE: what the select's aggregates and FINAL read
     HOST = "joined_rows"
 
 
@@ -64,7 +66,8 @@ class DomainKind(Enum):
     # an authored coalescing relation (`union join ocust = cid`) unions the
     # region's key, and the union machinery builds it
     RELATION = "relation"
-    # not modelled: the padded plan stands in for the domain
+    # the region's rows enter the row stream itself, where it joins their
+    # source
     PADDED = "padded"
 
 
@@ -227,6 +230,9 @@ class GroupAttrs(_HeldKeys, Labelled):
     boundary: str | None = None
     # See `GroupBucket.joined_rows`.
     joined_rows: JoinedRows | None = None
+    # On a host of region rows: what the regions with no domain carry. The
+    # solid scan holds their rows, so it supplies these beside a domain.
+    solid_region_columns: frozenset[str] = frozenset()
     primary_members: tuple[str, ...] = ()
     # See `GroupBucket.carried_spans`.
     carried_spans: tuple[str, ...] = ()
@@ -271,7 +277,7 @@ class GroupAttrs(_HeldKeys, Labelled):
     # rows (`region_domains.decide_region_domains`): the region's spans.
     extent_spans: frozenset[str] = frozenset()
     # Of `extent_spans`, the ones bound `?` by some source whose NULL member
-    # the domain holds (`region_domain_scope._takes_a_value_on_a_null_member`).
+    # the domain holds (`region_domain_base._takes_a_value_on_a_null_member`).
     null_member_spans: frozenset[str] = frozenset()
     # a set source whose EXISTENCE edge `_drop_implied_ordering_edges` took
     # (its consumer already reaches it by lineage): still read as a set
@@ -552,7 +558,7 @@ class GroupBucket(_HeldKeys, Labelled):
     discriminator: str = ""
     # The rowset a ROWSET bucket is the boundary of; None for any other.
     boundary: str | None = None
-    # Set on the two groups `joined_rows` mints; None for any other.
+    # Set on the groups `joined_rows` and `region_rows` mint; None otherwise.
     joined_rows: JoinedRows | None = None
     # Grain to normalize this aggregate's inputs to before aggregating.
     aggregate_input_grain: frozenset[str] = frozenset()
