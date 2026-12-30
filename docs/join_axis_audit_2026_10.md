@@ -433,8 +433,13 @@ elections).
 computes inline is decided once, before any node is built
 (`_inlined_groups`), in build order over a copy of the plan each earlier fold
 is applied to. It reads stage-2 facts only (`_PlannedReads`): what a parent
-renders, the derivations above it, and, for a ROOT parent, whether its scan
-groups its rows.
+renders and the derivations above it. It once also refused a fold over a ROOT
+whose scan groups its rows, read off an early source search (`scan_regroups`).
+That check is gone: a grouped scan is its own node with its own rows, whichever
+group computes an expression over them. Refusing the fold was also wrong: beside
+`count(order_id)`, `max(w2)` for a named `w2 <- weight * 2` read only suppliers
+with an order, where `max(weight * 2)` read them all. The search ran before any
+group had its span scope, and could pick other tables than the build does.
 
 **The fold, applied before the loop.** Every fold is applied before the
 first group is built, and the build loop no longer reads a node to decide one.
@@ -456,26 +461,6 @@ stream computes a member only off what its row parents render
 (`_PlannedReads._computes`). A condition-phase filter over a `root_d1` the
 demand pass left without `v` renders no `v ? v > 5`, so it can't stand in for
 the folded value (`test_where_on_aggregate_with_ratio_of_aggregates`).
-
-The scan verdict had two bugs, both found by running the stage-2 rule beside
-the built one. The search names an equivalence class by its representative,
-which may be an alias an earlier statement left in the environment
-(after `select supplier_id as sid`, `_virt_func_alias_…` names `supplier_id`).
-`scan_regroups` looked that address up in the environment, found nothing, read
-the source for no columns, and called it grouped. It also read a class by the
-source's binding where the build reads the request's own concept
-(`local._cs_ui_cs_ui_item_id` for `cs.item.sk` beside the q64 rowset). It now
-names each class as the request does, and otherwise by the column the source
-binds, the way the emission does.
-
-Whether a ROOT's scan groups is the network search's answer: the sources it
-picks, each read for the columns it provides and the keys it joins on, and
-grouped when the datasource is finer than those or declares no grain
-(`source_planning.scan_regroups` over `datasource_regroups`, the one rule
-`create_datasource_node` applies). The search is pure and memoized on the
-request, so asking it at stage 2 builds nothing. A grain read off datasource
-metadata alone missed the source a merge reads for its join keys (`items`
-read for `(order_id, product_id)` beside `orders` and `products`).
 
 A ROOT renders the columns it scans: its outputs, or its members when the
 demand pass left it none. A member the demand pass dropped is no column of it
@@ -500,12 +485,6 @@ SQL capture over the same 6,920 tests against main moved no plan. The 43
 statements that differ are column order that follows the hash seed (the
 `test_grain_check_exact` validation query; `test_gcat::test_environment`), a
 temp-table hash and a test skipped on one side. 0 of 205 corpus plans moved.
-
-**One arm_local rule.** A ROOT's scan verdict at stage 2 reads `arm_local`
-as its build does (`_arm_local`): off the plan before any fold, or'd with
-`arms_delivered`. The stage-2 rule had read the partly folded copy and
-dropped `arms_delivered`; the graphs agreed everywhere, the flag did not.
-Over 657 scan verdicts the flag moved and the verdict never did.
 
 **The unreadable-inline guard, at stage 2.** `_inlined_groups` raises when an
 aggregate's planned inputs don't render a member folded into it, or a

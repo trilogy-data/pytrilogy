@@ -3,7 +3,6 @@ coalescing-axis sources."""
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Sequence
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
@@ -25,22 +24,16 @@ from trilogy.core.processing.node_generators.common import (
 from trilogy.core.processing.node_generators.presence_probe import (
     gen_coalescing_axis_node,
 )
-from trilogy.core.processing.node_generators.select_helpers.datasource_nodes import (
-    datasource_regroups,
-)
 from trilogy.core.processing.nodes import SelectNode, StrategyNode
 from trilogy.core.processing.utility import walk_lineage
 from trilogy.core.processing.v4_helper.condition_injection import condition_row_args
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from trilogy.core.processing.v4_helper.history import V4History
-from trilogy.core.processing.v4_helper.network_build import build_source_network
 from trilogy.core.processing.v4_helper.network_inputs import terminal_addresses
 from trilogy.core.processing.v4_helper.network_model import SearchResult, SourceNetwork
 from trilogy.core.processing.v4_helper.network_search import search_sources
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,
-    _arms,
-    _chosen_source_concepts,
     _requested_concepts,
 )
 from trilogy.utility import UniqueList, unique
@@ -235,49 +228,6 @@ def _search_concepts_for_bridge(request: SourceRequest) -> list[BuildConcept]:
     # relation is a model/request defect the search must never arbitrate.
     validate_relation_paths(request.environment, concepts)
     return concepts
-
-
-def scan_regroups(request: SourceRequest) -> bool:
-    """Whether the scan this request plans groups its rows: a source the
-    search picks is finer than what it is read for, the columns it provides
-    and the keys it joins on (`datasource_regroups`). Read off the search
-    alone, so it is known before any node is built."""
-    concepts = _search_concepts_for_bridge(request)
-    network = build_source_network(
-        concepts,
-        request.environment,
-        request.graph,
-        request.conditions,
-        request.deferred_conditions,
-        request.arm_local,
-    )
-    solution = _memoized_search(network, request.history).solution
-    if solution is None:
-        return False
-    named: dict[str, list[BuildConcept]] = defaultdict(list)
-    for concept in concepts:
-        named[network.equivalence.get(concept.address, concept.address)].append(concept)
-    for node in solution.sources:
-        datasource = network.candidates[node].datasource
-        read = set(solution.assignments.get(node, ())).union(
-            *(keys for pair, keys in solution.join_keys.items() if node in pair)
-        )
-        # a class is read as the request names it, as the scan is built;
-        # else as the column the source binds for its representative
-        read_concepts = [
-            concept
-            for a in sorted(read)
-            for concept in named.get(a)
-            or _chosen_source_concepts(request.environment, network, [node], a)
-        ]
-        if datasource is None:
-            continue
-        if any(
-            datasource_regroups(arm, read_concepts, request.environment)
-            for arm in _arms(datasource)
-        ):
-            return True
-    return False
 
 
 def _memoized_search(network: SourceNetwork, history: V4History) -> SearchResult:

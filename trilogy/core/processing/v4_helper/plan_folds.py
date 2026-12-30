@@ -12,9 +12,7 @@ from trilogy.core.enums import (
     Derivation,
 )
 from trilogy.core.exceptions import UnresolvableQueryException
-from trilogy.core.graph_models import ReferenceGraph
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
-from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.processing.grain_utility import grain_claim_unheld
@@ -42,7 +40,6 @@ from .group_graph_base import (
     read_row_parents,
     row_parents,
 )
-from .history import V4History
 from .models import (
     GroupAttrs,
 )
@@ -53,8 +50,6 @@ from .projection import (
     satisfiable_from,
 )
 from .renders import renders
-from .source_request import SourceRequest
-from .source_search import scan_regroups
 from .strategy_common import (
     _aggregate_row_preserving_inputs,
     _concept_at,
@@ -109,18 +104,13 @@ class _PlannedReads:
     rendered: dict[str, frozenset[str]]
     decided: set[str]
     environment: BuildEnvironment
-    g: ReferenceGraph
-    history: V4History
-    # a ROOT's scan verdict: the search behind it is asked once per plan
-    scans: dict[str, bool]
-    arms_delivered: bool
     mandatory_list: list[BuildConcept]
 
     def over(
         self, rendered: dict[str, frozenset[str]], before: list[str]
     ) -> "_PlannedReads":
         """These reads once the plan renders `rendered`, the groups of `before`
-        still in it decided. The scan verdicts stay shared."""
+        still in it decided."""
         return dc_replace(
             self,
             rendered=rendered,
@@ -136,27 +126,8 @@ class _PlannedReads:
     def barrier(self, gid: str) -> bool:
         return any(
             self.attrs[g].derivation in _BARRIER_DERIVATIONS
-            or (self.attrs[g].derivation == Derivation.ROOT and self._scan_groups(g))
             for g in {gid, *nx.ancestors(self.group_graph, gid)}
             if g in self.attrs
-        )
-
-    def _scan_groups(self, gid: str) -> bool:
-        """Whether a ROOT's scan dedups its rows (`scan_regroups`)."""
-        if gid not in self.scans:
-            self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
-        return self.scans[gid]
-
-    def _scan(self, group: GroupAttrs, arm_local: bool) -> bool:
-        return scan_regroups(
-            SourceRequest(
-                outputs=_concepts_at(self.environment, _select_addresses(group)),
-                environment=self.environment,
-                graph=self.g,
-                history=self.history,
-                conditions=where_of(group.condition_atoms),
-                arm_local=arm_local,
-            )
         )
 
     def regroups(self, outputs: list[BuildConcept], gids: list[str]) -> bool:
@@ -495,9 +466,6 @@ def _inlined_groups(
     order: list[str],
     environment: BuildEnvironment,
     mandatory_list: list[BuildConcept],
-    g: ReferenceGraph,
-    history: V4History,
-    arms_delivered: bool,
 ) -> "_FoldPlan":
     """The inline fold, decided before anything is built. Each group is
     judged in build order off what the groups before it render, over a copy of
@@ -513,10 +481,6 @@ def _inlined_groups(
         rendered,
         set(),
         environment,
-        g,
-        history,
-        {},
-        arms_delivered,
         mandatory_list,
     )
     plan = _Plan(graph, edges, planned)
@@ -545,9 +509,6 @@ def _build_plan_folds(
     attrs: dict[str, GroupAttrs],
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
-    g: ReferenceGraph,
-    history: V4History,
-    arms_delivered: bool,
 ) -> tuple[list[str], _Plan, _FoldPlan]:
     """The build order, the plan before any fold, and the inline fold."""
     order = _topological_order(group_graph, group_edges)
@@ -564,8 +525,5 @@ def _build_plan_folds(
         order,
         environment,
         mandatory_list,
-        g,
-        history,
-        arms_delivered,
     )
     return order, readers, folds

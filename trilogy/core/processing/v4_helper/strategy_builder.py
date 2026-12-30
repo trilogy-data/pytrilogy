@@ -88,9 +88,6 @@ def build_strategy_node(
         attrs,
         mandatory_list,
         environment,
-        g,
-        history,
-        arms_delivered,
     )
     ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
     plan_scope = environment.span_scope

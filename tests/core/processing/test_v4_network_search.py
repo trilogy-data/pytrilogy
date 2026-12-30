@@ -1112,7 +1112,6 @@ def _captured_network_requests(monkeypatch, model: str, query: str):
     """Every `(concepts, environment, graph, conditions)` the planner labeled a
     network from, so a test can re-label a MODIFIED graph for the same request."""
     import trilogy.core.processing.v4_helper.source_planning as sp
-    import trilogy.core.processing.v4_helper.source_search as ss
     from trilogy.core.processing.v4_helper.network_build import (
         build_source_network as real_build,
     )
@@ -1139,7 +1138,6 @@ def _captured_network_requests(monkeypatch, model: str, query: str):
         )
 
     monkeypatch.setattr(sp, "build_source_network", capturing_build)
-    monkeypatch.setattr(ss, "build_source_network", capturing_build)
     env = Environment()
     env.parse(model)
     DuckDBDialect().generate_queries(env, env.parse(query)[1])
