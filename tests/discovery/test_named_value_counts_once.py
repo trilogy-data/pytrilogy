@@ -116,12 +116,17 @@ TWO_FACTS = """
 key order_id int;
 key visit_id int;
 key customer_id int;
+key product_id int;
 property order_id.amount int;
+property product_id.price int;
 property customer_id.score int;
 property customer_id.tier string;
-datasource orders (order_id, customer_id: ~customer_id, amount) grain (order_id)
-query '''select * from (values (1,1,5), (2,1,9), (3,2,7), (4,3,8))
-    t(order_id, customer_id, amount)''';
+datasource orders (order_id, customer_id: ~customer_id, product_id, amount)
+grain (order_id)
+query '''select * from (values (1,1,1,5), (2,1,2,9), (3,2,2,7), (4,3,2,8))
+    t(order_id, customer_id, product_id, amount)''';
+datasource products (product_id, price) grain (product_id)
+query '''select * from (values (1,2), (2,4)) t(product_id, price)''';
 datasource visits (visit_id, customer_id: ~customer_id) grain (visit_id)
 query '''select * from (values (1,1), (2,1), (3,2), (4,4))
     t(visit_id, customer_id)''';
@@ -152,6 +157,18 @@ query '''select * from (values
         (
             "where amount > 6 select sum({v}) as m, count(visit_id) as c;",
             [(200, 3)],
+        ),
+        (
+            "where price > 2 select sum({v}) as m, count(visit_id) as c;",
+            [(200, 3)],
+        ),
+        (
+            "where price > 2 select customer_id, sum({v}) as m, count(visit_id) as c;",
+            [(1, 20, 2), (2, 40, 1), (3, 140, 0)],
+        ),
+        (
+            "where amount > 6 select customer_id, max({v}) as m, count(visit_id) as c;",
+            [(1, 20, 2), (2, 40, 1), (3, 140, 0)],
         ),
     ],
 )

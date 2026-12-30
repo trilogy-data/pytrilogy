@@ -153,12 +153,10 @@ def _pair_siblings(
             _structural_partial(other, c) and c.concept.address in key_spellings
             for c in other.columns
         )
-        if grain & key_spellings:
+        # a fact binding the key as a column (an order's customer) holds its
+        # members as surely as one keyed by it
+        if key_spellings & (grain | {c.concept.address for c in other.columns}):
             (partials if partial else anchors).append(other)
-        # a fact binding the key complete as a column (an order's customer)
-        # holds its members as surely as one keyed by it
-        elif not partial and key_spellings & {c.concept.address for c in other.columns}:
-            anchors.append(other)
     return anchors, partials
 
 
