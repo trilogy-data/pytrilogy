@@ -4,7 +4,7 @@ and the parents already at that grain."""
 from collections.abc import Mapping
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.enums import Derivation
+from trilogy.core.enums import Derivation, Purpose
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines
@@ -137,22 +137,31 @@ def _parents_already_at_input_grain(
     return all(_at_input_grain(parent, keys, environment) for parent in parents)
 
 
-def _takes_a_value_off_its_key(
+def _counts_values_off_their_key(
     outputs: list[BuildConcept],
     primary_addrs: set[str],
     parents: list[StrategyNode],
     partials: Mapping[str, BuildConcept],
 ) -> bool:
-    """An argument takes a value on rows whose key is NULL (`case ... else
-    'other'` on a line with no return). Those rows name no one entity, so each
-    is counted, and a dedup on the key would make them one."""
+    """Every argument a repeat could change takes a value on rows whose key is
+    NULL (`case ... else 'other'` on a line with no return). Those rows name no
+    one entity, so each is counted, and a dedup on the key would make them one.
+    A derived key is no such value: it ranges over its distinct members."""
     nullable = {c.address for p in parents for c in p.resolve().nullable_concepts}
-    return any(
-        null_sensitive(arg) and arg.grain.components & nullable
+    read = [
+        arg
         for c in outputs
-        if c.address in primary_addrs and isinstance(c.lineage, BuildAggregateWrapper)
+        if c.address in primary_addrs
+        and isinstance(c.lineage, BuildAggregateWrapper)
+        and c.lineage.function.operator not in REPEAT_BLIND_AGGREGATES
         for arg in sourced_function_arguments(c, partials)
-        if isinstance(arg, BuildConcept)
+    ]
+    return bool(read) and all(
+        isinstance(arg, BuildConcept)
+        and arg.purpose != Purpose.KEY
+        and null_sensitive(arg)
+        and bool(arg.grain.components & nullable)
+        for arg in read
     )
 
 
@@ -340,7 +349,7 @@ def _dedup_aggregate_input(
             parents, a.aggregate_input_grain, environment
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
-        and not _takes_a_value_off_its_key(
+        and not _counts_values_off_their_key(
             outputs, primary_addrs, parents, environment.partial_sources
         )
     )

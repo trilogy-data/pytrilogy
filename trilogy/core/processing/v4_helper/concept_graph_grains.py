@@ -755,6 +755,7 @@ def _aggregate_input_grain(
         # rowset member is read at its rowset's identity, as a bare one is.
         if isinstance(arg, BuildConcept):
             sub_args = [arg]
+            input_grain.update(_filtered_row_grain(arg))
         elif isinstance(arg, BuildConceptArgs):
             sub_args = [
                 c
@@ -793,7 +794,6 @@ def _aggregate_input_grain(
                 input_grain.update(sub.keys)
             elif sub.grain:
                 input_grain.update(sub.grain.components)
-            input_grain.update(_filtered_row_grain(sub))
     # GLOBAL aggregates only: their whole population IS the joined axis, so a
     # composite relation's row identity must include every leg (the presence
     # sums over `union join a.k = b.k and a.e = b.e` dedup per (k, e) pair).
@@ -809,7 +809,8 @@ def _aggregate_input_grain(
 
 def _filtered_row_grain(concept: BuildConcept) -> set[str]:
     """A filtered derived value (`label ? amount > 4`) is one per row its
-    condition tests, named or inline; a filtered column stays its key's."""
+    condition tests, named or inline; a filtered column stays its key's. One an
+    expression reads (`case when label ? ... is null`) is read at its key."""
     lineage = concept.lineage
     if (
         not isinstance(lineage, BuildFilterItem)
