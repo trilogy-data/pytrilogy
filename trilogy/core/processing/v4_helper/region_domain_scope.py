@@ -27,7 +27,7 @@ from .region_domain_base import (
     _region_is_demanded,
     region_scope,
 )
-from .region_entry import grouped_away, rows_enter_below
+from .region_entry import grouped_away, rows_enter_below, rows_filtered_together
 from .region_reads import (
     fed_gate,
     inline_arguments_taking_a_value,
@@ -390,6 +390,10 @@ def _region_domain(
         return shared
     if not (named or inline) and rows_enter_below(scope, concept_attrs, mandatory_list):
         return scope.domain(DomainKind.PADDED, note="joined below an aggregate")
+    if not (named or inline) and rows_filtered_together(
+        scope, conditions, mandatory_list
+    ):
+        return scope.domain(DomainKind.PADDED, note="a WHERE across regions")
     sources = [
         b for b in scope.eligible if _pads_region(b, region, keyspace, environment)
     ]

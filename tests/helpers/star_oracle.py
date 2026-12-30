@@ -145,6 +145,23 @@ WHERES: dict[str, Callable[[Row], bool]] = {
     "o_name = 'Yank' or o_city = 'c2'": lambda r: r.get("o_name") == "Yank"
     or r.get("o_city") == "c2",
 }
+# one atom over two or three dimensions; apart from WHERES, which the seeds draw on
+ACROSS: dict[str, Callable[[Row], bool]] = {
+    "o_name = 'Xray' or mname = 'm3'": WHERES["o_name = 'Xray' or mname = 'm3'"],
+    "o_city = 'c3' or d_name = 'Yank'": lambda r: r.get("o_city") == "c3"
+    or r.get("d_name") == "Yank",
+    "o_code = 'Y' or year = 2000": lambda r: r.get("o_code") == "Y"
+    or r.get("year") == 2000,
+    "d_code = 'W' or model = 3": lambda r: r.get("d_code") == "W"
+    or r.get("model") == 3,
+    "o_name = 'Vern' or d_name = 'Whis' or mname = 'm2'": lambda r: (
+        r.get("o_name") == "Vern" or r.get("d_name") == "Whis" or r.get("mname") == "m2"
+    ),
+    "(o_name = 'Yank' or mname = 'm3') and o_city is not null": lambda r: (
+        (r.get("o_name") == "Yank" or r.get("mname") == "m3")
+        and r.get("o_city") is not None
+    ),
+}
 
 
 def _measure(measure: str, rows: list[Row]) -> object:
@@ -155,9 +172,10 @@ def _measure(measure: str, rows: list[Row]) -> object:
 
 def _expected(dims: list[str], measures: list[str], where: str) -> list[tuple]:
     read = {*dims, *(MEASURES[m][0] for m in measures)}
+    keeps = {**WHERES, **ACROSS}[where]
     groups: dict[tuple, list[Row]] = defaultdict(list)
     for row in _universe():
-        if WHERES[where](row) and read & row.keys():
+        if keeps(row) and read & row.keys():
             groups[tuple(row.get(d) for d in dims)].append(row)
     return [
         (*group, *(_measure(m, rows) for m in measures))

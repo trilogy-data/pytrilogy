@@ -135,10 +135,25 @@ def _region_peers(reads: _RegionReads, full: frozenset[str]) -> frozenset[str]:
 def _region_emptied_by(
     reads: _RegionReads, full: frozenset[str], reach: frozenset[str]
 ) -> frozenset[str]:
+    """A NULL the WHERE rejects, or one on every side of an `or` of it."""
+    emptied = _absent_on(reads.rejected, reads, full, reach)
+    for sides in reads.sides_rejected:
+        absent = [_absent_on(side, reads, full, reach) for side in sides]
+        if all(absent):
+            emptied = emptied.union(*absent)
+    return emptied
+
+
+def _absent_on(
+    addresses: set[str],
+    reads: _RegionReads,
+    full: frozenset[str],
+    reach: frozenset[str],
+) -> frozenset[str]:
     facts = reads.facts
     return frozenset(
         a
-        for a in reads.rejected
+        for a in addresses
         if not _arm_keys(
             reads.keys_by_address.get(a, frozenset()), full, reads.axis_arms
         )

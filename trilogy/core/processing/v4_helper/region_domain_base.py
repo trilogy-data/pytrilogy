@@ -11,7 +11,7 @@ from trilogy.core.models.keyspace import Keyspace, Region
 
 from .extent_ownership import takes_a_value_on_padding
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
-from .region_reads import aggregates_over_region
+from .region_reads import arguments_within
 
 
 def _splits_for_region(bucket: GroupBucket) -> bool:
@@ -62,7 +62,12 @@ def _counted(
             # its rows are the total's, never shown: no domain of their own
             label is None
             and _totals_one_row(a.address, environment)
-            or aggregates_over_region((a.address,), region, keyspace, environment)
+            # a model of no aircraft has no `tail` to count, though it reaches one
+            or arguments_within(
+                environment.concepts.get(a.address),
+                keyspace.keys_of,
+                region.reach & region.present,
+            )
         )
         for a in concept_attrs.values()
     )

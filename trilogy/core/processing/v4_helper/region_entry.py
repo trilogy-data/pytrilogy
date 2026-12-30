@@ -1,9 +1,13 @@
 """Where a region's rows enter the plan: in the row stream itself, below the
 aggregates, or from a domain of their own beside it."""
 
+from itertools import combinations
+
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import decompose_condition
+from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.keyspace import Region
 
 from .constants import GROUPING_DERIVATIONS
@@ -16,6 +20,63 @@ from .region_domain_base import (
     _region_is_demanded,
     region_scope,
 )
+
+
+def rows_filtered_together(
+    scope: RegionScope,
+    conditions: list[BuildWhereClause],
+    mandatory_list: list[BuildConcept],
+) -> bool:
+    """One atom reads what two regions hold apart (`origin = 'Xray' or model =
+    'm3'`): only the stream the aggregates read, padded with both, holds every
+    value it tests. Not where that stream would lose a region's rows, or group
+    them with a fact's NULL."""
+    scopes = [
+        region_scope(r, scope.label, scope.buckets, scope.keyspace, scope.environment)
+        for r in scope.keyspace.live_regions
+        if r.has_own_rows
+    ]
+    return (
+        any(b.derivation in GROUPING_DERIVATIONS for b in scope.buckets.values())
+        and any(
+            _reads_apart(atom, scopes)
+            for clause in conditions
+            for atom in decompose_condition(clause.conditional)
+        )
+        and not _pairs_absent_keys(scope, [s.region for s in scopes])
+        and not any(
+            grouped_away(s) or _looked_up_beside_the_stream(s, mandatory_list)
+            for s in scopes
+        )
+    )
+
+
+def _looked_up_beside_the_stream(
+    scope: RegionScope, mandatory_list: list[BuildConcept]
+) -> bool:
+    """A shown value of the region is joined back to an aggregate keyed on what
+    its rows lack (`model_name` beside `count(1) by model, city`): a second read
+    of the filtered stream, for a value the region's own domain carries."""
+    region = scope.region
+    shown = frozenset(c.address for c in mandatory_list)
+    return any(
+        any(not scope.keyspace.defined_on(k, region) for k in b.grain_components)
+        and _carries_any(scope, shown.difference(b.grain_components, b.primary_members))
+        for b in scope.buckets.values()
+        if b.derivation == Derivation.AGGREGATE
+    )
+
+
+def _reads_apart(atom: BoolExpr, scopes: list[RegionScope]) -> bool:
+    held = [
+        {
+            a.address
+            for a in atom.row_arguments
+            if s.keyspace.carried_on(a.address, s.region)
+        }
+        for s in scopes
+    ]
+    return any(a - b and b - a for a, b in combinations(held, 2))
 
 
 def rows_enter_below(

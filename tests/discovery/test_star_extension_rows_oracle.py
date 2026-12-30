@@ -7,6 +7,8 @@ import pytest
 from tests.helpers.star_oracle import DECLARED, assert_matches_oracle, star_executor
 from trilogy import Executor
 
+ACROSS_ROLES = "o_name = 'Xray' or mname = 'm3'"
+WITHIN_ONE = "o_name = 'Yank' or o_city = 'c2'"
 CASES: list[tuple[str, str, str]] = [
     ("o_city, o_code, mname", "", ""),
     ("o_name, d_name, mname", "", ""),
@@ -45,6 +47,53 @@ CASES: list[tuple[str, str, str]] = [
         "sum(group(seats) by id), count(o_code)",
         "o_city = 'c1' and d_name = 'Yank'",
     ),
+    ("year", "count(tail)", "mname != 'm1'"),
+    ("tail, o_name", "sum(w)", "o_code = 'Y' or year = 2000"),
+    ("mname, tail", "count(tail)", "d_code = 'W' or model = 3"),
+    ("mname, tail", "sum(w)", "d_code = 'W' or model = 3"),
+    ("o_name, d_name", "", "o_city = 'c3' or d_name = 'Yank'"),
+    ("o_code", "sum(group(seats) by id)", "o_city = 'c3' or d_name = 'Yank'"),
+    ("d_name, o_name", "count(o_code), max(seats)", "o_name = 'Xray' or mname = 'm3'"),
+    (
+        "o_name, d_code",
+        "count(model), count(o_code)",
+        "o_name = 'Xray' or mname = 'm3'",
+    ),
+    ("d_name, d_code", "count(o_code), count(tail)", "o_name = 'Xray' or mname = 'm3'"),
+    (
+        "o_code, tail, d_code, year",
+        "count(o_code), count(tail)",
+        "o_name = 'Xray' or mname = 'm3'",
+    ),
+    (
+        "tail, w, o_city, id",
+        "count(d_code), sum(group(seats) by id), count(tail)",
+        "o_name = 'Xray' or mname = 'm3'",
+    ),
+    (
+        "o_code, o_name, tail, year",
+        "count(tail), count(d_code)",
+        "o_name = 'Xray' or mname = 'm3'",
+    ),
+    (
+        "d_code, w",
+        "count(id), count(o_code), sum(w)",
+        "o_name = 'Yank' or o_city = 'c2'",
+    ),
+    ("model, id, d_code", "max(seats)", "o_name = 'Xray' or mname = 'm3'"),
+    ("d_name", "count(tail), count(o_code)", "o_name = 'Xray' or mname = 'm3'"),
+    (
+        "w, id, tail, year",
+        "max(seats), count(d_code)",
+        "o_name = 'Yank' or o_city = 'c2'",
+    ),
+    ("mname, model, o_city, o_name", "count(tail)", "o_name = 'Yank' or o_city = 'c2'"),
+    (
+        "d_name, model, mname, o_city",
+        "count(model)",
+        "o_name = 'Yank' or o_city = 'c2'",
+    ),
+    ("model, o_city, tail", "max(w)", "o_name = 'Yank' or o_city = 'c2'"),
 ]
 
 
@@ -67,6 +116,10 @@ def test_every_kept_member_is_a_row(
         ("o_code", "count(model), count(id)", "o_name = 'Xray'", 3),
         ("o_code, year", "max(seats), sum(w)", "o_name = 'Xray'", 4),
         ("tail, o_city", "count(model), max(w), sum(w)", "o_code = 'X'", 3),
+        ("d_name, o_name", "count(o_code), max(seats)", ACROSS_ROLES, 5),
+        ("o_name, d_code", "count(model), count(o_code)", ACROSS_ROLES, 5),
+        ("d_code", "count(id), count(o_code)", WITHIN_ONE, 3),
+        ("model, o_name, tail", "max(w)", WITHIN_ONE, 2),
     ],
 )
 def test_aggregates_share_the_filtered_rows(

@@ -65,6 +65,10 @@ So extent routing is a decision, taken once, before any node is built.
    A select showing a value of the region its aggregate does not group by
    (`name` beside `code`) keeps the domain: FINAL joins that value back on.
 
+   A WHERE empties a region when it rejects a NULL absent there, or one absent
+   on every side of an `or` (`origin = 'Yank' or origin_city = 'c2'`, of a
+   destination no flight names: `rejected_by_sides`). Heals read the same proof.
+
    A span kept only by a completion (`Keyspace.completion_kept_spans`: `notes`
    beside `customers`), or by a base-region completion (`returns` beside
    `lines`), has no rows of its own: every row is the complete source's, which
@@ -107,6 +111,13 @@ aggregate is keyed on the spans (`by city`), the solid rows group without the
 source, and the rows come from a domain of their own (`DomainKind.OWN`). They
 do too wherever an aggregate or FINAL would take a value off a padded row, or
 the stream would fork under a gate (`rows_enter_below` names each case).
+
+A WHERE atom reading what two regions hold apart (`origin = 'Xray' or model =
+'m3'`) is no one domain's to test, so both are PADDED into the stream the
+aggregates read and it is tested there (`rows_filtered_together`). Not under a
+select with no aggregate, nor where that stream loses a region's rows: a
+grouping none of whose values is on them, a key they share a NULL with a fact
+on, or a shown value looked up beside an aggregate keyed on what they lack.
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and it

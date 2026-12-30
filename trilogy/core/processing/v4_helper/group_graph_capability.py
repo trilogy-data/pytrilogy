@@ -122,10 +122,10 @@ def _grain_mates(fact: GroupFacts, demand: Demand) -> set[str]:
 
 
 def _splits_the_null_group(gid: str, addr: str, cp: _CapabilityPass) -> bool:
-    """A region's span its rows would be grouped by though no grouping key is
-    on them (`d_code` of a `count(d_code) by id`): the key determines it on the
-    fact's rows alone, and the region's one NULL group splits per member. A
-    select showing the span has a row for each member."""
+    """A region's span its rows would be grouped by though no grouping key on
+    them determines it (`d_code` of a `count(d_code) by id, d_city`): `id` does
+    on the fact's rows alone, and the region's group splits per member. A select showing the span has a row for each member.
+    """
     fact = cp.facts[gid]
     if (
         fact.derivation != Derivation.AGGREGATE
@@ -134,7 +134,10 @@ def _splits_the_null_group(gid: str, addr: str, cp: _CapabilityPass) -> bool:
     ):
         return False
     return any(
-        addr in domain.extent_spans and not fact.grain & set(domain.primary_members)
+        addr in domain.extent_spans
+        and not strict_fd_determines(
+            cp.demand.environment, fact.grain & set(domain.primary_members), addr
+        )
         for domain in (cp.attrs[a] for a in nx.ancestors(cp.group_graph, gid))
     )
 

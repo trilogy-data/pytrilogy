@@ -121,3 +121,16 @@ def test_set_or_across_families(
         key=repr,
     )
     assert got == _expected(shown, count, first, second)
+
+
+@pytest.mark.parametrize(
+    "user", ["state = 'wa'", "user_id in (user_id ? state = 'wa')"]
+)
+def test_or_across_families_reads_one_stream(user: str):
+    executor = Dialects.DUCK_DB.default_executor(environment=Environment())
+    executor.parse_text(LINE_ITEMS)
+    sql = executor.generate_sql(
+        "select user_id, product_id, state, count(line_id) as n"
+        f" where cost > 2.5 or {user};"
+    )[-1]
+    assert sql.count(" JOIN ") == 2, sql
