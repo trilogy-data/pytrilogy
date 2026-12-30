@@ -177,3 +177,61 @@ def test_a_dimension_value_beside_facts_that_miss_members(
 ):
     sql, rows = answer(TWO_FACTS, "score * 2", spelling, select)
     assert sorted(rows) == expected, sql
+
+
+SNOWFLAKE = """
+key customer_id int;
+key region_id int;
+key visit_id int;
+property customer_id.score int;
+property region_id.pop int;
+datasource customers (customer_id, score, region_id: ~region_id) grain (customer_id)
+query '''select * from (values (4,10,2), (5,70,3))
+    t(customer_id, score, region_id)''';
+datasource regions (region_id, pop) grain (region_id)
+query '''select * from (values (2,6), (3,5)) t(region_id, pop)''';
+datasource visits (visit_id, customer_id: ~customer_id) grain (visit_id)
+query '''select * from (values (3,4), (6,4)) t(visit_id, customer_id)''';
+"""
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize("value", ["case when score > 6 then score end", "score * 1"])
+def test_a_value_two_dimensions_from_the_fact(value: str, spelling: str):
+    select = "where pop > 2 select region_id, sum({v}) as m, count(visit_id) as c;"
+    sql, rows = answer(SNOWFLAKE, value, spelling, select)
+    assert sorted(rows) == [(2, 10, 2), (3, 70, 0)], sql
+
+
+TWO_FACTS_NAME_THE_PRODUCT = """
+key order_id int;
+key visit_id int;
+key customer_id int;
+key product_id int;
+property customer_id.tier string;
+property product_id.price int;
+datasource customers (customer_id, tier) grain (customer_id)
+query '''select * from (values (1,'b'), (5,'b')) t(customer_id, tier)''';
+datasource products (product_id, price) grain (product_id)
+query '''select * from (values (2,9), (4,4)) t(product_id, price)''';
+datasource orders (order_id, customer_id: ~customer_id, product_id) grain (order_id)
+query '''select * from (values (4,5,4), (5,5,2))
+    t(order_id, customer_id, product_id)''';
+datasource visits (visit_id, customer_id: ~customer_id, product_id: ~product_id)
+grain (visit_id)
+query '''select * from (values (5,1,2)) t(visit_id, customer_id, product_id)''';
+"""
+
+
+@pytest.mark.parametrize(
+    "outputs, expected",
+    [
+        ("count(visit_id) as v, count(order_id) as o", [("b", 1, 2)]),
+        ("count(visit_id) as v", [("b", 1)]),
+    ],
+)
+def test_a_product_with_no_visit_is_no_tier(outputs: str, expected: list):
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(TWO_FACTS_NAME_THE_PRODUCT)
+    rows = fetch_rows(executor, f"where price > 2 select tier, {outputs};")
+    assert [tuple(r) for r in rows] == expected

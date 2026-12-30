@@ -252,7 +252,7 @@ def _parent_supplied_args(
 
 def _dedup_columns(
     normalize_addrs: set[str],
-    aggregate_arg_addrs: set[str],
+    aggregate_args: Mapping[str, BuildConcept],
     parents: list[StrategyNode],
     environment: BuildEnvironment,
 ) -> list[BuildConcept]:
@@ -279,15 +279,11 @@ def _dedup_columns(
                 ),
                 None,
             )
-        if (
-            concept_match is None
-            and addr == ALL_ROWS_ADDRESS
-            and not aggregate_arg_addrs
-        ):
+        if concept_match is None and addr == ALL_ROWS_ADDRESS and not aggregate_args:
             # a total of literals: the parents' rows are one
             concept_match = environment.concepts[addr]
             widen_projection(parents[0], [concept_match])
-        if concept_match is None and addr in aggregate_arg_addrs:
+        if concept_match is None and addr in aggregate_args:
             # An aggregate argument the parent never materialized (a
             # filter virtual the plan meant to re-derive at the
             # aggregate itself) must be computed BELOW the dedup:
@@ -295,30 +291,30 @@ def _dedup_columns(
             # evaluates the filter on already-deduped rows and strands
             # the virtual's row inputs outside the projection. Widen
             # the parent that can render it.
-            candidate = _concept_at(environment, addr)
-            if candidate is not None:
-                for parent in parents:
-                    available = renderable_addresses(parent)
-                    if not concept_satisfiable(candidate, available):
-                        continue
-                    widen_projection(
-                        parent,
-                        [candidate],
-                        input_candidates=_row_lineage_closure(candidate),
-                        available_addresses=available,
-                    )
-                    concept_match = candidate
-                    break
-                else:
-                    # No parent renders it, so it is derived at the
-                    # aggregate: keep the row columns it reads (a merge
-                    # twin a parent outputs under its other name) in the
-                    # dedup, which then groups on them too.
-                    for arg in _row_lineage_closure(candidate)[1:]:
-                        read = _output_spelling(arg, normalize_parent_output_by_addr)
-                        if read is not None and read.address not in matched_addrs:
-                            matched_addrs.add(read.address)
-                            normalize_concepts.append(read)
+            # A stand-in for an inline argument is only in the aggregate's lineage.
+            candidate = _concept_at(environment, addr) or aggregate_args[addr]
+            for parent in parents:
+                available = renderable_addresses(parent)
+                if not concept_satisfiable(candidate, available):
+                    continue
+                widen_projection(
+                    parent,
+                    [candidate],
+                    input_candidates=_row_lineage_closure(candidate),
+                    available_addresses=available,
+                )
+                concept_match = candidate
+                break
+            else:
+                # No parent renders it, so it is derived at the
+                # aggregate: keep the row columns it reads (a merge
+                # twin a parent outputs under its other name) in the
+                # dedup, which then groups on them too.
+                for arg in _row_lineage_closure(candidate)[1:]:
+                    read = _output_spelling(arg, normalize_parent_output_by_addr)
+                    if read is not None and read.address not in matched_addrs:
+                        matched_addrs.add(read.address)
+                        normalize_concepts.append(read)
         if concept_match is not None and concept_match.address not in matched_addrs:
             matched_addrs.add(concept_match.address)
             normalize_concepts.append(concept_match)
@@ -373,16 +369,16 @@ def _dedup_aggregate_input(
         _scoped_join_twins(environment, a.aggregate_input_grain)
         & _applied_condition_reads(parents)
     )
-    aggregate_arg_addrs: set[str] = set()
+    aggregate_args: dict[str, BuildConcept] = {}
     for c in outputs:
         normalize_addrs.add(c.address)
         if c.address not in primary_addrs or c.lineage is None:
             continue
         for arg in _parent_supplied_args(c, primary_addrs, environment.partial_sources):
             normalize_addrs.add(arg.address)
-            aggregate_arg_addrs.add(arg.address)
+            aggregate_args[arg.address] = arg
     normalize_concepts = _dedup_columns(
-        normalize_addrs, aggregate_arg_addrs, parents, environment
+        normalize_addrs, aggregate_args, parents, environment
     )
     # a constant a parent hides (the all-rows marker) is free to show
     for parent in parents:

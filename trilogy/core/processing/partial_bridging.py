@@ -47,7 +47,6 @@ from trilogy.core.models.build.condition_null_proofs import condition_proves_non
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildColumnAssignment, BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
-from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.core import EnumType
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
@@ -123,22 +122,6 @@ def _partition_disjoint(a: BuildDatasource, b: BuildDatasource) -> bool:
     )
 
 
-def _summarizes(summary: BuildDatasource, fact: BuildDatasource) -> bool:
-    """`summary` stores aggregates of `fact`'s rows at keys `fact` binds, so it
-    holds every member `fact` does."""
-    aggregates = [
-        c.concept.lineage
-        for c in summary.columns
-        if isinstance(c.concept.lineage, BuildAggregateWrapper)
-    ]
-    read = {a.address for agg in aggregates for a in agg.concept_arguments}
-    return (
-        bool(aggregates)
-        and summary.non_partial_for is None
-        and summary.grain.components | read <= _bound_spellings([fact])
-    )
-
-
 def _pair_siblings(
     key_spellings: set[str], ds: BuildDatasource, datasources: Sequence[BuildDatasource]
 ) -> tuple[list[BuildDatasource], list[BuildDatasource]]:
@@ -172,10 +155,7 @@ def _pair_siblings(
         )
         # a fact binding the key as a column (an order's customer) holds its
         # members as surely as one keyed by it
-        if grain & key_spellings or (
-            key_spellings & {c.concept.address for c in other.columns}
-            and not (partial and _summarizes(ds, other))
-        ):
+        if key_spellings & (grain | {c.concept.address for c in other.columns}):
             (partials if partial else anchors).append(other)
     return anchors, partials
 
@@ -297,6 +277,14 @@ def _healed_spans(
             ds, partials, component_refs, facts, environment
         )
         span_binders = {ds.identifier} | {p.identifier for p in partials}
+        # A WHERE `ds` tests on its own rows reads them alone, whatever
+        # members a fact merely naming the key holds.
+        if _any_supplies_killers([ds], killers, facts, span_binders, datasources):
+            read = [
+                r
+                for r in read
+                if r in anchors or key.all_spellings & set(r.grain.components)
+            ]
         if _any_supplies_killers(read, killers, facts, span_binders, datasources):
             continue
         if authored.keyspace.binding_is_complete(ds.identifier, span):
