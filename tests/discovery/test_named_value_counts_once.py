@@ -251,3 +251,23 @@ def test_a_product_with_no_visit_is_no_tier(outputs: str, expected: list):
     executor.parse_text(TWO_FACTS_NAME_THE_PRODUCT)
     rows = fetch_rows(executor, f"where price > 2 select tier, {outputs};")
     assert [tuple(r) for r in rows] == expected
+
+
+REPEAT_BLIND = """
+key order_id int;
+key product_id int;
+property product_id.price int;
+datasource products (product_id, price) grain (product_id)
+query '''select * from (values (1,2), (2,9), (3,9)) t(product_id, price)''';
+datasource orders (order_id, product_id: ~?product_id) grain (order_id)
+query '''select * from (values (1,1), (2,2), (3,2), (4,null)) t(order_id, product_id)''';
+"""
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_a_max_repeats_cannot_change_reads_one_stream(spelling: str):
+    value = "case when price > 6 then price end"
+    select = "select price, max({v}) as m, count(order_id) as c;"
+    sql, rows = answer(REPEAT_BLIND, value, spelling, select)
+    assert set(rows) == {(2, None, 1), (9, 9, 2), (None, None, 1)}, sql
+    assert sql.count("JOIN") == 2, sql

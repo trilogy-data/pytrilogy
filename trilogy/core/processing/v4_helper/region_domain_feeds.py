@@ -5,9 +5,11 @@ from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace, Region
 
 from .constants import (
+    REPEAT_BLIND_AGGREGATES,
     ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
     ROW_STREAM_DERIVATIONS,
     EdgeKind,
@@ -167,14 +169,26 @@ def _reads_only_the_domain(
     at a finer grain (the lines), each product's cost would count once per
     line. Not under a WHERE testing a region's rows (`filtered_beside`): the
     atom reads the solid stream, before the aggregate. A named value (`cost *
-    2`) counts as what it is computed from, save where each group is one row of
-    the domain: repeats cannot add up there, and one scan answers both."""
+    2`) counts as what it is computed from, save where repeats cannot add up:
+    each group is one row of the domain, or only a `max` or the like reads it.
+    One scan answers both there."""
     held = {ALL_ROWS_ADDRESS, *domain.primary_members}
-    named = a.aggregate_input_grain != a.grain_components
+    named = a.aggregate_input_grain != a.grain_components and not all(
+        _is_repeat_blind(m, environment) for m in a.primary_members
+    )
     return all(
         read in held or (named and _computed_from(read, held, environment))
         for member in a.primary_members
         for read in lineage_reads(member, environment)
+    )
+
+
+def _is_repeat_blind(address: str, environment: BuildEnvironment) -> bool:
+    concept = environment.concepts.get(address)
+    return (
+        concept is not None
+        and isinstance(concept.lineage, BuildAggregateWrapper)
+        and concept.lineage.function.operator in REPEAT_BLIND_AGGREGATES
     )
 
 
