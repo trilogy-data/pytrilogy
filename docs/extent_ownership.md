@@ -140,7 +140,9 @@ The result rides on the FINAL sink's `GroupAttrs.extent_ownership`, and each
 group's build reads its scope off it and the group graph
 (`group_build._group_span_scope`, the one place a group's scope is made): it
 holds every holder span that neither it nor a parent node it is built from
-reads. The plan's scope, which FINAL and a region domain build under, reads
+reads. The inline fold asks a ROOT's source search under the same scope, its
+parents' reads taken off the plan (`group_build.planned_span_scope`).
+The plan's scope, which FINAL and a region domain build under, reads
 every span, and holds only what the plan reading it does (a rowset body's
 reader). FINAL re-sources a ROOT contributor under the scope its `RootRequest`
 was built under, not a second derivation of it. A fold after the election
