@@ -14,6 +14,7 @@ from trilogy.core.processing.nodes import StrategyNode
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .concept_graph_grains import _relation_mates
+from .constants import FINAL_NODE_ID
 from .existence_wiring import _CleanFeederCache, _wire_existence
 from .group_parts import RootRequest, _absent_regions, _strict_leaf_subset_binds
 from .history import V4History
@@ -173,6 +174,12 @@ def _parent_for_consumer(
     # (`_carries_wrong_side`). Otherwise re-deriving the same conditioned join
     # just to carry fewer columns is pure CTE duplication: share the
     # already-built ROOT and let column projection narrow it.
+    if (
+        not (carries_wrong_side or solid or counted)
+        and asked is not None
+        and _shares_filtered_rows(reads, pgid, asked)
+    ):
+        return node.copy()
     if not (
         carries_wrong_side
         or solid
@@ -205,6 +212,21 @@ def _parent_for_consumer(
     ):
         return node.copy()
     return sliced
+
+
+def _shares_filtered_rows(reads: _ParentReads, pgid: str, asked: RootRequest) -> bool:
+    """Several aggregates read a filtered row stream that is a region's holder
+    (`SpanScope.own`): a slice for each would join the region's source again."""
+    readers = [
+        gid
+        for gid in reads.group_graph.successors(pgid)
+        if gid != FINAL_NODE_ID and reads.attrs[gid].derivation == Derivation.AGGREGATE
+    ]
+    return (
+        len(readers) > 1
+        and bool(asked.scope.own)
+        and bool(reads.attrs[pgid].condition_atoms)
+    )
 
 
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:

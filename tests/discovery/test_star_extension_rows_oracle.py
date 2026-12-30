@@ -59,3 +59,23 @@ def test_every_kept_member_is_a_row(
 ) -> None:
     measured = [m for m in measures.split(", ") if m]
     assert_matches_oracle(flights, dims.split(", "), measured, where)
+
+
+@pytest.mark.parametrize(
+    "dims,measures,where,joins",
+    [
+        ("o_code", "count(model), count(id)", "o_name = 'Xray'", 3),
+        ("o_code, year", "max(seats), sum(w)", "o_name = 'Xray'", 4),
+        ("tail, o_city", "count(model), max(w), sum(w)", "o_code = 'X'", 3),
+    ],
+)
+def test_aggregates_share_the_filtered_rows(
+    flights: Executor, dims: str, measures: str, where: str, joins: int
+) -> None:
+    columns = [*dims.split(", "), *measures.split(", ")]
+    selected = ", ".join(
+        f"{c} as m{i}" if "(" in c else c for i, c in enumerate(columns)
+    )
+    assert_matches_oracle(flights, dims.split(", "), measures.split(", "), where)
+    sql = flights.generate_sql(f"where {where} select {selected};")[-1]
+    assert sql.count("JOIN") <= joins

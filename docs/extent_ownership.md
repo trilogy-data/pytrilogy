@@ -60,6 +60,8 @@ So extent routing is a decision, taken once, before any node is built.
    members whole, since one peeled off would take the filter with it, and its
    merges extend the spans because they own them (`SpanScope.own`), whatever
    columns they emit.
+   Several aggregates over it read it as built: a narrower slice for each would
+   join the dimension again (`group_parent_slices._shares_filtered_rows`).
    A select showing a value of the region its aggregate does not group by
    (`name` beside `code`) keeps the domain: FINAL joins that value back on.
 
