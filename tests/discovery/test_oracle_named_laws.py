@@ -6,7 +6,8 @@ are the first family's targets, expressions over them, ranks, and aggregates the
 model declares; beside them stand the first family's atoms. A fifth of the
 seeds are read back through a rowset. A quarter name a value of each row beside
 an aggregate or a rank (`max(height) by city - height`), at the row's own grain
-or as the distinct values of coarser keys."""
+or as the distinct values of coarser keys. An eighth aggregate a value the model
+names, of a species or of a tree, each species or tree read once."""
 
 import random
 from copy import deepcopy
@@ -34,6 +35,7 @@ from tests.discovery.test_oracle_sweep_laws import (
 )
 from tests.discovery.test_oracle_sweep_laws import cond_eval as base_eval
 from tests.discovery.test_oracle_sweep_laws import cond_text as base_text
+from tests.discovery.test_oracle_sweep_laws import condition as base_condition
 from tests.discovery.test_oracle_sweep_laws import target_eval as base_target_eval
 from tests.discovery.test_oracle_sweep_laws import target_text as base_target_text
 from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
@@ -46,10 +48,38 @@ DECLARED = {
     "species_count": ("count", ["species"]),
     "all_count": ("count", []),
 }
+# a value the model names: its text, its key and what a row makes of it
+VALUES = {
+    "form_score": (
+        "case when tree_form = 'broadleaf' then 3 else 1 end",
+        "species",
+        lambda r: 3 if r["tree_form"] == "broadleaf" else 1,
+    ),
+    "form_more": (
+        "form_score + 4",
+        "species",
+        lambda r: 7 if r["tree_form"] == "broadleaf" else 5,
+    ),
+    "form_size": (
+        "len(tree_form)",
+        "species",
+        lambda r: r["tree_form"] and len(r["tree_form"]),
+    ),
+    "linden_score": (
+        "filter form_score where tree_form = 'linden'",
+        "species",
+        lambda r: 1 if r["tree_form"] == "linden" else None,
+    ),
+    "twice": (
+        "height * 2",
+        "tree_id",
+        lambda r: None if r["height"] is None else r["height"] * 2,
+    ),
+}
 EXTRA = "".join(
     f"auto {name} <- {agg}({ARG[agg]}) by {', '.join(by) or '*'};\n"
     for name, (agg, by) in DECLARED.items()
-)
+) + "".join(f"auto {name} <- {text};\n" for name, (text, *_) in VALUES.items())
 TREE_KEYS = [["tree_id"], ["tree_id", "city"]]
 ROW_VALUES = {"less", "above", "rank"}
 ROW_KEYSETS = TREE_KEYS + [["city"], ["species"], ["city", "species"]]
@@ -203,7 +233,32 @@ def row_shape(seed: int) -> tuple[str, list[tuple]]:
     return query, row_oracle(keys, targets, where)
 
 
+def over_value(agg: str, name: str, group: list[dict]):
+    _, key, of = VALUES[name]
+    return aggregate(agg, list({r[key]: of(r) for r in group}.values()))
+
+
+def value_shape(seed: int) -> tuple[str, list[tuple]]:
+    """Aggregates over named values, under a WHERE of the first family's."""
+    rng = random.Random(seed * 29 + 7)
+    keys = rng.choice(KEYSETS)
+    aggs = ["sum", "sum", "count", "avg", "max"]
+    targets = [
+        (rng.choice(aggs), rng.choice(list(VALUES)))
+        for _ in range(rng.choice([1, 1, 2]))
+    ]
+    where = base_condition(rng, rng.choice([0, 0, 1]))
+    columns = [*keys, *(f"{agg}({v}) as v{i}" for i, (agg, v) in enumerate(targets))]
+    kept = [r for r in ROWS if base_eval(where, r, ROWS) is True]
+    return f"select {', '.join(columns)} where {base_text(where)};", [
+        key + tuple(over_value(agg, v, group) for agg, v in targets)
+        for key, group in grouped(kept, keys).items()
+    ]
+
+
 def shape11(seed: int) -> tuple[str, list[tuple]]:
+    if seed % 8 == 5:
+        return value_shape(seed)
     if seed % 4 == 3:
         return row_shape(seed)
     rng = random.Random(seed * 17 + 3)
