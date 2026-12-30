@@ -121,6 +121,27 @@ def _grain_mates(fact: GroupFacts, demand: Demand) -> set[str]:
     return grain_mates
 
 
+def _splits_the_null_group(gid: str, addr: str, cp: _CapabilityPass) -> bool:
+    """A region's span its rows would be grouped by though no grouping key on
+    them determines it (`d_code` of a `count(d_code) by id, d_city`): `id` does
+    on the fact's rows alone, and the region's group splits per member. A select showing the span has a row for each member.
+    """
+    fact = cp.facts[gid]
+    if (
+        fact.derivation != Derivation.AGGREGATE
+        or addr in fact.grain
+        or any(c.address == addr for c in cp.demand.mandatory_list)
+    ):
+        return False
+    return any(
+        addr in domain.extent_spans
+        and not strict_fd_determines(
+            cp.demand.environment, fact.grain & set(domain.primary_members), addr
+        )
+        for domain in (cp.attrs[a] for a in nx.ancestors(cp.group_graph, gid))
+    )
+
+
 def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> set[str]:
     demand = cp.demand
     environment = demand.environment
@@ -143,7 +164,7 @@ def _preserved_capability(gid: str, fact: GroupFacts, cp: _CapabilityPass) -> se
         for addr in cp.io.capability.get(pgid, set()):
             if _solid_aggregate_over_region_group(
                 gid, pgid, addr, fact, cp.domain_readers, environment
-            ):
+            ) or _splits_the_null_group(gid, addr, cp):
                 continue
             if (
                 addr in grain_mates

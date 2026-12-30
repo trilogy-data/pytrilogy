@@ -50,6 +50,25 @@ So extent routing is a decision, taken once, before any node is built.
    sources and no row stream expose it, the span is not elected and each
    branch pads it, as a span no group exposes is padded.
 
+   Under a WHERE the facts already join the dimension to be filtered, and a
+   domain beside them would read it again to restore its unmatched members.
+   Where one row stream holds every row the WHERE keeps (`DomainKind.FILTERED`:
+   nothing takes a value on a padded row, the WHERE empties every other region,
+   and no grouping drops this one's rows on the way,
+   `region_entry.grouped_away`), the region gets no domain:
+   the row stream carries its spans and is the holder. It keeps the region's
+   members whole, since one peeled off would take the filter with it, and its
+   merges extend the spans because they own them (`SpanScope.own`), whatever
+   columns they emit.
+   Several aggregates over it read it as built: a narrower slice for each would
+   join the dimension again (`group_parent_slices._shares_filtered_rows`).
+   A select showing a value of the region its aggregate does not group by
+   (`name` beside `code`) keeps the domain: FINAL joins that value back on.
+
+   A WHERE empties a region when it rejects a NULL absent there, or one absent
+   on every side of an `or` (`origin = 'Yank' or origin_city = 'c2'`, of a
+   destination no flight names: `rejected_by_sides`). Heals read the same proof.
+
    A span kept only by a completion (`Keyspace.completion_kept_spans`: `notes`
    beside `customers`), or by a base-region completion (`returns` beside
    `lines`), has no rows of its own: every row is the complete source's, which
@@ -92,6 +111,13 @@ aggregate is keyed on the spans (`by city`), the solid rows group without the
 source, and the rows come from a domain of their own (`DomainKind.OWN`). They
 do too wherever an aggregate or FINAL would take a value off a padded row, or
 the stream would fork under a gate (`rows_enter_below` names each case).
+
+A WHERE atom reading what two regions hold apart (`origin = 'Xray' or model =
+'m3'`) is no one domain's to test, so both are PADDED into the stream the
+aggregates read and it is tested there (`rows_filtered_together`). Not under a
+select with no aggregate, nor where that stream loses a region's rows: a
+grouping none of whose values is on them, a key they share a NULL with a fact
+on, or a shown value looked up beside an aggregate keyed on what they lack.
 
 Before any of this, a region whose rows one group already holds is not
 elected. A region domain's own group (`DomainKind.OWN`) owns its spans, and it
@@ -175,8 +201,12 @@ reads it as theirs. That holds for a span no group owns too, where every
 branch otherwise pads its own copy. An aggregate is not included: its row on
 the region (a count of 0) is the region's own. An extent-free reader's other
 inherited padding is absence its merge sheds, and a solid slice there loses
-rows. What leaves the slice is the `~` each such region's witnesses bind on
-its keys (`Region.witness_spans`, and nothing else): the region is read off
+rows. What leaves the slice is the `~` that pads those regions
+(`_absent_padding_spans`): the spans keeping each apart (`tail` as well as
+`model`: an aircraft no flight reaches pads the grouping as its model does),
+less those of a region the group has a value on (`group(seats) by tail` keeps
+the unflown tail), and the `~` each region's witnesses bind on its keys
+(`Region.witness_spans`): the region is read off
 the fewest-`~` path (`aircraft_by_id` binding `model_code` whole), but the
 parent may join through another (`aircraft_by_tail` binding it `~`) and pad
 the same rows. Where every binding of a key is `~` (the model table and the
@@ -274,7 +304,14 @@ It pairs two padded keys null-safely only when the padding shares provenance.
 Two sides padded for *different* spans (a product never sold, a user who never
 ordered) name different members, and pairing them would invent a row, so
 `NullProvenance.padded_by` attributes padding to the span that caused it, and
-disjoint attributions join FULL on plain equality. The spans it looks for are
+disjoint attributions join FULL on plain equality. A side padded, NULL on every
+key, for a region the other holds no row of is kept too, where the other cannot
+be NULL on every key and so has nothing it would pair with
+(`join_typing._pads_alone`). Two sides each grouped to
+exactly the join's keys are the exception: each holds one NULL group, the
+select's one row of no key, and the two pair (`join_padding._one_group_each`).
+A span that is a property is padded by a join on its dimension's key as by one
+on itself. The spans it looks for are
 the ones the keyspace has a region for, not every `~` address in the model; a
 rowset body pads for its own regions under its own spelling, and its witness
 names each by the handle the plan reads (`Keyspace.witnessed`); the host grain

@@ -134,8 +134,13 @@ def _concepts_with_grain_keys(
             descend=lambda c: c.derivation == Derivation.BASIC,
         )
     }
+    declined = environment.span_scope.declined
     for concept in concepts:
         expanded.append(concept)
+        # a span this group does not extend is read as the fact's own column
+        # (`flight.code`), which its dimension's key does not reach
+        if concept.address in declined:
+            continue
         # A merged attribute (`union`/`subset join`, `merge`) canonical inherits
         # the SURVIVING arm's grain, but the value spans every arm: expanding
         # that grain would drag the surviving arm's row key into an arm-scoped

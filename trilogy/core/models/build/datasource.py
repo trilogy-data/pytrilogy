@@ -82,6 +82,10 @@ class BuildDatasource:
     # Bindings a `subset` merge or join marks partial: a covering union keeps
     # them partial, as it does a column-level ``~``.
     subset_merge_addresses: set[str] = field(default_factory=set)
+    # The column-level ``~`` a statement's WHERE completed
+    # (`partial_bridging.decide_heal`): they pad nothing, and still say how a
+    # row looks its dimension up.
+    healed_addresses: frozenset[str] = frozenset()
 
     def __hash__(self):
         return self.identifier.__hash__()
@@ -300,6 +304,13 @@ class BuildDatasource:
             {column.concept.address, column.origin_concept_address}
             & self.column_level_partial_addresses
         )
+
+    def healed_spellings(self, column: BuildColumnAssignment) -> frozenset[str]:
+        """`partial_spellings`, of the ``~`` the statement's WHERE completed."""
+        return self.healed_addresses & {
+            column.concept.address,
+            column.origin_concept_address,
+        }
 
     @property
     def column_level_partial_concepts(self) -> list[BuildConcept]:

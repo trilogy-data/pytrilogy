@@ -7,7 +7,10 @@ from dataclasses import dataclass
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
-from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
+from trilogy.core.models.build.condition_null_proofs import (
+    gather_non_null_proofs,
+    gather_or_groups,
+)
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import is_grain_pinned
@@ -55,6 +58,18 @@ def null_rejected(conditions: list[BuildWhereClause]) -> set[str]:
     return out
 
 
+def rejected_by_sides(conditions: list[BuildWhereClause]) -> list[list[set[str]]]:
+    """Per `or` of the WHERE no side of which keeps a NULL, what each forces
+    non-null: a row with one absent on every side is dropped."""
+    return [
+        sides for clause in conditions for sides in gather_or_groups(clause.conditional)
+    ]
+
+
+def _unpinned(addresses: set[str], environment: BuildEnvironment) -> set[str]:
+    return {a for a in addresses if not is_grain_pinned(environment.concepts.get(a))}
+
+
 def _axis_arms(
     declared: dict[str, _Declared],
     canonical: dict[str, str],
@@ -89,6 +104,8 @@ class _RegionReads:
     # is evaluated on every select row, padded or not, so no region lacks it
     rejected: set[str]
     rejected_roots: frozenset[str]
+    # `rejected_by_sides`, less pinned values
+    sides_rejected: list[list[set[str]]]
     axis_arms: tuple[frozenset[str], ...]
     base_sources: list[_SourceFacts]
     peer_bound: frozenset[str]
@@ -117,11 +134,11 @@ def _region_reads(
     )
     witnesses = _witnesses(entities, facts)
     connected = _connected(entities, facts)
-    rejected = {
-        a
-        for a in null_rejected(conditions)
-        if not is_grain_pinned(environment.concepts.get(a))
-    }
+    rejected = _unpinned(null_rejected(conditions), environment)
+    sides_rejected = [
+        [_unpinned(side, environment) for side in sides]
+        for sides in rejected_by_sides(conditions)
+    ]
     rejected_roots = frozenset(canonical.get(a, a) for a in rejected)
     axis_arms = _axis_arms(declared, canonical, environment)
     base_sources = witnesses.get(entities, [])
@@ -143,6 +160,7 @@ def _region_reads(
         connected,
         rejected,
         rejected_roots,
+        sides_rejected,
         axis_arms,
         base_sources,
         peer_bound,

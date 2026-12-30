@@ -105,7 +105,8 @@ def _join_facts(
         # a visible dim attribute licenses its key only when the STATEMENT
         # demands that region: `name` under `label` does not
         demanded_domains=frozenset(
-            canon_node(a) for a in set(demanded_domains) - scope.unextended
+            canon_node(a)
+            for a in (scope.own | set(demanded_domains)) - scope.unextended
         ),
         held_keys=frozenset(canon_node(a) for a in scope.held),
         absent_beside=_absent_beside(keyspace, canon_node),

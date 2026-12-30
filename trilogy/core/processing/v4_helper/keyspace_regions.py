@@ -135,10 +135,25 @@ def _region_peers(reads: _RegionReads, full: frozenset[str]) -> frozenset[str]:
 def _region_emptied_by(
     reads: _RegionReads, full: frozenset[str], reach: frozenset[str]
 ) -> frozenset[str]:
+    """A NULL the WHERE rejects, or one on every side of an `or` of it."""
+    emptied = _absent_on(reads.rejected, reads, full, reach)
+    for sides in reads.sides_rejected:
+        absent = [_absent_on(side, reads, full, reach) for side in sides]
+        if all(absent):
+            emptied = emptied.union(*absent)
+    return emptied
+
+
+def _absent_on(
+    addresses: set[str],
+    reads: _RegionReads,
+    full: frozenset[str],
+    reach: frozenset[str],
+) -> frozenset[str]:
     facts = reads.facts
     return frozenset(
         a
-        for a in reads.rejected
+        for a in addresses
         if not _arm_keys(
             reads.keys_by_address.get(a, frozenset()), full, reads.axis_arms
         )
@@ -167,7 +182,7 @@ def _region_own_reach(
             for s in spans
             if canonical.get(s, s) in full
             or s in reads.coalesced
-            or _spells_present_keys(s, full, reads.keys_by_address)
+            or _spells_present_keys(s, full, reads)
         ),
     )
 
@@ -221,12 +236,14 @@ def _extension_region(
 
 
 def _spells_present_keys(
-    span: str, present: frozenset[str], keys_by_address: dict[str, frozenset[str]]
+    span: str, present: frozenset[str], reads: _RegionReads
 ) -> bool:
-    """A span spelled by a unique property of keys present on the row
-    (`tail_num` of `aircraft_id`) is the row's own, as a present key is."""
-    keys = keys_by_address.get(span, frozenset())
-    return bool(keys) and keys <= present
+    """A span spelled by a property of keys present on the row (`tail_num` of
+    `aircraft_id`) is the row's own, as a present key is, whether or not the
+    statement names it."""
+    facts = reads.facts
+    keys = _entity_keys(span, reads.declared, facts.identifying, reads.environment)
+    return bool(keys) and {facts.canonical.get(k, k) for k in keys} <= present
 
 
 def _absent_grouping(

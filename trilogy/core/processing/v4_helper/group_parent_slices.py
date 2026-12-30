@@ -14,6 +14,7 @@ from trilogy.core.processing.nodes import StrategyNode
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .concept_graph_grains import _relation_mates
+from .constants import FINAL_NODE_ID
 from .existence_wiring import _CleanFeederCache, _wire_existence
 from .group_parts import RootRequest, _absent_regions, _strict_leaf_subset_binds
 from .history import V4History
@@ -83,7 +84,6 @@ def _slice_request(
     slice_addresses: set[str],
     asked: RootRequest | None,
     absent: frozenset[str],
-    solid: bool,
 ) -> RootRequest:
     # A conditioned scan outputs its WHERE's arguments beyond what it was
     # asked for, so a slice of just the asked-for columns is the parent's
@@ -95,8 +95,8 @@ def _slice_request(
     # parent's own scope (under the consumer's, a span a region domain owns
     # is completed again, and the slice grows a join instead of losing
     # one), less what the consumer may not extend: an extent-free reader
-    # of a parent that pads would group the padding and pair it back
-    # null-safely (`_slice_scope`)
+    # would group the padding and pair it back null-safely, and a slice may
+    # join by a path that pads where its parent's did not (`_slice_scope`)
     # an aggregate's input slice may read one coalescing arm's rows
     arm_local = (
         reads.arms_delivered or reads.consumer.derivation == Derivation.AGGREGATE
@@ -104,11 +104,7 @@ def _slice_request(
     return RootRequest(
         frozenset(slice_addresses),
         conditions,
-        (
-            _slice_scope(asked.scope, absent)
-            if solid and asked
-            else asked.scope if asked else reads.environment.span_scope
-        ),
+        _slice_scope(asked.scope if asked else reads.environment.span_scope, absent),
         preexisting=preexisting,
         arm_local=arm_local,
     )
@@ -157,26 +153,33 @@ def _parent_for_consumer(
     # customer with no order once the slice stopped hitting a stale cache)
     if not counted and _group_region_reads(reads.group_graph, attrs, pgid):
         return node.copy()
-    if not slice_addresses or (slice_addresses == parent_outputs and not counted):
+    if not slice_addresses:
         return node.copy()
-    carries_wrong_side = _carries_wrong_side(reads, parent_outputs - slice_addresses)
-    slice_demand = slice_addresses | _row_argument_addresses(
-        attrs[pgid].condition_atoms
-    )
     # a reader none of whose values exists on a region the parent pads
-    # through a witness's own `~` reads a slice that pads none of it,
-    # whatever it prunes
-    absent = _absent_witness_spans(reads.consumer, environment.span_scope.keyspace)
+    # reads a slice that pads none of it, whatever it prunes
+    absent = _absent_padding_spans(reads.consumer, environment.span_scope.keyspace)
     solid = (
         asked is not None
         and bool(absent - asked.scope.declined)
         and _pads_keys(node, reads.consumer)
+    )
+    if slice_addresses == parent_outputs and not (counted or solid):
+        return node.copy()
+    carries_wrong_side = _carries_wrong_side(reads, parent_outputs - slice_addresses)
+    slice_demand = slice_addresses | _row_argument_addresses(
+        attrs[pgid].condition_atoms
     )
     # Adopt a narrower rebuild only when it strictly prunes the source set
     # (drops a join the slice no longer spans), or sheds a wrong side
     # (`_carries_wrong_side`). Otherwise re-deriving the same conditioned join
     # just to carry fewer columns is pure CTE duplication: share the
     # already-built ROOT and let column projection narrow it.
+    if (
+        not (carries_wrong_side or solid or counted)
+        and asked is not None
+        and _shares_filtered_rows(reads, pgid, asked)
+    ):
+        return node.copy()
     if not (
         carries_wrong_side
         or solid
@@ -184,7 +187,7 @@ def _parent_for_consumer(
         or _strict_leaf_subset_binds(node, slice_demand)
     ):
         return node.copy()
-    request = _slice_request(reads, pgid, slice_addresses, asked, absent, solid)
+    request = _slice_request(reads, pgid, slice_addresses, asked, absent)
     if counted:
         scope = dc_replace(
             request.scope,
@@ -211,6 +214,21 @@ def _parent_for_consumer(
     return sliced
 
 
+def _shares_filtered_rows(reads: _ParentReads, pgid: str, asked: RootRequest) -> bool:
+    """Several aggregates read a filtered row stream that is a region's holder
+    (`SpanScope.own`): a slice for each would join the region's source again."""
+    readers = [
+        gid
+        for gid in reads.group_graph.successors(pgid)
+        if gid != FINAL_NODE_ID and reads.attrs[gid].derivation == Derivation.AGGREGATE
+    ]
+    return (
+        len(readers) > 1
+        and bool(asked.scope.own)
+        and bool(reads.attrs[pgid].condition_atoms)
+    )
+
+
 def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
     """Whether `node` emits rows some key `group` groups by is NULL on by a
     join's padding: the rows a GROUP_TO reader would group under one key."""
@@ -220,8 +238,8 @@ def _pads_keys(node: StrategyNode, group: GroupAttrs) -> bool:
 
 def _slice_scope(parent: SpanScope, absent: frozenset[str]) -> SpanScope:
     """The scope a reader's slice of a ROOT parent is sourced under: the
-    parent's, less the `~` a witness binds on a region none of the reader's
-    values exists on (`_absent_witness_spans`). Any other span the reader may
+    parent's, less the `~` padding a region none of the reader's values exists
+    on (`_absent_padding_spans`). Any other span the reader may
     not extend it reads as the parent padded it: that padding is absence the
     reader's merge sheds."""
     return dc_replace(parent, unextended=parent.unextended | absent)
@@ -244,12 +262,16 @@ def _counted_spans(
     )
 
 
-def _absent_witness_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
-    """The `~` the witnesses of each region `absent_spans` names bind on its
-    keys: a slice joining through one pads that region's rows whichever
-    source its spans were read off."""
+def _absent_padding_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
+    """The `~` a join pads the regions `absent_spans` names through: the spans
+    keeping each apart (`tail` and `model`, for the model no flight reaches),
+    less those of a region the group has a value on, and the `~` its witnesses
+    bind on its keys, whichever source its spans were read off."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
-    return frozenset().union(
-        *(r.witness_spans for r in _absent_regions(group, keyspace) if r.spans)
+    absent = [r for r in _absent_regions(group, keyspace) if r.spans]
+    valued = frozenset().union(
+        *(r.spans for r in keyspace.live_regions if r not in absent)
     )
+    spans = frozenset().union(*(r.spans for r in absent))
+    return (spans - valued).union(*(r.witness_spans for r in absent))

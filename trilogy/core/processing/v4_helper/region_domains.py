@@ -124,6 +124,7 @@ def decide_region_domains(
     environment: BuildEnvironment,
     keyspace: Keyspace,
     condition_arg_addresses: frozenset[str],
+    conditions: list[BuildWhereClause],
     mandatory_list: list[BuildConcept],
     rollup_padded: frozenset[str],
 ) -> list[RegionDomain]:
@@ -162,6 +163,7 @@ def decide_region_domains(
                 environment,
                 keyspace,
                 condition_arg_addresses,
+                conditions,
                 mandatory_list,
                 relation_spans,
                 rollup_padded,
