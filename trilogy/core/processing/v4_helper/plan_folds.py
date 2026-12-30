@@ -38,6 +38,7 @@ from .existence_wiring import (
     _lineage_existence_arg_groups,
 )
 from .final_cover import record_twin_reuse
+from .group_build import planned_span_scope
 from .group_graph_base import (
     read_row_parents,
     row_parents,
@@ -68,6 +69,7 @@ from .strategy_common import (
     _row_lineage_closure,
     _select_addresses,
     _shown_by_statement,
+    under_span_scope,
 )
 
 
@@ -142,9 +144,14 @@ class _PlannedReads:
         )
 
     def _scan_groups(self, gid: str) -> bool:
-        """Whether a ROOT's scan dedups its rows (`scan_regroups`)."""
+        """Whether a ROOT's scan dedups its rows (`scan_regroups`), asked under
+        the scope its build searches under."""
         if gid not in self.scans:
-            self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
+            scope = planned_span_scope(
+                self.group_graph, self.attrs, gid, self.environment
+            )
+            with under_span_scope(self.environment, scope):
+                self.scans[gid] = self._scan(self.attrs[gid], self.arms_delivered)
         return self.scans[gid]
 
     def _scan(self, group: GroupAttrs, arm_local: bool) -> bool:
