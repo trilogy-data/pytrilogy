@@ -4,7 +4,7 @@ Runs the random selects of `tests/discovery/test_oracle_sweep_laws.py`
 (`--family first`), `test_oracle_spellings_laws.py` (`--family spellings`),
 `test_oracle_expressions_laws.py` (`--family expressions`) and their later
 siblings (`compositions`, `windows`, `filters`, `rowsets`, `nested`, `joins`,
-`scalars`, `named`, `streams`) past the seeds the suites commit, checks each against the
+`scalars`, `named`, `streams`, `models`) past the seeds the suites commit, checks each against the
 raw-row oracle, and records what the plan cost. It replaces the scratchpad scripts each
 formalization round rewrote (`effsweep.py` and its kin).
 
@@ -28,6 +28,13 @@ checks which rows each aggregate reads, a named value or the same expression
 inline. `test_a_family_model_holds_what_it_declares` validates every family's
 data against its declarations: a key bound without `~` must have no gaps, or
 its rows prove nothing.
+
+`models` varies the model too: a seed's query is its model, data and select. A
+round of 1,000 seeds (`len(SHAPES)`) reaches every shape once: one to three
+facts, a product dimension on one fact or two, regions off the customers, each
+key complete, `~` with gaps or `~` without. A later round pairs each shape with
+its next group keys, eleven at most. Each query declares its model, so
+`--carry-state` does not apply.
 
 ## A full-range A/B: do not sweep main here
 
