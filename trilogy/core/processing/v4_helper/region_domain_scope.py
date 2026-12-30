@@ -6,12 +6,14 @@ from collections.abc import Collection, Iterator
 from trilogy.constants import logger
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
+from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import is_grain_pinned
 from trilogy.core.models.keyspace import Keyspace, Region
 
-from .constants import ROW_STREAM_DERIVATIONS, DepthLabel
+from .constants import GROUPING_DERIVATIONS, ROW_STREAM_DERIVATIONS, DepthLabel
 from .extent_ownership import takes_a_value_on_padding
+from .keyspace_entities import _grain_pin_addresses
 from .labels import label_scope
 from .models import ConceptAttrs, DomainKind, GroupBucket, RootReason
 from .projection import reads_a_rollup
@@ -25,7 +27,7 @@ from .region_domain_base import (
     _region_is_demanded,
     region_scope,
 )
-from .region_entry import rows_enter_below
+from .region_entry import grouped_away, rows_enter_below, rows_filtered_together
 from .region_reads import (
     fed_gate,
     inline_arguments_taking_a_value,
@@ -290,6 +292,72 @@ def _undelivered_filters(
     )
 
 
+def _rows_hold_the_region(
+    scope: RegionScope, conditions: list[BuildWhereClause]
+) -> bool:
+    """One row stream padded with the region's rows is every row a WHERE over
+    stored columns keeps: it empties every other region (`where aname =
+    'Yankee'`), and no grouping drops this one's rows on the way
+    (`group(seats) by id`). A derived value may be one on the padding, and a
+    set reads rows of its own."""
+    args = [arg for c in conditions for arg in c.row_arguments]
+    return (
+        bool(args)
+        and scope.keyspace.families == (scope.region.spans,)
+        and all(a.derivation == Derivation.ROOT for a in args)
+        and not any(any(c.existence_arguments) for c in conditions)
+        and not grouped_away(scope)
+    )
+
+
+def _looked_up_beside_an_aggregate(
+    scope: RegionScope, outputs: list[BuildConcept]
+) -> bool:
+    """The select shows a value of the region an aggregate's minimized grain
+    leaves out (`name` beside `code`): FINAL joins it back on, and a domain is
+    the smaller read to join."""
+    shown = {
+        o.address
+        for o in outputs
+        if o.derivation == Derivation.ROOT
+        and scope.keyspace.carried_on(o.address, scope.region)
+    }
+    return any(
+        shown - b.grain_components
+        for b in scope.buckets.values()
+        if b.label == scope.label and b.derivation == Derivation.AGGREGATE
+    )
+
+
+def _facts_read_the_region(
+    scope: RegionScope, conditions: list[BuildWhereClause]
+) -> bool:
+    """The fact rows join the region's dimension whoever holds its rows: a
+    WHERE, an aggregate or a value pinned to a key (`grain_pin`) reads more
+    of it than the span they bind. A window reads the groups, not the facts."""
+    grouped = {
+        address
+        for b in scope.buckets.values()
+        if b.label == scope.label
+        and b.derivation in GROUPING_DERIVATIONS
+        and b.derivation != Derivation.WINDOW
+        for address in b.grain_components
+    }
+    pinned = {
+        address
+        for m in _scope_members(
+            scope.buckets, scope.label, ROW_STREAM_DERIVATIONS, exact=True
+        )
+        for address in _grain_pin_addresses(m, scope.environment)
+    }
+    read = (
+        grouped | pinned | {arg.address for c in conditions for arg in c.row_arguments}
+    )
+    return any(
+        scope.keyspace.carried_on(a, scope.region) for a in read - scope.region.spans
+    )
+
+
 def _region_domain(
     region: Region,
     label: str,
@@ -298,6 +366,7 @@ def _region_domain(
     environment: BuildEnvironment,
     keyspace: Keyspace,
     condition_arg_addresses: frozenset[str],
+    conditions: list[BuildWhereClause],
     mandatory_list: list[BuildConcept],
     relation_spans: set[str],
     rollup_padded: frozenset[str],
@@ -321,6 +390,10 @@ def _region_domain(
         return shared
     if not (named or inline) and rows_enter_below(scope, concept_attrs, mandatory_list):
         return scope.domain(DomainKind.PADDED, note="joined below an aggregate")
+    if not (named or inline) and rows_filtered_together(
+        scope, conditions, mandatory_list
+    ):
+        return scope.domain(DomainKind.PADDED, note="a WHERE across regions")
     sources = [
         b for b in scope.eligible if _pads_region(b, region, keyspace, environment)
     ]
@@ -338,6 +411,13 @@ def _region_domain(
         note = f"no host filters its rows by {undelivered}"
         logger.info(f"region {region.describe()} keeps its padded plan: {note}")
         return scope.domain(DomainKind.PADDED, note=note)
+    if (
+        not (named or inline or rowset)
+        and _rows_hold_the_region(scope, conditions)
+        and _facts_read_the_region(scope, conditions)
+        and not _looked_up_beside_an_aggregate(scope, mandatory_list)
+    ):
+        return scope.domain(DomainKind.FILTERED)
     own = _own_bucket(
         region, label, scope.eligible, rowset, members, _null_members(scope)
     )

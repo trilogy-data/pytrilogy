@@ -52,7 +52,10 @@ from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.v4_helper.concept_graph import build_concept_graph
 from trilogy.core.processing.v4_helper.keyspace import build_keyspace
 from trilogy.core.processing.v4_helper.keyspace_facts import ModelFacts, scope_facts
-from trilogy.core.processing.v4_helper.keyspace_region_reads import null_rejected
+from trilogy.core.processing.v4_helper.keyspace_region_reads import (
+    null_rejected,
+    rejected_by_sides,
+)
 
 
 def _bound_spellings(datasources: Iterable[BuildDatasource]) -> set[str]:
@@ -161,27 +164,34 @@ def _pair_siblings(
 
 def _any_supplies_killers(
     siblings: list[BuildDatasource],
-    killers: set[str],
+    killers: list[list[set[str]]],
     facts: ModelFacts,
     span_binders: set[str],
     datasources: Sequence[BuildDatasource],
 ) -> bool:
-    """Whether some sibling's rows carry a value for every killer, so the WHERE
-    keeps them. A row reaching a killer through a `~` table on another key (an
-    order's return quantity, beside a `~` notes table) is kept wherever that
-    table matches; one reaching it only through a `~` binder of this span (the
-    healed table, or a peer channel's returns) is a row of that binder, and a
-    partition disjoint from the sibling never matches it."""
-    wanted = {facts.canonical.get(k, k) for k in killers}
-    return any(
-        wanted
-        <= facts.lookup_supply(
+    """Whether some sibling's rows carry a value for every killer, one side of
+    each `or` enough, so the WHERE keeps them. A row reaching a killer through a
+    `~` table on another key (an order's return quantity, beside a `~` notes
+    table) is kept wherever that table matches; one reaching it only through a
+    `~` binder of this span (the healed table, or a peer channel's returns) is a
+    row of that binder, and a partition disjoint from the sibling never matches
+    it."""
+    wanted = [
+        [{facts.canonical.get(k, k) for k in side} for side in sides]
+        for sides in killers
+    ]
+    supplies = (
+        facts.lookup_supply(
             s.identifier,
             without=span_binders
             | {d.identifier for d in datasources if _partition_disjoint(s, d)},
             matched=True,
         )
         for s in siblings
+    )
+    return any(
+        all(any(side <= supply for side in sides) for sides in wanted)
+        for supply in supplies
     )
 
 
@@ -247,7 +257,7 @@ class _AuthoredKeyspace:
 
 def _healed_spans(
     ds: BuildDatasource,
-    killers: set[str],
+    killers: list[list[set[str]]],
     component_refs: set[str],
     facts: ModelFacts,
     environment: BuildEnvironment,
@@ -296,6 +306,8 @@ def _healed_binding(ds: BuildDatasource, healed: set[str]) -> BuildDatasource:
         columns=new_columns,
         column_level_partial_addresses=set(ds.column_level_partial_addresses) - healed,
         subset_merge_addresses=ds.subset_merge_addresses - healed,
+        healed_addresses=ds.healed_addresses
+        | (healed & ds.column_level_partial_addresses),
     )
 
 
@@ -318,14 +330,15 @@ def decide_heal(
     ]
     if not partial_hosts:
         return {}
-    proven = null_rejected(conditions)
-    if not proven:
+    proven = [[null_rejected(conditions)], *rejected_by_sides(conditions)]
+    if not any(all(sides) for sides in proven):
         return {}
     authored = _AuthoredKeyspace(environment, scope, outputs, conditions)
     bound = _bound_spellings(datasources)
-    proven_bound = _proven_bound(proven, bound, environment, authored)
-    if not proven_bound:
-        return {}
+    proven_bound = [
+        [_proven_bound(side, bound, environment, authored) for side in sides]
+        for sides in proven
+    ]
     referenced_bound = (environment.statement_authored_addresses or set()) & bound
     facts = scope_facts(scope, environment)
     replacements: dict[str, BuildDatasource] = {}
@@ -334,7 +347,11 @@ def decide_heal(
         # from a disconnected subgraph attaches via a cross-join gate and is
         # non-null on extension rows too, so it proves nothing.
         reach = facts.component_of(ds.identifier)
-        killers = {a for a in proven_bound if facts.canonical.get(a, a) in reach}
+        related = [
+            [{a for a in side if facts.canonical.get(a, a) in reach} for side in sides]
+            for sides in proven_bound
+        ]
+        killers = [sides for sides in related if all(sides)]
         if not killers:
             continue
         # References outside the component (a membership set built from a

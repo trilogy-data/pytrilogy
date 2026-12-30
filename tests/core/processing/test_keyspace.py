@@ -237,6 +237,48 @@ def test_where_between_on_an_absent_concept_empties_the_region(monkeypatch):
     assert keyspace.binding_is_complete("orders", CUSTOMER)
 
 
+_EITHER_ORDER_VALUE = "amount > 15 or undelivered = false"
+_ORDER_OR_CUSTOMER_VALUE = "amount > 15 or name = 'cat'"
+
+
+def test_an_or_absent_on_every_side_empties_the_region(monkeypatch):
+    keyspace = _heal_keyspace(
+        monkeypatch,
+        CUSTOMERS_DERIVED,
+        f"select customer_id, status where {_EITHER_ORDER_VALUE};",
+    )
+    (extension,) = _extensions(keyspace)
+    assert extension.emptied_by == frozenset({"local.amount", "local.delivery_date"})
+    assert keyspace.binding_is_complete("orders", CUSTOMER)
+
+
+def test_an_or_present_on_one_side_leaves_the_region_live(monkeypatch):
+    keyspace = _heal_keyspace(
+        monkeypatch,
+        CUSTOMERS_DERIVED,
+        f"select customer_id, status where {_ORDER_OR_CUSTOMER_VALUE};",
+    )
+    assert keyspace.families == (frozenset({CUSTOMER}),)
+    assert not keyspace.binding_is_complete("orders", CUSTOMER)
+
+
+@pytest.mark.parametrize(
+    "where,families",
+    [
+        (_EITHER_ORDER_VALUE, ()),
+        (_ORDER_OR_CUSTOMER_VALUE, (frozenset({CUSTOMER}),)),
+    ],
+)
+def test_an_or_heals_a_binding_only_when_no_side_keeps_its_padding(
+    monkeypatch, where: str, families: tuple[frozenset[str], ...]
+):
+    planned = _spied(
+        monkeypatch, CUSTOMERS_DERIVED, f"select customer_id, status where {where};"
+    )[0]
+    assert planned.families == families
+    assert planned.in_play_spans == frozenset().union(*families)
+
+
 def test_where_over_a_present_concept_leaves_the_region_live(monkeypatch):
     keyspace = _spied(
         monkeypatch, CUSTOMERS_DERIVED, "select customer_id, status where name = 'cat';"

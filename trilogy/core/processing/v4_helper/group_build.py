@@ -296,8 +296,8 @@ def absent_spans(group: GroupAttrs, keyspace: Keyspace) -> frozenset[str]:
     are NULL on every key it groups by, so grouping them makes one NULL group
     of every extension member's values, which a reader pairing back on the key
     null-safely reads as theirs. Such a group pads none of them, whoever owns
-    the extent. Its slice of a padding ROOT leaves out only the `~` the
-    regions' witnesses bind (`_absent_witness_spans`)."""
+    the extent, and its slice of a padding ROOT leaves the `~` that pads them
+    out (`_absent_padding_spans`)."""
     if group.derivation != Derivation.GROUP_TO or not group.primary_members:
         return frozenset()
     return frozenset().union(*(r.spans for r in _absent_regions(group, keyspace)))

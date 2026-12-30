@@ -146,6 +146,24 @@ class _Stream:
             )
         )
 
+    def totals_beside(
+        self, gates: Collection[str], conditions: list[BuildWhereClause]
+    ) -> bool:
+        """One total over all rows, of nothing the domains hold, each domain
+        filtering its own rows: it pairs with them on nothing
+        (`where code = 'Y' select code, count(id) by *`)."""
+        tested = {a.address for c in conditions for a in c.row_arguments}
+        regions = [
+            self.keyspace.region_of(self.buckets[d].extent_spans) for d in self.domains
+        ]
+        return (
+            not gates
+            and len(self.aggregates) == 1
+            and self.buckets[self.aggregates[0]].grain_components <= {ALL_ROWS_ADDRESS}
+            and all(r and self._blind(self.aggregates[0], r) for r in regions)
+            and all(tested <= {*self.buckets[d].primary_members} for d in self.domains)
+        )
+
     def one_fact(self, solid: Iterable[str]) -> bool:
         """An aggregated value's keys fix every solid column: two facts joined
         row by row multiply (a customer's orders by their returns)."""
@@ -232,6 +250,7 @@ def host_region_rows(
         or not all(stream.enters(d) for d in stream.domains)
         or (feeds := _feeds(stream)) is None
         or stream.keeps_groups_whole(feeds.gates)
+        or stream.totals_beside(feeds.gates, conditions)
         or stream.tested_apart(feeds.gates)
     ):
         return None

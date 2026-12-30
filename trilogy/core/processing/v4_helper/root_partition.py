@@ -39,7 +39,7 @@ from .edges import EdgeMap, edge_kind
 from .keyspace_region_reads import null_rejected
 from .models import ConceptAttrs, GroupBucket, RootReason
 from .region_domain_base import RegionDomain
-from .region_domain_streams import carry_region_spans
+from .region_domain_streams import carry_filtered_spans, carry_region_spans
 from .region_domains import decide_region_domains
 from .root_condition_scans import _condition_calc_roots
 from .root_partition_base import _entity_key, _peel_into_entity_bucket, _RootDemand
@@ -279,6 +279,7 @@ def partition_root_demand(
         for stage, root_sets in roots_by_stage.items()
     }
     scans = _add_condition_scans(buckets, concept_attrs, roots_by_stage)
+    carry_filtered_spans(buckets, domains, keyspace, environment)
     carry_region_spans(
         buckets,
         own,
@@ -347,6 +348,7 @@ def _add_region_domains(
         d.environment,
         d.keyspace,
         d.condition_arg_addresses,
+        d.conditions,
         d.mandatory_list,
         rollup_padded,
     )
