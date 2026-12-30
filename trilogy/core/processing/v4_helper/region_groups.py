@@ -124,8 +124,9 @@ def _state_folded_members(
     group there holds many. A count of the key is DISTINCT; one a repeat
     changes reads its rows at the key."""
     grain = _naming_keys(bucket.grain_components - {ALL_ROWS_ADDRESS}, environment)
+    implied = strict_fd_closure(environment, grain)
     fixed = [
-        (region.present, apart_by(grain, region, keyspace, environment))
+        (region, apart_by(grain, region, keyspace, environment))
         for region in keyspace.live_regions
         if region.has_own_rows
     ]
@@ -137,11 +138,12 @@ def _state_folded_members(
         )
         folded = frozenset(
             key
-            for present, apart in fixed
+            for region, apart in fixed
             for argument in _arguments(member, environment)
+            if keyspace.defined_on(argument, region)
             # one value, whatever number of rows hold it
             if not (counts_values and argument in apart)
-            for key in (keyspace.keys_of(argument) & present) - apart
+            for key in (keyspace.keys_of(argument) & region.present & implied) - apart
         )
         if not folded:
             continue
