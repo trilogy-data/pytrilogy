@@ -4,7 +4,7 @@ Runs the random selects of `tests/discovery/test_oracle_sweep_laws.py`
 (`--family first`), `test_oracle_spellings_laws.py` (`--family spellings`),
 `test_oracle_expressions_laws.py` (`--family expressions`) and their later
 siblings (`compositions`, `windows`, `filters`, `rowsets`, `nested`, `joins`,
-`scalars`, `named`) past the seeds the suites commit, checks each against the
+`scalars`, `named`, `streams`) past the seeds the suites commit, checks each against the
 raw-row oracle, and records what the plan cost. It replaces the scratchpad scripts each
 formalization round rewrote (`effsweep.py` and its kin).
 
@@ -21,6 +21,13 @@ python -m local_scripts.oracle_sweep diff old.jsonl new.jsonl --family spellings
 # one seed: the query, the oracle's rows, and each model's SQL and rows
 python -m local_scripts.oracle_sweep show 38477 [--ref origin/main]
 ```
+
+`streams` has a model of its own (its module's `MODEL`, one model where the
+others have `base` and `summary`): two facts that each miss some customers. It
+checks which rows each aggregate reads, a named value or the same expression
+inline. `test_a_family_model_holds_what_it_declares` validates every family's
+data against its declarations: a key bound without `~` must have no gaps, or
+its rows prove nothing.
 
 ## A full-range A/B: do not sweep main here
 
