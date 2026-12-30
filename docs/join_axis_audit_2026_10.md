@@ -435,11 +435,11 @@ computes inline is decided once, before any node is built
 is applied to. It reads stage-2 facts only (`_PlannedReads`): what a parent
 renders and the derivations above it. It once also refused a fold over a ROOT
 whose scan groups its rows, read off an early source search (`scan_regroups`).
-That check is gone: a grouped scan is its own node with its own rows, whichever
-group computes an expression over them. Refusing the fold was also wrong: beside
-`count(order_id)`, `max(w2)` for a named `w2 <- weight * 2` read only suppliers
-with an order, where `max(weight * 2)` read them all. The search ran before any
-group had its span scope, and could pick other tables than the build does.
+That check is gone: the search ran before any group had its span scope, and
+could pick other tables than the build does. What it protected is decided where
+it is built: an aggregate with a folded input reads a ROOT whose scan was built
+grouped as it stands, and takes no slice of its own (`_parent_for_consumer`), so
+`where weight > 5 select max(w2), count(order_id)` scans `suppliers` once.
 
 **The fold, applied before the loop.** Every fold is applied before the
 first group is built, and the build loop no longer reads a node to decide one.

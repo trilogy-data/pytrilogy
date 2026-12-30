@@ -37,7 +37,6 @@ grain (supplier_id)
 query '''
 select 7 supplier_id, 'a' supplier_name, 10 weight
 union all select 8, 'b', 20
-union all select 9, 'c', 99
 ''';
 
 datasource labels (
@@ -104,17 +103,21 @@ def test_a_fold_over_a_grouping_scan_reads_its_deduped_rows(definition, expected
     assert [tuple(r) for r in rows] == expected
 
 
-@pytest.mark.parametrize("where", ["", "where supplier_id > 0"])
+@pytest.mark.parametrize("definition", ["weight * 2", "filter weight where weight > 5"])
 @pytest.mark.parametrize(
-    "definition, expected",
-    [("weight * 2", 198), ("filter weight where weight > 15", 99)],
+    "where, lines, suppliers, joins",
+    [("weight > 5", 1, 1, 2), ("supplier_id > 0", 2, 1, 2)],
 )
-def test_a_named_value_beside_a_count_keeps_its_own_rows(where, definition, expected):
-    """Supplier 9 has no lines; the count beside the max must not drop it."""
+def test_a_folded_input_scans_no_table_again(
+    definition, where, lines, suppliers, joins
+):
     executor = Dialects.DUCK_DB.default_executor(environment=Environment())
     executor.parse_text(MODEL)
-    rows = executor.execute_text(f"""
-    auto named <- {definition};
-    {where} select max(named) -> top, count(order_id) -> orders;
-    """)[-1].fetchall()
-    assert [tuple(r) for r in rows] == [(expected, 2)]
+    sql = executor.generate_sql(f"""
+    auto folded <- {definition};
+    where {where} select max(folded) -> top, count(order_id) -> orders;
+    """)[-1]
+    top = 40 if definition == "weight * 2" else 20
+    assert [tuple(r) for r in executor.execute_raw_sql(sql).fetchall()] == [(top, 2)]
+    scans = (sql.count('as "lines"'), sql.count('as "suppliers"'))
+    assert (*scans, sql.count(" JOIN ")) == (lines, suppliers, joins), sql

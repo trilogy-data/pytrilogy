@@ -10,7 +10,7 @@ from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.environment import BuildEnvironment, SpanScope
 from trilogy.core.models.keyspace import Keyspace
-from trilogy.core.processing.nodes import StrategyNode
+from trilogy.core.processing.nodes import GroupNode, StrategyNode
 
 from .concept_graph_base import _statement_scoped_relation_members
 from .concept_graph_grains import _relation_mates
@@ -177,7 +177,12 @@ def _parent_for_consumer(
     if (
         not (carries_wrong_side or solid or counted)
         and asked is not None
-        and _shares_filtered_rows(reads, pgid, asked)
+        and (
+            _shares_filtered_rows(reads, pgid, asked)
+            # the input folded into this reader read the shared rows, and a
+            # slice of its own would scan a table of theirs again
+            or (reads.consumer.inlined_members and _groups_rows(node))
+        )
     ):
         return node.copy()
     if not (
@@ -226,6 +231,15 @@ def _shares_filtered_rows(reads: _ParentReads, pgid: str, asked: RootRequest) ->
         len(readers) > 1
         and bool(asked.scope.own)
         and bool(reads.attrs[pgid].condition_atoms)
+    )
+
+
+def _groups_rows(node: StrategyNode) -> bool:
+    """Whether a scan under `node` was built deduplicating its rows."""
+    return (
+        isinstance(node, GroupNode)
+        or node.force_group is True
+        or any(_groups_rows(parent) for parent in node.parents)
     )
 
 
