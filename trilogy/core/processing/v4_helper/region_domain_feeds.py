@@ -5,6 +5,7 @@ from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace, Region
 
 from .constants import ROW_STREAM_DERIVATIONS, EdgeKind
@@ -146,20 +147,40 @@ def _reads_beside(
     two of one grain hold the same groups only over the same rows: `count(tail)`
     beside a `count(o_code)` reads the airports no flight names too, whose
     one group the WHERE may keep for them alone. Under none, one aggregate of
-    the grain holds the groups for all (`joined_back_short_of_a_span`)."""
+    the grain holds the groups for all (`joined_back_short_of_a_span`). Nor is
+    it needed of a `sum(group(seats) by id)`, which shares no pass with them,
+    beside one reading every such region."""
     grain = attrs[gid].grain_components
-    read_beside = any(
-        _reads_the_region(other, region, keyspace, environment)
+    read = [
+        frozenset(
+            r
+            for r in keyspace.live_regions
+            if _reads_the_region(other, r, keyspace, environment)
+        )
         for other_gid, other in attrs.items()
         if other_gid != gid
         and other.derivation == Derivation.AGGREGATE
         and other.label == attrs[gid].label
         and other.grain_components == grain
-    )
+    ]
+    read_beside = any(region in regions for regions in read)
     if filtered_beside(grain, keyspace):
-        return read_beside
+        held_beside = frozenset().union(*read) in read
+        return read_beside and not (
+            held_beside and _reads_an_aggregate(attrs[gid], environment)
+        )
     return not read_beside and joined_back_short_of_a_span(
         attrs[gid].primary_members, grain, region, keyspace, environment
+    )
+
+
+def _reads_an_aggregate(a: GroupAttrs, environment: BuildEnvironment) -> bool:
+    return any(
+        argument.derivation in (Derivation.AGGREGATE, Derivation.GROUP_TO)
+        for m in a.primary_members
+        if (concept := environment.concepts.get(m)) is not None
+        and isinstance(concept.lineage, BuildAggregateWrapper)
+        for argument in concept.lineage.function.concept_arguments
     )
 
 

@@ -279,11 +279,13 @@ def key_aggregates_apart(
     group, which no reader pairs back to the value it shows (a count by
     `tail_num` beside a model no aircraft flies). So it also groups by that
     value's keys the region holds, unless it holds the value itself, or by the
-    value where a sibling does. They split no group where the grouping keys are
-    present. A select showing nothing more of the region's rows keeps the one
-    NULL group (`select return_id, count(product_id)`)."""
+    value where a sibling does and a fact may name none of those keys. They
+    split no group where the grouping keys are present. A select showing nothing
+    more of the region's rows keeps the one NULL group (`select return_id,
+    count(product_id)`)."""
     contract = attrs[FINAL_NODE_ID].final_contract
     shown = contract.required_grain if contract else frozenset()
+    nullable = nullable_bindings(environment)
     for gid, a in attrs.items():
         if a.derivation != Derivation.AGGREGATE:
             continue
@@ -296,15 +298,19 @@ def key_aggregates_apart(
             *(attrs[p].output_concepts for p in group_graph.predecessors(gid))
         )
         implied = (strict_fd_closure(environment, grain) & readable) - grain
-        beside = (implied & shown).intersection(
-            frozenset().union(
-                *(
-                    other.grain_components
-                    for other_gid, other in attrs.items()
-                    if other_gid != gid and other.derivation == Derivation.AGGREGATE
+        beside: frozenset[str] = frozenset()
+        # a fact row naming no such key (a flight of no tail) is a group too,
+        # which the region's would pair as
+        if grain & spans & nullable:
+            beside = (implied & shown).intersection(
+                frozenset().union(
+                    *(
+                        other.grain_components
+                        for other_gid, other in attrs.items()
+                        if other_gid != gid and other.derivation == Derivation.AGGREGATE
+                    )
                 )
             )
-        )
         keys = frozenset(
             key
             for region in keyspace.live_regions
@@ -330,3 +336,10 @@ def apart_by(
     """What the grouping keys present on `region` tell its rows apart by."""
     present = frozenset(g for g in grain if keyspace.defined_on(g, region))
     return strict_fd_closure(environment, present)
+
+
+def nullable_bindings(environment: BuildEnvironment) -> set[str]:
+    """Every column some datasource may bind NULL."""
+    return {
+        c.address for d in environment.datasources.values() for c in d.nullable_concepts
+    }

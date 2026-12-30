@@ -17,7 +17,7 @@ from trilogy.core.models.keyspace import Keyspace, Region
 
 from .constants import REPEAT_BLIND_AGGREGATES
 from .models import ConceptAttrs, GroupBucket
-from .region_domain_streams import apart_by
+from .region_domain_streams import apart_by, nullable_bindings
 from .region_reads import aggregates_over_region
 
 
@@ -45,9 +45,7 @@ def group_by_shown_values(
         for region in keyspace.live_regions
         if region.has_own_rows and region not in holds
     }
-    nullable = {
-        c.address for d in environment.datasources.values() for c in d.nullable_concepts
-    }
+    nullable = nullable_bindings(environment)
     for bucket in buckets.values():
         grain = bucket.grain_components - {ALL_ROWS_ADDRESS}
         if (
@@ -82,6 +80,8 @@ def _lost_values(
         for region in holds
         if any(
             aggregates_over_region((m,), region, keyspace, environment)
+            # `count(tail)` is 0 on a model of no aircraft, as FINAL pads it
+            and any(keyspace.defined_on(a, region) for a in _arguments(m, environment))
             for m in bucket.primary_members
         )
     ]
