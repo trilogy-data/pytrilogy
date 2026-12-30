@@ -162,6 +162,16 @@ def _release_executors():
             [(1, 5, 5), (3, None, None)],
         ),
         (
+            "select customer_id, bucket, sum(target) by bucket as t, sum(amount) as a",
+            [
+                (1, "a", 7, 20),
+                (1, None, 5, 10),
+                (2, "b", 8, 30),
+                (3, None, None, None),
+                (None, "z", 9, None),
+            ],
+        ),
+        (
             "select customer_id, bucket, sum(target) by bucket as t, count(customer_id) by bucket as n",
             [
                 (1, "a", 7, 1),

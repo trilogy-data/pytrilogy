@@ -475,12 +475,12 @@ class QueryDatasource(ResolvedSource):
         # A preserving join is identity: two merges of the same members that
         # type a join differently (one consumer's scan projects a `~` key the
         # other's does not) are different row sets, and merging their CTEs
-        # keeps BOTH joins onto one alias.
+        # keeps BOTH joins onto one alias. Kept per join: `(a JOIN b) FULL c`
+        # and `(a FULL c) LEFT b` extend the same sides over other rows.
         outer = sorted(
-            side
+            "&".join(sorted(sides))
             for join in self.joins
-            if isinstance(join, Join)
-            for side in _null_extended_sides(join)
+            if isinstance(join, Join) and (sides := _null_extended_sides(join))
         )
         if not outer:
             return ""

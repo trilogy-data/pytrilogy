@@ -465,6 +465,7 @@ def _bridge_candidates(
         for gid in decided
         if gid in group_graph
         and gid != FINAL_NODE_ID
+        and (consumer != FINAL_NODE_ID or group_graph.has_edge(gid, FINAL_NODE_ID))
         and not only_a_set(group_graph, group_edges, gid)
     }
     outer = attrs[consumer].depth_label not in NESTED_DEPTHS

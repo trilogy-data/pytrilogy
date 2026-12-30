@@ -5,6 +5,8 @@ ALL_ROWS_CONCEPT = "all_rows"
 INTERNAL_NAMESPACE = "__preql_internal"
 # the grain of a `by *` aggregate: one value for every row of the statement
 ALL_ROWS_ADDRESS = f"{INTERNAL_NAMESPACE}.{ALL_ROWS_CONCEPT}"
+# a concept's node in a planning graph
+CONCEPT_NODE_PREFIX = "c~"
 PERSISTED_CONCEPT_PREFIX = "__pre_persist"
 UNNEST_NAME = "_unnest_alias"
 # Name prefix of the virtual position key an unnest output is keyed by beside

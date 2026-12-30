@@ -319,6 +319,9 @@ def _group_outputs(gid: str, fact: GroupFacts, ctx: _InputPass) -> set[str]:
         if edge_kind(ctx.group_edges, gid, succ) == EdgeKind.EXISTENCE:
             continue
         _consumer_outputs(gid, succ, fact, outs, ctx)
+    if gid in ctx.domain_gids:
+        # what its rows are identified by, whoever reads them
+        outs |= attrs[gid].extent_spans & cap_gid
     if fact.derivation in GROUPING_DERIVATIONS:
         outs |= fact.grain & cap_gid
         _grain_axis_mate_outputs(fact, cap_gid, outs, ctx.demand)
@@ -546,7 +549,10 @@ def _consumer_outputs(
         # only a domain feeding `succ` supplies it: another region's
         # domain (the customers beside a bucket-fed aggregate) does not
         for pred in group_graph.predecessors(succ):
-            demanded -= ctx.domain_members.get(pred, set())
+            demanded -= (
+                ctx.domain_members.get(pred, set())
+                - ctx.attrs[succ].solid_region_columns
+            )
     if fact.derivation in GROUPING_DERIVATIONS:
         keep = fact.primary | fact.grain
         demanded -= _sibling_providable(gid, succ, ctx) - keep

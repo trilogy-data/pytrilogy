@@ -6,10 +6,13 @@ restated at FINAL for the WHERE atoms over it.
 A region gets a domain only when demanded (an output is a function of what
 its spans reach, or an aggregate counts its rows); otherwise FINAL would add
 all-NULL rows past the WHERE. The padded plan is right exactly while nothing
-takes a value on a padded row, and it is the smaller plan, so it is kept
-until something does. The spans ride hidden on the domain and every bucket
-split from it and are the join axis everywhere; only a bucket that MIXES
-kinds of row pads. An aggregate over the region computes its named BASIC
+takes a value on a padded row. It is the smaller plan where the row stream
+joins the region's source below an aggregate anyway (`rows_enter_below`):
+the rows enter there, and a gate joins the one stream once. Where a WHERE is
+beside several aggregates, one group unites the domains with the solid rows
+for all of them (`region_rows`). The spans ride hidden on the domain and every
+bucket split from it and are the join axis everywhere; only a bucket that
+MIXES kinds of row pads. An aggregate over the region computes its named BASIC
 arguments on the solid rows first, then the domain merges in, so `count(x)`
 never counts a padded row; a COUNT the domain pads is 0, stamped by the merge
 that pads it (`CTE.zero_fills_count`).
@@ -43,15 +46,22 @@ def undemanded_spans(
     coalescing = environment.domain_graph.coalescing_relation_members()
     # a rowset body's region this plan reads nothing of is padded below the
     # boundary; the boundary plans its body without it (`rowset.owned_spans`)
-    out: set[str] = set(keyspace.unread_spans)
+    demanded: set[str] = set()
+    held: set[str] = set()
+    lacked: set[str] = set()
     for region in keyspace.live_regions:
         if not region.has_own_rows or region.spans & coalescing:
             continue
-        if not _region_is_demanded(
+        if _region_is_demanded(
             region, keyspace, concept_attrs, environment, totals=True
         ):
-            out |= region.spans
-    return frozenset(out)
+            demanded |= region.spans
+        else:
+            held |= region.spans & region.present
+            lacked |= region.spans - region.present
+    # extending `region` brings in the regions of no city; `city`, which they
+    # lack, may be the span of the cities of no tree the statement asks for
+    return keyspace.unread_spans | held | (lacked - demanded)
 
 
 def _gated_out(

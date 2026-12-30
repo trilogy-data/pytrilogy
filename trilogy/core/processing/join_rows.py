@@ -268,6 +268,7 @@ def get_modifiers(
     right: DataSource | None,
     anchored: bool = True,
     applied: Sequence[BoolExpr] = (),
+    keys: Collection[str] = (),
 ) -> list[Modifier]:
     """Use null-safe equality only when both exposed join keys can be NULL.
 
@@ -276,15 +277,22 @@ def get_modifiers(
     common and null-safe equality cross-joins them. Both sides extended is the
     ordinary case again: the padding shares provenance, so those rows pair,
     as long as a solid key of the join says which padded row is which
-    (`anchored`) or both sides' rows passed the same filters, the ones the
-    merge itself applies (`applied`) included."""
+    (`anchored`), both sides' rows passed the same filters, the ones the
+    merge itself applies (`applied`) included, or one totals the other's rows
+    by the join's `keys` (`_totals_rows_of`)."""
     if not (side_nullable(left_concept, left) and side_nullable(right_concept, right)):
         return []
     assert left is not None and right is not None
     values = provenance(left).values(left_concept)
     if values != provenance(right).values(right_concept):
         return []
-    if not values and not anchored and not _same_filters(left, right, applied):
+    if (
+        not values
+        and not anchored
+        and not _same_filters(left, right, applied)
+        and not _totals_rows_of(right, keys, left)
+        and not _totals_rows_of(left, keys, right)
+    ):
         return []
     return [Modifier.NULLABLE]
 
@@ -298,6 +306,21 @@ def _same_filters(
     no order, of any nation) with the other side's."""
     return _same_atoms(
         [*applied_atoms(left), *applied], [*applied_atoms(right), *applied]
+    )
+
+
+def _totals_rows_of(total: DataSource, keys: Collection[str], rows: DataSource) -> bool:
+    """`total` groups rows of the tables `rows` reads, and the join holds its
+    grain (`max(x) by pop` beside the trees of `x > 6`): it has one row per
+    group, the NULL one included, and nothing fans out."""
+    grain = total.grain.components
+    totalled, read = leaf_tables(total), leaf_tables(rows)
+    return (
+        isinstance(total, QueryDatasource)
+        and total.group_required
+        and bool(grain)
+        and grain <= set(keys)
+        and (totalled <= read or read <= totalled)
     )
 
 

@@ -17,6 +17,7 @@ from trilogy.core.domain_graph import DomainGraph
 from trilogy.core.enums import Derivation, FunctionType, Purpose
 from trilogy.core.models.author.lineage import RowsetItem
 from trilogy.core.models.author.select_grain import _reads_bare_aggregate
+from trilogy.core.models.environment.identity import HeldState, source_state
 
 
 def _unique_concepts(environment: Any) -> Iterable[Any]:
@@ -131,7 +132,7 @@ def _declared_keys(
     return frozenset(concept.keys or derived_key_inputs(concept, environment.concepts))
 
 
-def mint_fd_edges(environment: Any) -> list[FDEdge]:
+def _mint_concept_fds(environment: Any) -> list[FDEdge]:
     out: list[FDEdge] = []
     concepts = list(_unique_concepts(environment))
     read_back = {
@@ -149,6 +150,11 @@ def mint_fd_edges(environment: Any) -> list[FDEdge]:
                     provenance=EdgeProvenance.DECLARED,
                 )
             )
+    return out
+
+
+def _mint_source_fds(environment: Any) -> list[FDEdge]:
+    out: list[FDEdge] = []
     for datasource in environment.datasources.values():
         grain = _row_determinants(datasource)
         if not grain:
@@ -166,6 +172,31 @@ def mint_fd_edges(environment: Any) -> list[FDEdge]:
                 )
             )
     return out
+
+
+def mint_fd_edges(environment: Any) -> list[FDEdge]:
+    return _mint_concept_fds(environment) + _mint_source_fds(environment)
+
+
+SourceEdges = tuple[list[BindingEdge], list[FDEdge]]
+# id(environment) -> (weak handle, datasource state, edges). A statement moves
+# the concepts and leaves the tables, whose edges are most of the minting.
+_SOURCE_CACHE: dict[int, tuple[ReferenceType, HeldState, SourceEdges]] = {}
+
+
+def _evict_sources(key: int, _dead: ReferenceType) -> None:
+    _SOURCE_CACHE.pop(key, None)
+
+
+def _source_edges(environment: Any) -> SourceEdges:
+    key = id(environment)
+    state = source_state(environment.datasources.values())
+    cached = _SOURCE_CACHE.get(key)
+    if cached is not None and cached[0]() is environment and cached[1].same(state):
+        return cached[2]
+    edges = mint_binding_edges(environment), _mint_source_fds(environment)
+    _SOURCE_CACHE[key] = (ref(environment, partial(_evict_sources, key)), state, edges)
+    return edges
 
 
 # id(environment) -> (weak handle, mutation stamp, minted edge tuples). Same
@@ -197,10 +228,11 @@ def _minted_edges(
     cached = _MINTED_CACHE.get(key)
     if cached is not None and cached[0]() is environment and cached[1] == stamp:
         return cached[2]
+    bindings, source_fds = _source_edges(environment)
     minted = (
         tuple(mint_structural_edges(environment)),
-        tuple(mint_binding_edges(environment)),
-        tuple(mint_fd_edges(environment)),
+        tuple(bindings),
+        (*_mint_concept_fds(environment), *source_fds),
     )
     _MINTED_CACHE[key] = (ref(environment, partial(_evict_minted, key)), stamp, minted)
     return minted

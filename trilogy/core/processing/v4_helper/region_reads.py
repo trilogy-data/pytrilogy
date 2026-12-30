@@ -5,6 +5,7 @@ decision (`region_domains`) and condition placement, which must agree."""
 from collections.abc import Callable, Iterable
 from typing import TypeGuard
 
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
@@ -87,6 +88,11 @@ def filtered_beside(grain: Iterable[str], keyspace: Keyspace) -> bool:
     )
 
 
+def _is_a_total(address: str, environment: BuildEnvironment) -> bool:
+    concept = environment.concepts.get(address)
+    return concept is not None and concept.derivation == Derivation.AGGREGATE
+
+
 def evaluated_over_region(
     members: Iterable[str],
     grain: Iterable[str],
@@ -104,7 +110,8 @@ def evaluated_over_region(
     the group it never had; only one answering a padded row differently from
     no row (`count`: 0, not NULL) takes the region. A property of the span
     (`by state`) reads the region's rows through the lookup it needs anyway,
-    and one a WHERE testing a region's rows precedes reads the rows the WHERE
+    a shown total in the grain (`count(order_id) by day`) has its own value on
+    them, and one a WHERE testing a region's rows precedes reads the rows the WHERE
     keeps (`filtered_beside`).
 
     `one_pass`: a ROLLUP/CUBE/GROUPING SETS pass, whose subtotal rows nothing
@@ -129,6 +136,7 @@ def evaluated_over_region(
             one_pass
             or filtered_beside(grain, keyspace)
             or any(g not in region.spans for g in held)
+            or any(_is_a_total(g, environment) for g in grain)
             or any(
                 (concept := environment.concepts.get(m)) is not None
                 and concept.zero_on_empty

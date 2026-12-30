@@ -3,10 +3,11 @@
 A build of a concept reads the model by address: its lineage's references,
 its grain, keys and pseudonyms, each resolved in the environment and read in
 turn. So what a concept can depend on is bounded by the strings its own
-object graph holds, and the index is exactly that: every string under each
-concept and datasource. Coarse on purpose. A name or a literal that happens to
-spell an address only marks one more unit to rebuild."""
+object graph holds, and the index is exactly that: for every string, the
+concepts and datasources that hold it. Coarse on purpose. A name or a literal
+that happens to spell an address only marks one more unit to rebuild."""
 
+from collections import defaultdict
 from collections.abc import Iterable
 from enum import Enum
 from typing import Any
@@ -20,7 +21,7 @@ _LEAVES: set[type] = {int, float, bool, type(None), bytes}
 _CONTAINERS = (list, tuple, set, frozenset)
 _LOCAL = f"{DEFAULT_NAMESPACE}."
 
-ReferenceIndex = dict[str, frozenset[str]]
+ReferenceIndex = dict[str, set[str]]
 # id(environment) -> (weak handle, build stamp, index)
 _INDEXES: dict[int, tuple[ReferenceType[Environment], tuple, ReferenceIndex]] = {}
 
@@ -70,12 +71,13 @@ def reference_index(environment: Environment) -> ReferenceIndex:
     held = _INDEXES.get(key)
     if held is not None and held[0]() is environment and held[1] == stamp:
         return held[2]
-    index = {
-        address: strings_in(concept)
-        for address, concept in environment.concepts.data.items()
-    }
-    for name, datasource in environment.datasources.items():
-        index.setdefault(name, strings_in(datasource))
+    index: ReferenceIndex = defaultdict(set)
+    for name, held_by in (
+        *environment.concepts.data.items(),
+        *environment.datasources.items(),
+    ):
+        for string in strings_in(held_by):
+            index[string].add(name)
     _INDEXES[key] = (ref(environment, lambda dead: _evict(key, dead)), stamp, index)
     return index
 
@@ -117,10 +119,7 @@ def dependents(
             reached |= partners.get(address, set())
         reached -= dirty
         dirty |= reached
-        frontier = _spellings(reached)
         reached = {
-            key
-            for key, strings in index.items()
-            if key not in dirty and not strings.isdisjoint(frontier)
-        }
+            reader for name in _spellings(reached) for reader in index.get(name, ())
+        } - dirty
     return dirty

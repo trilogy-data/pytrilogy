@@ -23,6 +23,8 @@ CASES: list[tuple[str, str, str]] = [
     ("o_name", "count(id)", "o_name = 'Yank'"),
     ("d_name", "count(id)", "o_code = 'X'"),
     ("o_name, mname", "sum(group(seats) by id)", "o_city = 'c1'"),
+    ("o_name", "sum(group(seats) by id)", "o_name = 'Yank'"),
+    ("d_code, d_name", "sum(group(seats) by id)", ""),
     ("tail, d_name", "count(o_code)", "mname = 'm2'"),
     ("year, o_code", "", "o_name = 'Xray' or mname = 'm3'"),
     ("d_code, id", "sum(w), count(d_code)", "o_name = 'Xray' or mname = 'm3'"),

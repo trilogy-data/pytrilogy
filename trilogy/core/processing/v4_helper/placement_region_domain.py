@@ -1,9 +1,8 @@
-"""An atom placed on a region domain: its grouping hosts and the rows and
-outputs beside them."""
+"""An atom placed on a region domain: its grouping hosts. Whether FINAL tests it
+too is `region_coverage`'s to say."""
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
-from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_null_proofs import gather_non_null_proofs
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.environment import BuildEnvironment
@@ -55,6 +54,19 @@ def _grain_within_a_span(bucket: GroupBucket, buckets: dict[str, GroupBucket]) -
     grain = set(bucket.grain_components)
     return bool(grain) and any(
         grain <= b.extent_spans for b in buckets.values() if b.extent_spans
+    )
+
+
+def _keeps_groups_whole(
+    bucket: GroupBucket, row_inputs: set[str], scope: _PlacementScope
+) -> bool:
+    """Each group of `bucket`, keyed within a span, reads one value of every
+    aggregate in `row_inputs`: a total by region does of a count by region,
+    not of a count by its cities."""
+    return _grain_within_a_span(bucket, scope.buckets) and build_fd_determines_all(
+        scope.environment,
+        bucket.grain_components,
+        frozenset().union(*(scope.keyspace.keys_of(a) for a in row_inputs)),
     )
 
 
@@ -197,50 +209,6 @@ def _totals_past_hosts(
     return tuple(dict.fromkeys(out))
 
 
-def _outputs_beside_hosts(
-    hosts: tuple[str, ...],
-    buckets: dict[str, GroupBucket],
-    mandatory_list: list[BuildConcept],
-    environment: BuildEnvironment,
-) -> bool:
-    """Whether the statement outputs a row value no grouping host emits
-    (`customer_id` beside `count(customer_id) by status`). FINAL reads it off
-    the united row stream, unfiltered by the hosts' input atom, so the atom
-    is applied there too. A lookup a host's grain determines (`state` of
-    `user_id` beside `count(line_id)` by `user_id, product_id`) adds no row:
-    restated at FINAL the atom would read its other columns off a side that
-    pads the host's padded rows (`NullReject.final_restate_reads_padding`)."""
-    emitted: set[str] = set()
-    for gid in hosts:
-        emitted |= set(buckets[gid].grain_components) | set(
-            buckets[gid].primary_members
-        )
-    beside = {c.address for c in mandatory_list} - emitted
-    return bool(beside) and not any(
-        build_fd_determines_all(environment, buckets[gid].grain_components, beside)
-        for gid in hosts
-    )
-
-
-def _domain_rows_beside_hosts(
-    hosts: tuple[str, ...],
-    buckets: dict[str, GroupBucket],
-    group_graph: nx.DiGraph,
-    mandatory_list: list[BuildConcept],
-) -> bool:
-    """Whether a region domain no host reads holds an output: FINAL unites its
-    rows (the customers beside `max(target) by customer_id`, fed by the
-    buckets) with the hosts' filtered ones, so the atom is applied there too."""
-    outputs = {c.address for c in mandatory_list}
-    feeding = {pred for gid in hosts for pred in group_graph.predecessors(gid)}
-    return any(
-        bucket.extent_spans
-        and gid not in feeding
-        and outputs & set(bucket.primary_members)
-        for gid, bucket in buckets.items()
-    )
-
-
 def _region_domain_placement(
     atom: BoolExpr,
     row_inputs: set[str],
@@ -249,14 +217,14 @@ def _region_domain_placement(
 ) -> ConditionPlacement:
     buckets = scope.buckets
     group_graph = scope.group_graph
-    mandatory_list = scope.mandatory_list
     # an atom over aggregates BY the span (`count(return_id) by
     # item_sk = 0`) is a per-member value. Applied on the input of
     # a sibling aggregate keyed by the span it would drop the
     # member's rows there, and the domain pads the member back
     # (`count(sale_id) by item_sk`): that pair unites at FINAL. A
     # host grouped by something else (`count(customer_id) by
-    # status`) still takes it on its input rows, member by member.
+    # status`, or by a region of the members tested) still takes it on its
+    # input rows, member by member.
     # So does a ROLLUP pass keyed by the span: nothing pads a
     # member back above it, and FINAL would test its subtotal rows.
     hosts = _region_domain_grouping_hosts(
@@ -290,25 +258,12 @@ def _region_domain_placement(
             h
             for h in hosts
             if buckets[h].nulls_grouping_keys
-            or not _grain_within_a_span(buckets[h], buckets)
+            or not _keeps_groups_whole(buckets[h], row_inputs, scope)
         )
     hosts += _totals_past_hosts(row_inputs, hosts, candidates, scope)
     return ConditionPlacement(
         atom=atom,
-        group_ids=(
-            hosts + (FINAL_NODE_ID,)
-            if hosts
-            and (
-                carried_by
-                or _outputs_beside_hosts(
-                    hosts, buckets, mandatory_list, scope.environment
-                )
-                or _domain_rows_beside_hosts(
-                    hosts, buckets, group_graph, mandatory_list
-                )
-            )
-            else hosts or (FINAL_NODE_ID,)
-        ),
+        group_ids=((*hosts, FINAL_NODE_ID) if carried_by or not hosts else hosts),
         reason=PlacementReason.FINAL_SPAN_DOMAIN,
         carried_by=carried_by,
     )

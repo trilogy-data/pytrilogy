@@ -21,12 +21,10 @@ from trilogy.core.models.environment.cache import (
 from trilogy.core.models.environment.concepts import EnvironmentConceptDict
 from trilogy.core.models.environment.identity import (
     DuplicateOrigin,
-    _concept_state,
-    _model_state,
-    _same_model,
-    _same_state,
-    _source_state,
+    concept_state,
     concept_structural_signature,
+    edited_concepts,
+    source_state,
 )
 from trilogy.core.models.environment.importing import EnvironmentImports
 from trilogy.core.models.environment.imports import EnvironmentConfig, Import
@@ -78,20 +76,19 @@ class Environment(EnvironmentImports):
             or self.build_stamp()[1:] != origin.stamp_tail
             or tuple(self.merges) != origin.merges
             or tuple(parent.merges) != origin.merges
-            or not _same_model(_model_state(parent), origin.parent_state)
-            or not _same_model(
-                tuple(_source_state(d) for d in self.datasources.values()),
-                origin.source_states,
+            or not concept_state(parent.concepts.data.values()).same(
+                origin.parent_concepts
             )
+            or not source_state(parent.datasources.values()).same(origin.parent_sources)
+            or not source_state(self.datasources.values()).same(origin.source_state)
         ):
             return None
         held = self.concepts.data
+        edited = edited_concepts(concept_state(origin.concepts), origin.concept_state)
         return parent, {
             key
-            for key, then, state in zip(
-                parent.concepts.data, origin.concepts, origin.concept_states
-            )
-            if held.get(key) is not then or not _same_state(_concept_state(then), state)
+            for i, (key, then) in enumerate(zip(parent.concepts.data, origin.concepts))
+            if held.get(key) is not then or i in edited
         }
 
     def duplicate(self):
@@ -100,10 +97,11 @@ class Environment(EnvironmentImports):
         new._origin = DuplicateOrigin(
             parent=ref(self),
             parent_stamp=self.build_stamp(),
-            parent_state=_model_state(self),
+            parent_concepts=concept_state(self.concepts.data.values()),
+            parent_sources=source_state(self.datasources.values()),
             concepts=concepts,
-            concept_states=tuple(_concept_state(c) for c in concepts),
-            source_states=tuple(_source_state(d) for d in new.datasources.values()),
+            concept_state=concept_state(concepts),
+            source_state=source_state(new.datasources.values()),
             stamp_tail=new.build_stamp()[1:],
             merges=tuple(new.merges),
         )

@@ -163,6 +163,25 @@ def _parent_reads(
     )
 
 
+def _spans_beside_domain(
+    ownership: ExtentOwnership,
+    gid: str,
+    attrs: dict[str, GroupAttrs],
+    group_graph: nx.DiGraph,
+) -> frozenset[str]:
+    """The spans a scan united with this domain below FINAL holds
+    (`region_rows`): its rows meet the domain's there, not beside them."""
+    return frozenset().union(
+        *(
+            ownership.holders.get(sibling, frozenset())
+            for reader in group_graph.successors(gid)
+            if attrs[reader].joined_rows
+            for sibling in group_graph.predecessors(reader)
+            if not attrs[sibling].extent_spans
+        )
+    )
+
+
 def _group_span_scope(
     scope: SpanScope,
     ownership: ExtentOwnership,
@@ -180,7 +199,8 @@ def _group_span_scope(
     of the completions FINAL joins it onto (`_lookup_spans`)."""
     group = attrs[gid]
     if group.extent_spans:
-        return scope
+        beside = _spans_beside_domain(ownership, gid, attrs, group_graph)
+        return dc_replace(scope, held=scope.held | beside)
     own = ownership.holders.get(gid, frozenset())
     valued = _valued_spans(scope, group, environment)
     # a total's one row joins none on a span: no other group makes its rows
