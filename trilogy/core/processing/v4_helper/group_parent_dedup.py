@@ -1,24 +1,22 @@
-"""An aggregate's input deduplicated to the grain it reads: the columns,
-the parents already at that grain and the row-preserving test."""
+"""An aggregate's input deduplicated to the grain it reads: the columns
+and the parents already at that grain."""
 
 from collections.abc import Mapping
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.enums import Derivation, Purpose
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines
-from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
-    sourced_function_arguments,
 )
 from trilogy.core.processing.nodes import GroupNode, MergeNode, SelectNode, StrategyNode
 
 from .concept_graph_grains import _function_of
 from .constants import (
     REPEAT_BLIND_AGGREGATES,
-    ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
 )
 from .group_parts import _unnested_addresses
 from .models import GroupAttrs
@@ -26,11 +24,10 @@ from .planned_key_widening import _row_source_parents
 from .planned_keys import _subtree_pinned_addresses
 from .projection import (
     concept_satisfiable,
-    lineage_crosses_row_shape_barrier,
     renderable_addresses,
     widen_projection,
 )
-from .strategy_common import _concept_at, _output_addresses, _row_lineage_closure
+from .strategy_common import _concept_at, _row_lineage_closure
 
 
 def _output_spelling(
@@ -40,65 +37,6 @@ def _output_spelling(
     if concept.address in outputs:
         return outputs[concept.address]
     return next((o for o in outputs.values() if concept.address in o.pseudonyms), None)
-
-
-def _row_content(arg: BuildConcept) -> BuildConcept:
-    lineage = arg.lineage
-    if isinstance(lineage, BuildFilterItem) and isinstance(
-        lineage.content, BuildConcept
-    ):
-        return lineage.content
-    return arg
-
-
-def _aggregate_inputs_are_row_preserving(
-    outputs: list[BuildConcept],
-    primary_addrs: set[str],
-    parents: list[StrategyNode],
-    partials: Mapping[str, BuildConcept],
-) -> bool:
-    row_preserving_inputs: list[BuildConcept] = []
-    for concept in outputs:
-        if concept.address not in primary_addrs:
-            continue
-        if not isinstance(concept.lineage, BuildAggregateWrapper):
-            continue
-        for arg in sourced_function_arguments(concept, partials):
-            # Only a top-level row-preserving BuildConcept arg lets the aggregate
-            # skip input-grain normalization. Collecting the leaves of an inline
-            # function arg (`sum(a - coalesce(b, 0))`) would skip normalization
-            # even when the parent rows aren't yet at the aggregate's input
-            # grain: miscounts, and a renamed ROLLUP key desyncs from its GROUP BY.
-            if not isinstance(arg, BuildConcept):
-                return False
-            if (
-                arg.derivation not in ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS
-                or lineage_crosses_row_shape_barrier(arg)
-            ):
-                return False
-            row_preserving_inputs.append(arg)
-    if not row_preserving_inputs:
-        return False
-    # All-ROOT inputs are raw scan columns: the parent emits rows at the
-    # datasource's natural (line) grain, which is usually FINER than the
-    # aggregate's input grain (e.g. `count(order_number)` reads item|order line
-    # rows). Skipping normalization would aggregate the un-deduped rows and
-    # over-count, so force it: the inputs are regrouped to the aggregate's
-    # input grain first.
-    # A FILTER over a ROOT content is the same case: the filtered copy renders
-    # as a per-row CASE, so the rows still arrive at the scan's line grain.
-    # Classify the arg by its CONTENT's derivation. A KEY-purpose content is
-    # one step further: aggregating a key ranges over the key's distinct
-    # domain, but a DERIVED key (BASIC over row columns) is computed per scan
-    # row, so its rows also arrive at line grain.
-    if all(
-        _row_content(arg).derivation == Derivation.ROOT
-        or _row_content(arg).purpose == Purpose.KEY
-        for arg in row_preserving_inputs
-    ):
-        return False
-    available = _output_addresses(parents)
-    return all(concept_satisfiable(arg, available) for arg in row_preserving_inputs)
 
 
 def _pairs_repeated_elements(keys: set[str], node: StrategyNode) -> bool:
@@ -385,9 +323,6 @@ def _dedup_aggregate_input(
         derivation == Derivation.AGGREGATE
         and bool(a.aggregate_input_grain)
         and bool(parents)
-        and not _aggregate_inputs_are_row_preserving(
-            outputs, primary_addrs, parents, environment.partial_sources
-        )
         and not _parents_already_at_input_grain(
             outputs, parents, a.aggregate_input_grain, environment
         )
