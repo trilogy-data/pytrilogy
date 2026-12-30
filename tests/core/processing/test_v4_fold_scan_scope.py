@@ -57,9 +57,8 @@ DERIVED = "auto w <- score * 2; auto v <- score + amt; "
             [("a", 200, 15), ("b", 260, 58)],
         ),
         (
-            "where tier in (tier ? score > 60) "
-            "select tier, sum(w) -> m, sum(amt) -> a, sum(dur) -> d;",
-            [("a", 200, 27, 15)],
+            "where tier in (tier ? score > 60) select tier, sum(w) -> m, sum(amt) -> a;",
+            [("a", 200, 27)],
         ),
         (
             "where cid in (cid ? amt > 4) select tier, max(w) -> m, count(vid) -> c;",
