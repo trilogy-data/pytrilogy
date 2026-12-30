@@ -17,6 +17,7 @@ from trilogy.core.domain_minting import (
     mint_structural_edges,
 )
 from trilogy.core.enums import JoinType
+from trilogy.core.models.environment.environment import Environment
 
 
 def subset(source: str, target: str, **kwargs) -> DomainEdge:
@@ -439,3 +440,19 @@ def test_author_lint_reversed_merge_operands():
     # the consistent direction is fine
     env, _ = parse(MODEL + "\nmerge filtered into ~aid;")
     assert ("local.aid", "local.filtered", JoinType.LEFT_OUTER) in env.merges
+
+
+def test_a_column_removed_in_place_is_minted_afresh():
+    env = Environment()
+    env.parse("""key id int; property id.name string;
+        datasource things (id: id, name: name) grain (id) address things;""")
+    held = {e.concept for e in assemble_full_graph(env, DomainGraph()).binding_edges}
+    assert held == {"local.id", "local.name"}
+    env.parse("auto doubled <- id * 2;")
+    kept = assemble_full_graph(env, DomainGraph())
+    assert {e.concept for e in kept.binding_edges} == held
+    env.datasources["things"].columns.pop()
+    env.parse("auto tripled <- id * 3;")
+    moved = assemble_full_graph(env, DomainGraph())
+    assert {e.concept for e in moved.binding_edges} == {"local.id"}
+    assert not [e for e in moved.fd_edges if e.scope == "things"]
