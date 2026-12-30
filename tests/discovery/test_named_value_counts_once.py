@@ -1,12 +1,8 @@
-"""An aggregate reads a dimension value once per dimension row in its group,
-whether the value is spelled inline or named (`auto w2 <- weight * 2`)."""
-
 import pytest
 
 from tests.helpers.rows import fetch_rows
 from trilogy import Dialects
 
-# `~` declares a supplier may have no line, so only that model holds one (9)
 MODEL = """
 key order_id int;
 key line_no int;
@@ -78,7 +74,6 @@ def test_a_dimension_value_under_a_fact_filter(
 def test_a_dimension_value_beside_a_fact_total(
     model: str, expected: int, spelling: str
 ):
-    """The value is read off the suppliers alone: no line joins to them."""
     select = "where supplier_id > 0 select sum({v}) as m, sum(qty) as c;"
     sql, rows = answer(model, "weight * 2", spelling, select)
     assert rows == [(expected, 17)], sql
@@ -90,7 +85,6 @@ def test_a_dimension_value_beside_a_fact_total(
 @pytest.mark.parametrize("spelling", SPELLINGS)
 @pytest.mark.parametrize("value, total", [("weight", 30), ("weight * 2", 60)])
 def test_a_dimension_value_beside_a_fact_count(value: str, total: int, spelling: str):
-    """No WHERE: the group is a dimension property, the count the lines'."""
     select = "select kind, sum({v}) as m, count(order_id) as c;"
     sql, rows = answer(COMPLETE, value, spelling, select)
     assert rows == [("e", total, 3)], sql
@@ -112,8 +106,57 @@ def test_a_filtered_value_is_one_per_row_its_condition_tests(spelling: str):
 
 @pytest.mark.parametrize("spelling", ["inline", "named"])
 def test_a_rollup_of_a_fact_value_reads_the_scan(spelling: str):
-    """The lines are at the sum's input grain already: one scan, no dedup."""
     select = "select *rollup((select order_id, sum({v}) as m), order_id);"
     sql, rows = answer(COMPLETE, "qty * 2", spelling, select)
     assert set(rows) == {(1, 20), (2, 10), (3, 4), (None, 34)}, sql
     assert sql.count("SELECT") == 2, sql
+
+
+TWO_FACTS = """
+key order_id int;
+key visit_id int;
+key customer_id int;
+property order_id.amount int;
+property customer_id.score int;
+property customer_id.tier string;
+datasource orders (order_id, customer_id: ~customer_id, amount) grain (order_id)
+query '''select * from (values (1,1,5), (2,1,9), (3,2,7), (4,3,8))
+    t(order_id, customer_id, amount)''';
+datasource visits (visit_id, customer_id: ~customer_id) grain (visit_id)
+query '''select * from (values (1,1), (2,1), (3,2), (4,4))
+    t(visit_id, customer_id)''';
+datasource customers (customer_id, score, tier) grain (customer_id)
+query '''select * from (values
+    (1,10,'a'), (2,20,'b'), (3,70,'a'), (4,60,'b'), (5,30,'c'))
+    t(customer_id, score, tier)''';
+"""
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize(
+    "select, expected",
+    [
+        ("select sum({v}) as m, count(visit_id) as c;", [(380, 4)]),
+        (
+            "select tier, sum({v}) as m, count(visit_id) as c;",
+            [("a", 160, 2), ("b", 160, 2), ("c", 60, 0)],
+        ),
+        (
+            "select customer_id, max({v}) as m, count(visit_id) as c;",
+            [(1, 20, 2), (2, 40, 1), (3, 140, 0), (4, 120, 1), (5, 60, 0)],
+        ),
+        (
+            "where amount > 6 select max({v}) as m, count(visit_id) as c;",
+            [(140, 3)],
+        ),
+        (
+            "where amount > 6 select sum({v}) as m, count(visit_id) as c;",
+            [(200, 3)],
+        ),
+    ],
+)
+def test_a_dimension_value_beside_facts_that_miss_members(
+    select: str, expected: list, spelling: str
+):
+    sql, rows = answer(TWO_FACTS, "score * 2", spelling, select)
+    assert sorted(rows) == expected, sql
