@@ -432,6 +432,13 @@ def _final_merge_dedup(
     # hosts by it.
     if (shown.axis_mates or shown.region_keys) and final_contract.deduplicate_to_grain:
         return _dedup_to_mandatory(merged, fa.mandatory_addresses, fa.environment)
+    if final_contract.deduplicate_to_grain and any(
+        o.address in final_contract.unshown_region_keys
+        for parent in merged.parents
+        # a hidden one parts the parent's rows as well
+        for o in parent.output_concepts
+    ):
+        return _dedup_to_mandatory(merged, fa.mandatory_addresses, fa.environment)
     # Dedup the assembled merge to the requested output grain (as the
     # single-contributor path above does). A contributor left whole at a
     # finer row grain (a root scan kept at {store, wh, product} to preserve a

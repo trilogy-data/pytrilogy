@@ -62,6 +62,7 @@ def statement_demand(
     concept_attrs: dict[str, ConceptAttrs],
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
+    keyspace: Keyspace,
 ) -> Demand:
     # Members of an authored join-axis equality whose collapsed side keeps
     # its computed lineage as a first-class node (the concept graph's
@@ -83,6 +84,7 @@ def statement_demand(
         rollup_padded=rollup_padded_keys(environment),
         scoped_axis_mates=_scoped_axis_mates(environment),
         relation_edge_members=relation_edge_members,
+        keyspace=keyspace,
     )
 
 
@@ -121,7 +123,12 @@ def build_group_graph(
         staged_conditions,
         keyspace,
         statement_demand(
-            concept_graph, concept_edges, concept_attrs, mandatory_list, environment
+            concept_graph,
+            concept_edges,
+            concept_attrs,
+            mandatory_list,
+            environment,
+            keyspace,
         ),
         condition_arg_addresses,
     )

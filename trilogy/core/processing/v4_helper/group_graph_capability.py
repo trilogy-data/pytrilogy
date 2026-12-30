@@ -124,7 +124,9 @@ def _grain_mates(fact: GroupFacts, demand: Demand) -> set[str]:
 def _splits_the_null_group(gid: str, addr: str, cp: _CapabilityPass) -> bool:
     """A region's span its rows would be grouped by though no grouping key on
     them determines it (`d_code` of a `count(d_code) by id, d_city`): `id` does
-    on the fact's rows alone, and the region's group splits per member. A select showing the span has a row for each member.
+    on the fact's rows alone, and the region's group splits per member. Nor does
+    a key the domain names but its region lacks (`tail` of a model no aircraft
+    is). A select showing the span has a row for each member.
     """
     fact = cp.facts[gid]
     if (
@@ -133,12 +135,20 @@ def _splits_the_null_group(gid: str, addr: str, cp: _CapabilityPass) -> bool:
         or any(c.address == addr for c in cp.demand.mandatory_list)
     ):
         return False
+    keyspace = cp.demand.keyspace
+    ancestors = nx.ancestors(cp.group_graph, gid)
+    spans = frozenset().union(*(cp.attrs[a].extent_spans for a in ancestors))
+    # a domain is read off its dimension's scan, which may hold the rows of a
+    # region sharing its spans too (the model of no aircraft beside `{tail}`)
     return any(
-        addr in domain.extent_spans
+        addr in region.spans
         and not strict_fd_determines(
-            cp.demand.environment, fact.grain & set(domain.primary_members), addr
+            cp.demand.environment,
+            {key for key in fact.grain if keyspace.defined_on(key, region)},
+            addr,
         )
-        for domain in (cp.attrs[a] for a in nx.ancestors(cp.group_graph, gid))
+        for region in keyspace.live_regions
+        if region.spans & spans
     )
 
 

@@ -49,6 +49,7 @@ from .join_facts import (
     SideFacts,
     _Merge,
     _MergePadding,
+    whole_groups,
 )
 from .join_rows import (
     _covered_sides,
@@ -525,11 +526,11 @@ def _equality_drops_padding(
 
 
 def _one_group_each(left: SideFacts, right: SideFacts, keys: set[str]) -> bool:
-    """The join is on each side's whole grain, so each holds one NULL group,
+    """The sides are `whole_groups` on `keys`, so each holds one NULL group,
     whatever it was padded for: the select's one row of no key
     (`select name, count(o_code), count(model)`). A NULL one side holds as a
     value (a flight of no tail) is a group of its own beside the padding."""
-    return left.grain == right.grain == keys and bool(
+    return whole_groups(left, right, keys) and bool(
         keys & left.value_nullables
     ) == bool(keys & right.value_nullables)
 
@@ -562,6 +563,8 @@ def _padding_guard(
         return ()
     clauses: list[tuple[GuardTerm, ...]] = []
     for left_node, keys in join.keys.items():
+        if _one_group_each(facts.side(left_node), facts.side(join.right), keys):
+            continue
         for padded_node, other_node in (
             (left_node, join.right),
             (join.right, left_node),

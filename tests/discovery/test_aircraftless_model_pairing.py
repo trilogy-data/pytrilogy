@@ -3,6 +3,8 @@
 those are value NULLs, while the unflown model's row has `tail_num` absent.
 Each shows once, with its own count and `max(seats)`."""
 
+import pytest
+
 from tests.helpers.rows import fetch_rows
 from trilogy import Dialects
 
@@ -76,4 +78,23 @@ def test_an_extension_row_pairs_on_the_key_present_on_it():
         ("N3", None, None, 1, None),
         (None, "AIRBUS", "A320", 0, 7),
         (None, None, None, 1, None),
+    ]
+
+
+@pytest.mark.parametrize("tail", ["?", "~?"])
+def test_unflown_models_sharing_a_maker_are_one_row(tail: str):
+    """Two unflown models of one maker show one row, with the `max(seats)` of
+    both, beside the tailless flight's own NULL group."""
+    twin = MODEL.replace("('MX',", "('MY', 'A330', 'AIRBUS', 9), ('MX',")
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(twin.format(tail=tail) + AIRCRAFT.format(grain="tail_num"))
+    query = "select tail_num, model_maker, count(id) as n, max(seats) as mx;"
+    rows = sorted((tuple(r) for r in fetch_rows(executor, query)), key=repr)
+    assert rows == [
+        ("N0", "BOEING", 1, 6),
+        ("N1", "BOEING", 1, 4),
+        ("N2", "AIRBUS", 1, 1),
+        ("N3", None, 1, None),
+        (None, "AIRBUS", 0, 9),
+        (None, None, 1, None),
     ]

@@ -13,7 +13,12 @@ from .extent_ownership import null_on_padding, solid_groups
 from .keyspace_entities import lineage_reads
 from .models import GroupAttrs
 from .region_domain_streams import _carried_arguments, _reads_only_carried
-from .region_reads import aggregates_over_region, evaluated_over_region, filtered_beside
+from .region_reads import (
+    aggregates_over_region,
+    evaluated_over_region,
+    filtered_beside,
+    joined_back_short_of_a_span,
+)
 
 
 def _reads_carried(
@@ -98,13 +103,9 @@ def feed_region_domains_to_present_scalars(
             elif not (
                 a.derivation == Derivation.AGGREGATE
                 and a.label == domain.label
-                and evaluated_over_region(
-                    a.primary_members,
-                    a.grain_components,
-                    region,
-                    keyspace,
-                    environment,
-                    one_pass=a.nulls_grouping_keys,
+                and (
+                    _reads_the_region(a, region, keyspace, environment)
+                    or _reads_beside(gid, attrs, region, keyspace, environment)
                 )
                 and not (solid and solid & nx.descendants(group_graph, gid))
             ):
@@ -117,6 +118,49 @@ def feed_region_domains_to_present_scalars(
                 )
             add_edge(group_graph, group_edges, domain_gid, gid, EdgeKind.LINEAGE)
             _ungate_by_reader(group_graph, group_edges, domain_gid, gid)
+
+
+def _reads_the_region(
+    a: GroupAttrs, region: Region, keyspace: Keyspace, environment: BuildEnvironment
+) -> bool:
+    return evaluated_over_region(
+        a.primary_members,
+        a.grain_components,
+        region,
+        keyspace,
+        environment,
+        one_pass=a.nulls_grouping_keys,
+    )
+
+
+def _reads_beside(
+    gid: str,
+    attrs: dict[str, GroupAttrs],
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """The region's rows, NULL to `gid`, are groups FINAL needs of it.
+
+    A WHERE testing a region's rows is applied on each aggregate's input, so
+    two of one grain hold the same groups only over the same rows: `count(tail)`
+    beside a `count(o_code)` reads the airports no flight names too, whose
+    one group the WHERE may keep for them alone. Under none, one aggregate of
+    the grain holds the groups for all (`joined_back_short_of_a_span`)."""
+    grain = attrs[gid].grain_components
+    read_beside = any(
+        _reads_the_region(other, region, keyspace, environment)
+        for other_gid, other in attrs.items()
+        if other_gid != gid
+        and other.derivation == Derivation.AGGREGATE
+        and other.label == attrs[gid].label
+        and other.grain_components == grain
+    )
+    if filtered_beside(grain, keyspace):
+        return read_beside
+    return not read_beside and joined_back_short_of_a_span(
+        attrs[gid].primary_members, grain, region, keyspace, environment
+    )
 
 
 def _ungate_by_reader(

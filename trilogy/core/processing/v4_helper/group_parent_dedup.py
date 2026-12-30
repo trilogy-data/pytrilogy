@@ -376,6 +376,8 @@ def _dedup_aggregate_input(
     arguments, and whether its input grain is its own (one input row per
     group: each aggregate is that row's value)."""
     derivation = a.derivation
+    # the keys a dedup would trust to fix the row are NULL on a region's
+    folded = a.folded_on.keys() - a.aggregate_distinct_addrs
 
     # Normalize aggregate inputs to the row grain implied by their
     # arguments before the aggregate runs. This is generic across aggregate
@@ -388,8 +390,11 @@ def _dedup_aggregate_input(
         and not _aggregate_inputs_are_row_preserving(
             outputs, primary_addrs, parents, environment.partial_sources
         )
-        and not _parents_already_at_input_grain(
-            outputs, parents, a.aggregate_input_grain, environment
+        and (
+            bool(folded)
+            or not _parents_already_at_input_grain(
+                outputs, parents, a.aggregate_input_grain, environment
+            )
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
     )
@@ -443,7 +448,7 @@ def _dedup_aggregate_input(
                 input_concepts=normalize_concepts,
                 environment=environment,
                 parents=parents,
-                force_group=True if repeats_element else None,
+                force_group=True if repeats_element or folded else None,
             )
         ]
     return parents, at_grain

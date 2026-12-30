@@ -59,6 +59,7 @@ from .projection import (
     iter_row_lineage,
 )
 from .region_domain_streams import key_aggregates_apart
+from .region_groups import unshown_region_keys
 
 
 def _color_phases(
@@ -166,6 +167,12 @@ def _refresh_final_contract(
         required_grain=frozenset(BuildGrain.from_concepts(mandatory_list).components),
         authored_axes=authored,
         deduplicate_to_grain=not axis_only_projection,
+        unshown_region_keys=unshown_region_keys(
+            output_addresses,
+            [a.extent_spans for a in attrs.values()],
+            demand.keyspace,
+            environment,
+        ),
     )
 
 

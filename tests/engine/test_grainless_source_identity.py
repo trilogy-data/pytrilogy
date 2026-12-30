@@ -157,13 +157,16 @@ def test_final_dedups_to_the_output_grain(
     assert sorted_rows(request.getfixturevalue(twin), query) == expected
 
 
-def test_null_padded_key_groups_the_lines_it_does_not_name():
+@pytest.mark.parametrize("key", ["return_id", "reason"])
+@pytest.mark.parametrize("counted", ["product_id", "pname"])
+def test_null_padded_key_groups_the_lines_it_does_not_name(key: str, counted: str):
+    """Two lines of product 10 and the product no line names: each product once,
+    as a count of a key or its property reads it under any grouping."""
     executor = executor_for(COMPLETE_ORDER)
-    assert sorted_rows(executor, "select return_id, count(product_id) as n") == [
-        (900, 1),
-        (901, 1),
-        (None, 3),
+    counts = [
+        n for _, n in sorted_rows(executor, f"select {key}, count({counted}) as n")
     ]
+    assert counts == [1, 1, 2]
 
 
 @pytest.mark.parametrize("query,expected", UNDEMANDED_PIVOT)

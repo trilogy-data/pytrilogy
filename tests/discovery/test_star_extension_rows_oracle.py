@@ -4,10 +4,16 @@ and the random seeds they came from."""
 
 import pytest
 
-from tests.helpers.star_oracle import DECLARED, assert_matches_oracle, star_executor
+from tests.helpers.star_oracle import (
+    DECLARED,
+    SHARED_VALUES,
+    assert_matches_oracle,
+    star_executor,
+)
 from trilogy import Executor
 
 ACROSS_ROLES = "o_name = 'Xray' or mname = 'm3'"
+THREE_WAY = "o_name = 'Vern' or d_name = 'Whis' or mname = 'm2'"
 WITHIN_ONE = "o_name = 'Yank' or o_city = 'c2'"
 CASES: list[tuple[str, str, str]] = [
     ("o_city, o_code, mname", "", ""),
@@ -96,6 +102,27 @@ CASES: list[tuple[str, str, str]] = [
         "o_name = 'Yank' or o_city = 'c2'",
     ),
     ("model, o_city, tail", "max(w)", "o_name = 'Yank' or o_city = 'c2'"),
+    ("model, o_name", "sum(w)", ""),
+    ("o_city, tail", "max(seats), count(model)", ""),
+    ("o_city, id", "count(d_code)", ""),
+    ("o_name, id, d_city", "count(model), sum(w)", ""),
+    ("o_code, d_city, o_name", "count(model), max(w)", ""),
+    ("year, tail, d_city", "sum(w), count(o_code)", ""),
+    ("o_code, model, tail", "count(d_code), count(id)", ""),
+    ("mname, tail", "count(d_code)", "d_code = 'W' or model = 3"),
+    ("mname, tail", "count(o_code)", THREE_WAY),
+    ("model, tail", "count(tail), count(o_code)", THREE_WAY),
+    ("mname, year", "count(tail), count(o_code)", THREE_WAY),
+]
+SHARED_CASES: list[tuple[str, str, str]] = [
+    ("id, d_city", "count(d_code)", ""),
+    ("o_code, year, tail", "count(model)", ""),
+    ("o_name, year, tail", "count(o_code)", ""),
+    ("mname, model, tail", "max(seats)", ""),
+    ("model, year, tail", "count(model)", ""),
+    ("o_code, mname, tail", "count(id)", ""),
+    ("o_name, id", "sum(group(seats) by id), count(model)", ""),
+    ("mname, tail, d_name", "count(model), count(id)", "mname != 'm1'"),
 ]
 
 
@@ -112,6 +139,20 @@ def test_every_kept_member_is_a_row(
     assert_matches_oracle(flights, dims.split(", "), measured, where)
 
 
+@pytest.fixture(scope="module", params=list(DECLARED))
+def shared_flights(request: pytest.FixtureRequest) -> Executor:
+    return star_executor(request.param, SHARED_VALUES)
+
+
+@pytest.mark.parametrize("dims,measures,where", SHARED_CASES)
+def test_members_sharing_a_value_are_one_row(
+    shared_flights: Executor, dims: str, measures: str, where: str
+) -> None:
+    assert_matches_oracle(
+        shared_flights, dims.split(", "), measures.split(", "), where, SHARED_VALUES
+    )
+
+
 @pytest.mark.parametrize(
     "dims,measures,where,joins",
     [
@@ -122,6 +163,7 @@ def test_every_kept_member_is_a_row(
         ("o_name, d_code", "count(model), count(o_code)", ACROSS_ROLES, 5),
         ("d_code", "count(id), count(o_code)", WITHIN_ONE, 3),
         ("model, o_name, tail", "max(w)", WITHIN_ONE, 2),
+        ("o_code, tail", "sum(w), count(model)", "d_code = 'W' or model = 3", 4),
     ],
 )
 def test_aggregates_share_the_filtered_rows(

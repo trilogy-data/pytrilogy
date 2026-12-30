@@ -231,6 +231,30 @@ dimension-chain joins FULL where they are INNER. The keyspace says which
 columns ride a span (`Keyspace.carried_on`), and nothing about the carried
 marks reads the election. Past the merge, nothing reads the routing itself.
 
+## What an aggregate groups an extension row by
+
+A grain is minimized by the keys that imply the rest of it: `id, mname` groups
+by `id`. On an extension row `id` is NULL and implies nothing, so an aggregate
+at the minimized grain folds every such row into one NULL group whatever the
+select shows of it. Four decisions, all in the group graph, keep them apart
+(`formal/Trilogy/ExtensionGroups.lean`):
+
+1. **An aggregate states the shown values it would lose**
+   (`region_groups.group_by_shown_values`, before the groups are built): those
+   of each region it counts, and of any region whose rows could pair with that
+   group's. They split no group where the keys are present. A member reading a
+   key the grouping keys no longer fix there is `folded`: a count of it is
+   DISTINCT, and any other measure a repeat changes reads its rows at that key.
+2. **One that counts nothing of the region carries the key to pair on**
+   (`region_domain_streams.key_aggregates_apart`), unless it holds the shown
+   value itself.
+3. **Aggregates of one grain read the same regions under a WHERE testing one**
+   (`region_domain_feeds._reads_beside`): their groups are the same only over
+   the same rows, so a sibling that lacked them would drop the group.
+4. **The FINAL contract names the keys the outputs do not tell apart**
+   (`FinalAssemblyContract.unshown_region_keys`): joined on one, two members
+   sharing every shown value are one row, whatever `required_grain` implies.
+
 ## Rows a WHERE and several aggregates share
 
 `region_rows.host_region_rows` mints one group under FINAL that unites the
