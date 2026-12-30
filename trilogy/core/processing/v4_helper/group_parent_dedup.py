@@ -11,6 +11,7 @@ from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
+    sourced_function_arguments,
 )
 from trilogy.core.processing.nodes import GroupNode, MergeNode, SelectNode, StrategyNode
 
@@ -20,6 +21,7 @@ from .constants import (
 )
 from .group_parts import _unnested_addresses
 from .models import GroupAttrs
+from .network_nulls import null_sensitive
 from .planned_key_widening import _row_source_parents
 from .planned_keys import _subtree_pinned_addresses
 from .projection import (
@@ -114,7 +116,6 @@ def _repeat_blind(
 
 
 def _parents_already_at_input_grain(
-    outputs: list[BuildConcept],
     parents: list[StrategyNode],
     input_grain: frozenset[str],
     environment: BuildEnvironment,
@@ -129,18 +130,30 @@ def _parents_already_at_input_grain(
     keys: fixing the input grain fixes the row. A finer parent key that the
     input grain does NOT determine (a per-item key under a per-order count)
     keeps the normalization, so a fact-line scan is still regrouped before
-    aggregation.
-
-    Never fires for non-standard grouping (ROLLUP/CUBE/GROUPING_SETS): those need
-    the explicit normalization GROUP so a renamed grouping key stays in sync with
-    its GROUP BY clause."""
+    aggregation."""
     if not input_grain:
         return False
-    if any(environment.pass_of(c) is not None for c in outputs):
-        return False
     keys = set(input_grain)
-
     return all(_at_input_grain(parent, keys, environment) for parent in parents)
+
+
+def _takes_a_value_off_its_key(
+    outputs: list[BuildConcept],
+    primary_addrs: set[str],
+    parents: list[StrategyNode],
+    partials: Mapping[str, BuildConcept],
+) -> bool:
+    """An argument takes a value on rows whose key is NULL (`case ... else
+    'other'` on a line with no return). Those rows name no one entity, so each
+    is counted, and a dedup on the key would make them one."""
+    nullable = {c.address for p in parents for c in p.resolve().nullable_concepts}
+    return any(
+        null_sensitive(arg) and arg.grain.components & nullable
+        for c in outputs
+        if c.address in primary_addrs and isinstance(c.lineage, BuildAggregateWrapper)
+        for arg in sourced_function_arguments(c, partials)
+        if isinstance(arg, BuildConcept)
+    )
 
 
 def _scalar_of_aggregate(concept: BuildConcept) -> bool:
@@ -324,9 +337,12 @@ def _dedup_aggregate_input(
         and bool(a.aggregate_input_grain)
         and bool(parents)
         and not _parents_already_at_input_grain(
-            outputs, parents, a.aggregate_input_grain, environment
+            parents, a.aggregate_input_grain, environment
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
+        and not _takes_a_value_off_its_key(
+            outputs, primary_addrs, parents, environment.partial_sources
+        )
     )
     # An input grain that is the group's own is one input row per group: each
     # aggregate is that row's value, read off the repeated rows without a dedup

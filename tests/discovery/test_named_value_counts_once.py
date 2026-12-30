@@ -84,3 +84,12 @@ def test_a_dimension_value_beside_a_fact_total(
     assert sql.count('as "suppliers"') == 1
     if model == PARTIAL:
         assert sql.count('as "lines"') == 1, sql
+
+
+@pytest.mark.parametrize("spelling", ["inline", "named"])
+def test_a_rollup_of_a_fact_value_reads_the_scan(spelling: str):
+    """The lines are at the sum's input grain already: one scan, no dedup."""
+    select = "select *rollup((select order_id, sum({v}) as m), order_id);"
+    sql, rows = answer(COMPLETE, "qty * 2", spelling, select)
+    assert set(rows) == {(1, 20), (2, 10), (3, 4), (None, 34)}, sql
+    assert sql.count("SELECT") == 2, sql

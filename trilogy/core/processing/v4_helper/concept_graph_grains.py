@@ -58,6 +58,7 @@ from .constants import (
 )
 from .network_nulls import null_sensitive
 from .projection import (
+    lineage_crosses_row_shape_barrier,
     lineage_existence_parts,
 )
 
@@ -792,6 +793,7 @@ def _aggregate_input_grain(
                 input_grain.update(sub.keys)
             elif sub.grain:
                 input_grain.update(sub.grain.components)
+            input_grain.update(_filtered_row_grain(sub))
     # GLOBAL aggregates only: their whole population IS the joined axis, so a
     # composite relation's row identity must include every leg (the presence
     # sums over `union join a.k = b.k and a.e = b.e` dedup per (k, e) pair).
@@ -803,6 +805,21 @@ def _aggregate_input_grain(
             frozenset(input_grain), environment
         )
     return minimize_build_grain(environment, input_grain)
+
+
+def _filtered_row_grain(concept: BuildConcept) -> set[str]:
+    """A filtered derived value (`label ? amount > 4`) is one per row its
+    condition tests, named or inline; a filtered column stays its key's."""
+    lineage = concept.lineage
+    if (
+        not isinstance(lineage, BuildFilterItem)
+        or not isinstance(lineage.content, BuildConcept)
+        or lineage.content.derivation != Derivation.BASIC
+        or lineage.content.purpose == Purpose.KEY
+        or lineage_crosses_row_shape_barrier(concept)
+    ):
+        return set()
+    return {k for c in lineage.where.row_arguments for k in c.grain.components}
 
 
 def _inner_aggregate_grain(arg: BuildConceptArgs) -> set[str]:
