@@ -14,19 +14,20 @@ key supplier_id int;
 key region_id int;
 property <order_id, line_no>.qty int;
 property supplier_id.weight int;
+property supplier_id.kind string;
 property region_id.pop int;
 datasource lines (order_id, line_no, supplier_id: {partial}supplier_id, qty)
 grain (order_id, line_no)
 query '''select * from (values (1,1,7,5), (1,2,7,5), (2,1,8,5), (3,1,7,2))
     t(order_id, line_no, supplier_id, qty)''';
-datasource suppliers (supplier_id, weight, region_id) grain (supplier_id)
-query '''select * from (values (7,10,1), (8,20,1){orphan})
-    t(supplier_id, weight, region_id)''';
+datasource suppliers (supplier_id, weight, region_id, kind) grain (supplier_id)
+query '''select * from (values (7,10,1,'e'), (8,20,1,'e'){orphan})
+    t(supplier_id, weight, region_id, kind)''';
 datasource regions (region_id, pop) grain (region_id)
 query '''select * from (values (1,100)) t(region_id, pop)''';
 """
 COMPLETE = MODEL.format(partial="", orphan="")
-PARTIAL = MODEL.format(partial="~", orphan=", (9,99,1)")
+PARTIAL = MODEL.format(partial="~", orphan=", (9,99,1,'g')")
 SPELLINGS = ["inline", "named", "nested"]
 
 
@@ -84,6 +85,29 @@ def test_a_dimension_value_beside_a_fact_total(
     assert sql.count('as "suppliers"') == 1
     if model == PARTIAL:
         assert sql.count('as "lines"') == 1, sql
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize("value, total", [("weight", 30), ("weight * 2", 60)])
+def test_a_dimension_value_beside_a_fact_count(value: str, total: int, spelling: str):
+    """No WHERE: the group is a dimension property, the count the lines'."""
+    select = "select kind, sum({v}) as m, count(order_id) as c;"
+    sql, rows = answer(COMPLETE, value, spelling, select)
+    assert rows == [("e", total, 3)], sql
+
+
+FILTERED = {
+    "inline": "select order_id, sum(weight * 2 ? qty = 5) as m;",
+    "named": "auto v <- weight * 2; select order_id, sum(v ? qty = 5) as m;",
+}
+
+
+@pytest.mark.parametrize("spelling", FILTERED)
+def test_a_filtered_value_is_one_per_row_its_condition_tests(spelling: str):
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(COMPLETE)
+    rows = fetch_rows(executor, FILTERED[spelling])
+    assert {tuple(r) for r in rows} == {(1, 40), (2, 40), (3, None)}
 
 
 @pytest.mark.parametrize("spelling", ["inline", "named"])
