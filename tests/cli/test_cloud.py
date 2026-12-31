@@ -1633,6 +1633,21 @@ class TestGithubIdentity:
         )
         assert run_cloud("--org", actions.org, "jobs", "list").exit_code == 0
 
+    def test_no_identity_token_is_reported_as_githubs_doing(self, actions, run_cloud):
+        actions.routes[("GET", "/actions/token")] = {}
+        empty = run_cloud("--org", actions.org, "jobs", "list")
+        assert "carried no token" in empty.output
+        actions.fail("GET", "/actions/token", 403, "nope")
+        refused = run_cloud("--org", actions.org, "jobs", "list")
+        assert "HTTP 403" in refused.output
+        assert "/auth/github/exchange" not in self._paths(actions)
+
+    def test_one_command_exchanges_once(self, actions):
+        context = click.Context(cloud_mod.cloud, obj={"CLOUD_ORG": actions.org})
+        assert cloud_mod._client(context).token == "tri_exchanged"
+        assert cloud_mod._client(context).token == "tri_exchanged"
+        assert self._paths(actions).count("/auth/github/exchange") == 1
+
     def test_without_the_permission_it_is_not_logged_in(self, cloud_api, run_cloud):
         result = run_cloud("--org", cloud_api.org, "jobs", "list")
         assert result.exit_code != 0
@@ -1717,6 +1732,23 @@ class TestGithubTrust:
         result = run_cloud("github", "trust")
         assert result.exit_code != 0
         assert not self._trusted(checkout)
+
+    def test_github_being_down_is_not_a_missing_repository(self, checkout, run_cloud):
+        checkout.fail("GET", "/repos/acme/models", 500, "unicorn")
+        result = run_cloud("github", "trust")
+        assert "500" in result.output
+        assert "--repository-id" not in result.output
+
+    def test_workspaces_beyond_the_tree_are_bound_by_id(self, checkout, run_cloud):
+        known = checkout.routes[("GET", f"/orgs/{checkout.org}/workspaces")]
+        result = run_cloud("github", "trust", "--bind-workspace", known[0]["name"])
+        assert result.exit_code == 0, result.output
+        assert self._body(checkout)["bind_workspace_ids"] == [known[0]["id"]]
+
+    def test_json_mode_emits_the_trust(self, checkout, run_cloud, json_mode):
+        payload = json.loads(run_cloud("github", "trust").output)
+        assert payload["event"] == "github_trust_created"
+        assert payload["repository"] == "acme/models"
 
     def test_list_and_untrust(self, checkout, run_cloud):
         assert "acme/models" in run_cloud("github", "list").output
