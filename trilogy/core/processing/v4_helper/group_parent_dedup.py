@@ -1,24 +1,22 @@
-"""An aggregate's input deduplicated to the grain it reads: the columns,
-the parents already at that grain and the row-preserving test."""
+"""An aggregate's input deduplicated to the grain it reads: the columns
+and the parents already at that grain."""
 
 from collections.abc import Mapping
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.enums import Derivation, Purpose
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines
-from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
-    sourced_function_arguments,
 )
 from trilogy.core.processing.nodes import GroupNode, MergeNode, SelectNode, StrategyNode
 
 from .concept_graph_grains import _function_of
 from .constants import (
     REPEAT_BLIND_AGGREGATES,
-    ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
 )
 from .group_parts import _unnested_addresses
 from .models import GroupAttrs
@@ -26,79 +24,10 @@ from .planned_key_widening import _row_source_parents
 from .planned_keys import _subtree_pinned_addresses
 from .projection import (
     concept_satisfiable,
-    lineage_crosses_row_shape_barrier,
     renderable_addresses,
     widen_projection,
 )
-from .strategy_common import _concept_at, _output_addresses, _row_lineage_closure
-
-
-def _output_spelling(
-    concept: BuildConcept, outputs: dict[str, BuildConcept]
-) -> BuildConcept | None:
-    """The output naming `concept`'s column: itself, or a merge twin."""
-    if concept.address in outputs:
-        return outputs[concept.address]
-    return next((o for o in outputs.values() if concept.address in o.pseudonyms), None)
-
-
-def _row_content(arg: BuildConcept) -> BuildConcept:
-    lineage = arg.lineage
-    if isinstance(lineage, BuildFilterItem) and isinstance(
-        lineage.content, BuildConcept
-    ):
-        return lineage.content
-    return arg
-
-
-def _aggregate_inputs_are_row_preserving(
-    outputs: list[BuildConcept],
-    primary_addrs: set[str],
-    parents: list[StrategyNode],
-    partials: Mapping[str, BuildConcept],
-) -> bool:
-    row_preserving_inputs: list[BuildConcept] = []
-    for concept in outputs:
-        if concept.address not in primary_addrs:
-            continue
-        if not isinstance(concept.lineage, BuildAggregateWrapper):
-            continue
-        for arg in sourced_function_arguments(concept, partials):
-            # Only a top-level row-preserving BuildConcept arg lets the aggregate
-            # skip input-grain normalization. Collecting the leaves of an inline
-            # function arg (`sum(a - coalesce(b, 0))`) would skip normalization
-            # even when the parent rows aren't yet at the aggregate's input
-            # grain: miscounts, and a renamed ROLLUP key desyncs from its GROUP BY.
-            if not isinstance(arg, BuildConcept):
-                return False
-            if (
-                arg.derivation not in ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS
-                or lineage_crosses_row_shape_barrier(arg)
-            ):
-                return False
-            row_preserving_inputs.append(arg)
-    if not row_preserving_inputs:
-        return False
-    # All-ROOT inputs are raw scan columns: the parent emits rows at the
-    # datasource's natural (line) grain, which is usually FINER than the
-    # aggregate's input grain (e.g. `count(order_number)` reads item|order line
-    # rows). Skipping normalization would aggregate the un-deduped rows and
-    # over-count, so force it: the inputs are regrouped to the aggregate's
-    # input grain first.
-    # A FILTER over a ROOT content is the same case: the filtered copy renders
-    # as a per-row CASE, so the rows still arrive at the scan's line grain.
-    # Classify the arg by its CONTENT's derivation. A KEY-purpose content is
-    # one step further: aggregating a key ranges over the key's distinct
-    # domain, but a DERIVED key (BASIC over row columns) is computed per scan
-    # row, so its rows also arrive at line grain.
-    if all(
-        _row_content(arg).derivation == Derivation.ROOT
-        or _row_content(arg).purpose == Purpose.KEY
-        for arg in row_preserving_inputs
-    ):
-        return False
-    available = _output_addresses(parents)
-    return all(concept_satisfiable(arg, available) for arg in row_preserving_inputs)
+from .strategy_common import _concept_at, _row_lineage_closure
 
 
 def _pairs_repeated_elements(keys: set[str], node: StrategyNode) -> bool:
@@ -162,13 +91,14 @@ def _repeat_blind(
 ) -> bool:
     """Every aggregate computed here reads its input's set of row values: a row
     repeated finer than the input grain changes none (`ValueSet.value_set_min_exact`).
-    An inner aggregate's rows are no such set: the input grain completes them."""
+    An inner aggregate's rows are no such set: the input grain completes them.
+    One it groups `by` is no input."""
     computed = [c for c in outputs if c.address in primary_addrs]
     return bool(computed) and all(
         isinstance(c.lineage, BuildAggregateWrapper)
         and c.lineage.function.operator in REPEAT_BLIND_AGGREGATES
         and not any(
-            _scalar_of_aggregate(arg)
+            _scalar_of_aggregate(arg) and arg not in c.lineage.by
             for arg in _parent_supplied_args(c, primary_addrs, partials)
         )
         for c in computed
@@ -176,7 +106,6 @@ def _repeat_blind(
 
 
 def _parents_already_at_input_grain(
-    outputs: list[BuildConcept],
     parents: list[StrategyNode],
     input_grain: frozenset[str],
     environment: BuildEnvironment,
@@ -191,17 +120,10 @@ def _parents_already_at_input_grain(
     keys: fixing the input grain fixes the row. A finer parent key that the
     input grain does NOT determine (a per-item key under a per-order count)
     keeps the normalization, so a fact-line scan is still regrouped before
-    aggregation.
-
-    Never fires for non-standard grouping (ROLLUP/CUBE/GROUPING_SETS): those need
-    the explicit normalization GROUP so a renamed grouping key stays in sync with
-    its GROUP BY clause."""
+    aggregation."""
     if not input_grain:
         return False
-    if any(environment.pass_of(c) is not None for c in outputs):
-        return False
     keys = set(input_grain)
-
     return all(_at_input_grain(parent, keys, environment) for parent in parents)
 
 
@@ -292,7 +214,7 @@ def _parent_supplied_args(
 
 def _dedup_columns(
     normalize_addrs: set[str],
-    aggregate_arg_addrs: set[str],
+    aggregate_args: Mapping[str, BuildConcept],
     parents: list[StrategyNode],
     environment: BuildEnvironment,
 ) -> list[BuildConcept]:
@@ -319,15 +241,11 @@ def _dedup_columns(
                 ),
                 None,
             )
-        if (
-            concept_match is None
-            and addr == ALL_ROWS_ADDRESS
-            and not aggregate_arg_addrs
-        ):
+        if concept_match is None and addr == ALL_ROWS_ADDRESS and not aggregate_args:
             # a total of literals: the parents' rows are one
             concept_match = environment.concepts[addr]
             widen_projection(parents[0], [concept_match])
-        if concept_match is None and addr in aggregate_arg_addrs:
+        if concept_match is None and addr in aggregate_args:
             # An aggregate argument the parent never materialized (a
             # filter virtual the plan meant to re-derive at the
             # aggregate itself) must be computed BELOW the dedup:
@@ -335,30 +253,24 @@ def _dedup_columns(
             # evaluates the filter on already-deduped rows and strands
             # the virtual's row inputs outside the projection. Widen
             # the parent that can render it.
-            candidate = _concept_at(environment, addr)
-            if candidate is not None:
-                for parent in parents:
-                    available = renderable_addresses(parent)
-                    if not concept_satisfiable(candidate, available):
-                        continue
-                    widen_projection(
-                        parent,
-                        [candidate],
-                        input_candidates=_row_lineage_closure(candidate),
-                        available_addresses=available,
-                    )
-                    concept_match = candidate
-                    break
-                else:
-                    # No parent renders it, so it is derived at the
-                    # aggregate: keep the row columns it reads (a merge
-                    # twin a parent outputs under its other name) in the
-                    # dedup, which then groups on them too.
-                    for arg in _row_lineage_closure(candidate)[1:]:
-                        read = _output_spelling(arg, normalize_parent_output_by_addr)
-                        if read is not None and read.address not in matched_addrs:
-                            matched_addrs.add(read.address)
-                            normalize_concepts.append(read)
+            # A stand-in for an inline argument is only in the aggregate's lineage.
+            candidate = _concept_at(environment, addr) or aggregate_args[addr]
+            renderer = next(
+                (
+                    parent
+                    for parent in parents
+                    if concept_satisfiable(candidate, renderable_addresses(parent))
+                ),
+                None,
+            )
+            assert renderer is not None, f"no parent renders aggregate input {addr}"
+            widen_projection(
+                renderer,
+                [candidate],
+                input_candidates=_row_lineage_closure(candidate),
+                available_addresses=renderable_addresses(renderer),
+            )
+            concept_match = candidate
         if concept_match is not None and concept_match.address not in matched_addrs:
             matched_addrs.add(concept_match.address)
             normalize_concepts.append(concept_match)
@@ -385,11 +297,8 @@ def _dedup_aggregate_input(
         derivation == Derivation.AGGREGATE
         and bool(a.aggregate_input_grain)
         and bool(parents)
-        and not _aggregate_inputs_are_row_preserving(
-            outputs, primary_addrs, parents, environment.partial_sources
-        )
         and not _parents_already_at_input_grain(
-            outputs, parents, a.aggregate_input_grain, environment
+            parents, a.aggregate_input_grain, environment
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
     )
@@ -413,16 +322,16 @@ def _dedup_aggregate_input(
         _scoped_join_twins(environment, a.aggregate_input_grain)
         & _applied_condition_reads(parents)
     )
-    aggregate_arg_addrs: set[str] = set()
+    aggregate_args: dict[str, BuildConcept] = {}
     for c in outputs:
         normalize_addrs.add(c.address)
         if c.address not in primary_addrs or c.lineage is None:
             continue
         for arg in _parent_supplied_args(c, primary_addrs, environment.partial_sources):
             normalize_addrs.add(arg.address)
-            aggregate_arg_addrs.add(arg.address)
+            aggregate_args[arg.address] = arg
     normalize_concepts = _dedup_columns(
-        normalize_addrs, aggregate_arg_addrs, parents, environment
+        normalize_addrs, aggregate_args, parents, environment
     )
     # a constant a parent hides (the all-rows marker) is free to show
     for parent in parents:

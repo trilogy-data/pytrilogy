@@ -5,13 +5,20 @@ from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.models.keyspace import Keyspace, Region
 
-from .constants import ROW_STREAM_DERIVATIONS, EdgeKind
+from .constants import (
+    REPEAT_BLIND_AGGREGATES,
+    ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS,
+    ROW_STREAM_DERIVATIONS,
+    EdgeKind,
+)
 from .edges import EdgeMap, add_edge, edge_kind, remove_edge
 from .extent_ownership import null_on_padding, solid_groups
 from .keyspace_entities import lineage_reads
 from .models import GroupAttrs
+from .projection import concept_satisfiable, lineage_crosses_row_shape_barrier
 from .region_domain_streams import _carried_arguments, _reads_only_carried
 from .region_reads import aggregates_over_region, evaluated_over_region, filtered_beside
 
@@ -161,11 +168,39 @@ def _reads_only_the_domain(
     product_id` over the products, one row each. Read beside a solid stream
     at a finer grain (the lines), each product's cost would count once per
     line. Not under a WHERE testing a region's rows (`filtered_beside`): the
-    atom reads the solid stream, before the aggregate."""
-    reads = frozenset().union(
-        *(lineage_reads(m, environment) for m in a.primary_members)
+    atom reads the solid stream, before the aggregate. A named value (`cost *
+    2`) counts as what it is computed from, save where repeats cannot add up:
+    each group is one row of the domain, or only a `max` or the like reads it.
+    One scan answers both there."""
+    held = {ALL_ROWS_ADDRESS, *domain.primary_members}
+    named = a.aggregate_input_grain != a.grain_components and not all(
+        _is_repeat_blind(m, environment) for m in a.primary_members
     )
-    return reads - {ALL_ROWS_ADDRESS} <= set(domain.primary_members)
+    return all(
+        read in held or (named and _computed_from(read, held, environment))
+        for member in a.primary_members
+        for read in lineage_reads(member, environment)
+    )
+
+
+def _is_repeat_blind(address: str, environment: BuildEnvironment) -> bool:
+    concept = environment.concepts.get(address)
+    return (
+        concept is not None
+        and isinstance(concept.lineage, BuildAggregateWrapper)
+        and concept.lineage.function.operator in REPEAT_BLIND_AGGREGATES
+    )
+
+
+def _computed_from(address: str, held: set[str], environment: BuildEnvironment) -> bool:
+    """`address` is a named value of each row of `held` (`cost * 2`)."""
+    concept = environment.concepts.get(address)
+    return (
+        concept is not None
+        and concept.derivation in ROW_PRESERVING_AGGREGATE_INPUT_DERIVATIONS
+        and not lineage_crosses_row_shape_barrier(concept)
+        and concept_satisfiable(concept, held)
+    )
 
 
 def _reads_region_domain(
