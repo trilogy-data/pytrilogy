@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from local_scripts.oracle_sweep import runner
+from trilogy.execution.validation.environment import validate_environment
 
 OK = {"sql": "a", "summary": 1, "scans": 1, "joins": 2, "ctes": 3, "status": "ok"}
 
@@ -258,3 +259,14 @@ def test_hash_seed_sweeps_agree_on_main():
     )
     assert len(runs) == 2 and runs[0].keys() == runs[1].keys()
     assert runner.drift(runs) == []
+
+
+@pytest.mark.parametrize(
+    "family, model",
+    [(f, m) for f in runner.FAMILIES for m in runner.family_models(f)],
+)
+def test_a_family_model_holds_what_it_declares(family: str, model: str):
+    executor, pristine = runner._executor(family, model)
+    results = validate_environment(pristine, exec=executor, generate_only=True)
+    assert results
+    assert not [str(r.result) for r in results if r.result]

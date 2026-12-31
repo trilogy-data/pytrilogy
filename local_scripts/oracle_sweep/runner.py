@@ -41,6 +41,7 @@ FAMILIES = {
     "joins": ("tests.discovery.test_oracle_joins_laws", "shape9"),
     "scalars": ("tests.discovery.test_oracle_scalars_laws", "shape10"),
     "named": ("tests.discovery.test_oracle_named_laws", "shape11"),
+    "streams": ("tests.discovery.test_oracle_streams_laws", "shape12"),
 }
 GENERATOR_FILES = [
     "tests/discovery/test_rollup_resolution_laws.py",
@@ -85,6 +86,7 @@ FAMILY_FILES = {
     ],
     "scalars": ["tests/discovery/test_oracle_scalars_laws.py"],
     "named": ["tests/discovery/test_oracle_named_laws.py"],
+    "streams": ["tests/discovery/test_oracle_streams_laws.py"],
 }
 # Bump when a record's fields or meaning change: cached records are keyed on it.
 RECORD_VERSION = 1
@@ -107,9 +109,16 @@ Key = tuple[int, str]
 _STATE: dict[str, Any] = {}
 
 
+def _module(family: str) -> dict[str, Any]:
+    return vars(importlib.import_module(FAMILIES[family][0]))
+
+
 def shape_fn(family: str) -> Any:
-    module, name = FAMILIES[family]
-    return vars(importlib.import_module(module))[name]
+    return _module(family)[FAMILIES[family][1]]
+
+
+def family_models(family: str) -> list[str]:
+    return list(_module(family).get("MODELS", MODELS))
 
 
 def _init_worker(root: str | None) -> None:
@@ -121,9 +130,14 @@ def _init_worker(root: str | None) -> None:
         raise RuntimeError(f"trilogy imported from {trilogy.__file__}, not {root}")
 
 
-def _declared(family: str) -> str:
-    """What a family declares beside the shared model (its module's `EXTRA`)."""
-    return vars(importlib.import_module(FAMILIES[family][0])).get("EXTRA", "")
+def _model_text(family: str, model: str) -> str:
+    """The family's own model (its module's `MODEL`), or the shared one and what
+    the family declares beside it (`EXTRA`)."""
+    from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
+
+    module = _module(family)
+    shared = BASE + (SUMMARY if model == "summary" else "")
+    return module.get("MODEL", shared + module.get("EXTRA", ""))
 
 
 def _executor(family: str, model: str) -> tuple[Any, Any]:
@@ -131,21 +145,19 @@ def _executor(family: str, model: str) -> tuple[Any, Any]:
     if key not in _STATE:
         from copy import deepcopy
 
-        from tests.discovery.test_rollup_resolution_laws import BASE, SUMMARY
         from trilogy import Dialects
 
         executor = Dialects.DUCK_DB.default_executor()
-        summary = SUMMARY if model == "summary" else ""
-        executor.parse_text(BASE + summary + _declared(family))
+        executor.parse_text(_model_text(family, model))
         _STATE[key] = (executor, deepcopy(executor.environment))
     return _STATE[key]
 
 
-def sql_facts(sql: str) -> Record:
+def sql_facts(sql: str, scanned: Iterable[str] = ("trees",)) -> Record:
     return {
         "sql": hashlib.sha1(sql.encode()).hexdigest()[:12],
         "summary": sql.count('as "tree_summary"'),
-        "scans": sql.count('as "trees"'),
+        "scans": sum(sql.count(f'as "{table}"') for table in scanned),
         "joins": sql.count(" JOIN "),
         "ctes": sql.count(" as (\n"),
     }
@@ -177,7 +189,7 @@ def run_one(
     except Exception as e:
         status = "rejected" if REJECTED in str(e) else "raise"
         return {"status": status, "error": _error(e)}, None, None
-    record = sql_facts(sql)
+    record = sql_facts(sql, _module(family).get("SCANNED", ("trees",)))
     if record["sql"] == proven:
         return {**record, "status": "ok"}, sql, None
     try:
@@ -783,7 +795,7 @@ def _parser() -> argparse.ArgumentParser:
     def common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--family", choices=list(FAMILIES), default="spellings")
         p.add_argument("--seeds", default="0:4000")
-        p.add_argument("--models", default=",".join(MODELS))
+        p.add_argument("--models", help="default: the family's")
         p.add_argument("--jobs", type=int, default=0, help="default: every core")
         p.add_argument(
             "--carry-state",
@@ -820,7 +832,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     stable.add_argument("--family", choices=list(FAMILIES), default="spellings")
     stable.add_argument("--seeds", default="0:4000")
-    stable.add_argument("--models", default=",".join(MODELS))
+    stable.add_argument("--models", help="default: the family's")
     stable.add_argument("--jobs", type=int, default=0, help="default: every core")
     stable.add_argument("--shard", help="i/n: every n-th chunk of the seeds, from i")
     stable.add_argument("--ref", help="a commit to sweep instead")
@@ -834,7 +846,7 @@ def _parser() -> argparse.ArgumentParser:
     show = sub.add_parser("show", help="one seed: query, oracle rows, SQL, rows")
     show.add_argument("seed", type=int)
     show.add_argument("--family", choices=list(FAMILIES), default="spellings")
-    show.add_argument("--models", default=",".join(MODELS))
+    show.add_argument("--models", help="default: the family's")
     show.add_argument("--ref")
     return parser
 
@@ -855,7 +867,7 @@ def main(argv: list[str] | None = None) -> int:
             f"{count} {meta['family']} records of {meta['sha']}: --base {meta['sha']}"
         )
         return 0
-    models = args.models.split(",")
+    models = args.models.split(",") if args.models else family_models(args.family)
     if args.command == "show":
         show_seed(args.family, args.seed, models, args.ref)
         return 0
