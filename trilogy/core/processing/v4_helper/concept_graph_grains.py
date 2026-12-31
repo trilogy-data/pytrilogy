@@ -58,7 +58,6 @@ from .constants import (
 )
 from .network_nulls import null_sensitive
 from .projection import (
-    lineage_crosses_row_shape_barrier,
     lineage_existence_parts,
 )
 
@@ -755,7 +754,6 @@ def _aggregate_input_grain(
         # rowset member is read at its rowset's identity, as a bare one is.
         if isinstance(arg, BuildConcept):
             sub_args = [arg]
-            input_grain.update(_filtered_row_grain(arg))
         elif isinstance(arg, BuildConceptArgs):
             sub_args = [
                 c
@@ -805,22 +803,6 @@ def _aggregate_input_grain(
             frozenset(input_grain), environment
         )
     return minimize_build_grain(environment, input_grain)
-
-
-def _filtered_row_grain(concept: BuildConcept) -> set[str]:
-    """A filtered derived value (`label ? amount > 4`) is one per row its
-    condition tests, named or inline; a filtered column stays its key's. One an
-    expression reads (`case when label ? ... is null`) is read at its key."""
-    lineage = concept.lineage
-    if (
-        not isinstance(lineage, BuildFilterItem)
-        or not isinstance(lineage.content, BuildConcept)
-        or lineage.content.derivation != Derivation.BASIC
-        or lineage.content.purpose == Purpose.KEY
-        or lineage_crosses_row_shape_barrier(concept)
-    ):
-        return set()
-    return {k for c in lineage.where.row_arguments for k in c.grain.components}
 
 
 def _inner_aggregate_grain(arg: BuildConceptArgs) -> set[str]:

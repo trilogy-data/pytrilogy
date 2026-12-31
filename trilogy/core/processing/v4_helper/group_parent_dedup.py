@@ -20,7 +20,6 @@ from .constants import (
 )
 from .group_parts import _unnested_addresses
 from .models import GroupAttrs
-from .null_key_rows import null_key_row_columns
 from .planned_key_widening import _row_source_parents
 from .planned_keys import _subtree_pinned_addresses
 from .projection import (
@@ -101,13 +100,14 @@ def _repeat_blind(
 ) -> bool:
     """Every aggregate computed here reads its input's set of row values: a row
     repeated finer than the input grain changes none (`ValueSet.value_set_min_exact`).
-    An inner aggregate's rows are no such set: the input grain completes them."""
+    An inner aggregate's rows are no such set: the input grain completes them.
+    One it groups `by` is no input."""
     computed = [c for c in outputs if c.address in primary_addrs]
     return bool(computed) and all(
         isinstance(c.lineage, BuildAggregateWrapper)
         and c.lineage.function.operator in REPEAT_BLIND_AGGREGATES
         and not any(
-            _scalar_of_aggregate(arg)
+            _scalar_of_aggregate(arg) and arg not in c.lineage.by
             for arg in _parent_supplied_args(c, primary_addrs, partials)
         )
         for c in computed
@@ -317,19 +317,11 @@ def _dedup_aggregate_input(
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
     )
-    null_key_rows = (
-        null_key_row_columns(
-            outputs, primary_addrs, a.aggregate_input_grain, parents, environment
-        )
-        if repeats_input
-        else []
-    )
     # An input grain that is the group's own is one input row per group: each
     # aggregate is that row's value, read off the repeated rows without a dedup
     # (`QueryDatasource.at_grain_aggregates`). A subtotal row spans many groups.
     at_grain = (
         repeats_input
-        and not null_key_rows
         and a.aggregate_input_grain == a.grain_components
         and not any(environment.pass_of(c) is not None for c in outputs)
         and not _reads_inner_aggregate_rows(
@@ -356,7 +348,6 @@ def _dedup_aggregate_input(
     normalize_concepts = _dedup_columns(
         normalize_addrs, aggregate_args, parents, environment
     )
-    normalize_concepts.extend(null_key_rows)
     # a constant a parent hides (the all-rows marker) is free to show
     for parent in parents:
         shown = {

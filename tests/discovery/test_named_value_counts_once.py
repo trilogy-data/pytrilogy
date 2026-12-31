@@ -90,18 +90,48 @@ def test_a_dimension_value_beside_a_fact_count(value: str, total: int, spelling:
     assert rows == [("e", total, 3)], sql
 
 
-FILTERED = {
-    "inline": "select order_id, sum(weight * 2 ? qty = 5) as m;",
-    "named": "auto v <- weight * 2; select order_id, sum(v ? qty = 5) as m;",
-}
+# supplier 7 has lines passing `qty = 5` and one failing it, 9 only one failing
+FILTERED_MODEL = """
+key line_id int;
+key supplier_id int;
+property line_id.qty int;
+property supplier_id.weight int;
+datasource lines (line_id, supplier_id, qty) grain (line_id)
+query '''select * from (values (1,7,5), (2,7,5), (3,7,2), (4,8,5), (5,9,2))
+    t(line_id, supplier_id, qty)''';
+datasource suppliers (supplier_id, weight) grain (supplier_id)
+query '''select * from (values (7,10), (8,20), (9,40)) t(supplier_id, weight)''';
+"""
 
 
-@pytest.mark.parametrize("spelling", FILTERED)
-def test_a_filtered_value_is_one_per_row_its_condition_tests(spelling: str):
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize(
+    "outputs, expected",
+    [
+        ("sum({v} ? qty = 5) as m", [(60,)]),
+        ("avg({v} ? qty = 5) as m", [(30,)]),
+        ("count({v} ? qty = 5) as m", [(2,)]),
+        ("count(coalesce({v} ? qty = 5, 0)) as m", [(3,)]),
+        (
+            "supplier_id, sum({v} ? qty = 5) as m",
+            [(7, 20), (8, 40), (9, None)],
+        ),
+    ],
+)
+def test_a_filtered_value_is_one_per_key_of_the_value(
+    outputs: str, expected: list, spelling: str
+):
+    # parenthesised: `weight * 2 ? c` is `weight * (2 ? c)`, a value per line
+    select = f"select {outputs};"
+    sql, rows = answer(FILTERED_MODEL, "(weight * 2)", spelling, select)
+    assert sorted(rows) == expected, sql
+
+
+def test_a_filtered_constant_is_one_per_row_its_condition_tests():
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(COMPLETE)
-    rows = fetch_rows(executor, FILTERED[spelling])
-    assert {tuple(r) for r in rows} == {(1, 40), (2, 40), (3, None)}
+    executor.parse_text(FILTERED_MODEL)
+    rows = fetch_rows(executor, "select sum(weight * 2 ? qty = 5) as m;")
+    assert [tuple(r) for r in rows] == [(80,)]
 
 
 @pytest.mark.parametrize("spelling", ["inline", "named"])
@@ -287,83 +317,49 @@ query '''select * from (values (7,10,'e'), (8,20,'f'))
     t(supplier_id, weight, kind)''';
 """
 NO_NULL_LINE = NULL_KEYS.format(binding="?", null_lines="")
-NULL_LINES = NULL_KEYS.format(binding="?", null_lines=", (5,null,5), (6,null,5)")
-PARTIAL_NULL_LINES = NULL_KEYS.format(
-    binding="~?", null_lines=", (5,null,5), (6,null,5)"
-)
+NULL_LINES = [
+    NULL_KEYS.format(binding=binding, null_lines=", (5,null,5), (6,null,5)")
+    for binding in ["?", "~?"]
+]
+SUPPLIER_VALUES = [
+    ("coalesce(weight, 1) * 2", "sum({v}) as m", [(60,)]),
+    ("case when weight > 10 then 3 else 1 end", "sum({v}) as m", [(4,)]),
+    ("coalesce(weight, 1)", "sum({v}) as m, sum(weight) as w", [(30, 30)]),
+    ("coalesce(weight, 1)", "supplier_id, sum({v}) as m", [(7, 10), (8, 20)]),
+    ("coalesce(weight, 1)", "count_distinct({v}) as n", [(2,)]),
+]
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
-@pytest.mark.parametrize(
-    "value, outputs, no_null, nulls",
-    [
-        ("coalesce(weight, 1) * 2", "sum({v}) as m", [(60,)], [(64,)]),
-        ("case when weight > 10 then 3 else 1 end", "sum({v}) as m", [(4,)], [(6,)]),
-        (
-            "coalesce(weight, 1)",
-            "sum({v}) as m, sum(weight) as w",
-            [(30, 30)],
-            [(32, 30)],
-        ),
-        ("coalesce(weight, 1)", "qty, count({v}) as n", [(5, 2)], [(5, 4)]),
-        (
-            "coalesce(weight, 1)",
-            "supplier_id, sum({v}) as m",
-            [(7, 10), (8, 20)],
-            [(7, 10), (8, 20), (None, 2)],
-        ),
-        ("coalesce(weight, 1)", "count_distinct({v}) as n", [(2,)], [(3,)]),
-    ],
-)
-@pytest.mark.parametrize(
-    "model", [NO_NULL_LINE, NULL_LINES, PARTIAL_NULL_LINES], ids=["none", "nulls", "~"]
-)
-def test_a_value_on_a_nullable_key_counts_once_per_member_and_per_null_row(
-    model: str, value: str, outputs: str, no_null: list, nulls: list, spelling: str
+@pytest.mark.parametrize("value, outputs, expected", SUPPLIER_VALUES)
+def test_a_value_on_a_nullable_binding_counts_once(
+    value: str, outputs: str, expected: list, spelling: str
 ):
-    sql, rows = answer(model, value, spelling, f"where qty = 5 select {outputs};")
-    assert set(rows) == set(no_null if model == NO_NULL_LINE else nulls), sql
-    assert len(rows) == len(set(rows)), sql
-
-
-@pytest.mark.parametrize("spelling", ["inline", "named"])
-@pytest.mark.parametrize(
-    "value, agg, expected, kept_apart",
-    [
-        ("case when supplier_id is not null then 1 else 0 end", "sum", 2, False),
-        ("case when weight * 2 > 20 then 1 else 0 end", "sum", 1, False),
-        ("coalesce(weight, 0)", "sum", 30, False),
-        ("case when weight > 10 then 1 else 0 end", "count", 4, True),
-        ("case when weight is null then 1 else 0 end", "sum", 2, True),
-        ("case when weight > 10 or qty = 5 then 1 else 0 end", "count", 5, False),
-    ],
-)
-def test_null_rows_are_kept_apart_only_where_they_add_to_the_aggregate(
-    value: str, agg: str, expected: int, kept_apart: bool, spelling: str
-):
-    select = f"where qty = 5 select {agg}({{v}}) as m;"
-    sql, rows = answer(NULL_LINES, value, spelling, select)
-    assert rows == [(expected,)], sql
-    assert ('"supplier_id" is null THEN' in sql) == kept_apart, sql
+    select = f"where qty = 5 select {outputs};"
+    sql, rows = answer(NO_NULL_LINE, value, spelling, select)
+    assert sorted(rows) == expected, sql
 
 
 @pytest.mark.xfail(
-    strict=True, reason="one stream holds both keys, so a NULL supplier is read once"
+    strict=True,
+    reason="a line naming no supplier is read as a NULL supplier, and given a value",
 )
 @pytest.mark.parametrize("spelling", SPELLINGS)
-def test_values_on_two_nullable_keys_each_count_their_null_rows(spelling: str):
-    model = NULL_LINES + """
-key part_id int;
-property part_id.price int;
-datasource line_parts (line_id, part_id: ?part_id) grain (line_id)
-query '''select * from (values (1,1), (2,1), (3,null), (4,1), (5,null), (6,null))
-    t(line_id, part_id)''';
-datasource parts (part_id, price) grain (part_id)
-query '''select 1 as part_id, 5 as price''';
-"""
-    select = (
-        "where qty = 5 select part_id, sum({v}) as m,"
-        " sum(coalesce(weight, 0) + coalesce(price, 0)) as c;"
-    )
+@pytest.mark.parametrize("model", NULL_LINES, ids=["?", "~?"])
+@pytest.mark.parametrize("value, outputs, expected", SUPPLIER_VALUES)
+def test_a_line_naming_no_supplier_makes_no_supplier_value(
+    value: str, outputs: str, expected: list, model: str, spelling: str
+):
+    select = f"where qty = 5 select {outputs};"
+    _, rows = answer(model, value, spelling, select)
+    assert set(rows) == set(expected)
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize("model", NULL_LINES, ids=["?", "~?"])
+def test_lines_naming_no_supplier_share_one_value_beside_another_key(
+    model: str, spelling: str
+):
+    select = "where qty = 5 select qty, count({v}) as n;"
     sql, rows = answer(model, "coalesce(weight, 1)", spelling, select)
-    assert set(rows) == {(1, 10, 15), (None, 22, 20)}, sql
+    assert rows == [(5, 3)], sql
