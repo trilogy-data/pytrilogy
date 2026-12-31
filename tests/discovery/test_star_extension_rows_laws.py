@@ -15,6 +15,8 @@ from tests.helpers.star_oracle import (
     ACROSS,
     DECLARED,
     MEASURES,
+    ONE_UNMATCHED,
+    SHARED_VALUES,
     WHERES,
     assert_matches_oracle,
     star_executor,
@@ -34,41 +36,8 @@ DIMS = [
     "tail",
 ]
 SEEDS = [*range(3000), 5416, 5809]
-THREE_WAY = "o_name = 'Vern' or d_name = 'Whis' or mname = 'm2'"
+SHARED_SEEDS = range(400)
 Shape = tuple[list[str], list[str], str]
-
-# A strict xfail each: wrong rows on main too. A fix takes its entry out.
-OPEN_SEEDS = {
-    *(92, 119, 224, 259, 290, 397, 414, 431, 499, 500, 572, 618, 741),
-    *(1013, 1043, 1099, 1233, 1266, 1360, 1548, 1550, 1641, 1656, 1657, 1672),
-    *(1697, 1726, 1741, 1826, 1859, 1938, 2083, 2151, 2240, 2289, 2404, 2416),
-    *(2490, 2594, 2647, 2786, 2900, 5809),
-}
-OPEN_DECLARED = {
-    *((seed, "key") for seed in (52, 493, 1234, 1325, 1425, 2039, 5416)),
-    *((1532, "property"), (1532, "unique property")),
-}
-# `<model>, tail, count(d_code)` loses the model no aircraft has
-OPEN_ACROSS = {
-    (("mname", "tail"), ("count(o_code)",), THREE_WAY),
-    (("model", "tail"), ("count(tail)", "count(o_code)"), THREE_WAY),
-}
-# `<airport>, model, sum(w)` drops an aircraft no flight names; `count(id)`
-# beside the same dimensions keeps it
-DROPS_THE_UNFLOWN = {"sum(w)", "max(w)", "sum(group(seats) by id)"}
-# `<city>, tail, max(seats)` adds a second row of no key
-SPLITS_THE_KEYLESS = {"max(seats)", "count(model)"}
-SPLIT_BESIDE_TAIL = {
-    ("d_city",),
-    ("o_city",),
-    ("d_city", "year"),
-    ("o_city", "year"),
-    ("o_city", "d_name"),
-    ("o_city", "d_city"),
-    ("o_city", "d_code"),
-    ("o_name", "d_city"),
-    ("o_code", "d_city"),
-}
 
 
 def grid() -> Iterator[tuple[tuple[str, ...], str]]:
@@ -90,17 +59,6 @@ def across() -> Iterator[tuple[tuple[str, ...], tuple[str, ...], str]]:
     yield from islice(product(grouped, measured, ACROSS), 0, None, 5)
 
 
-def is_open(dims: tuple[str, ...], measure: str) -> bool:
-    if measure in DROPS_THE_UNFLOWN:
-        roles = [d for d in dims if d[:2] in ("o_", "d_")]
-        others = {*dims} - {*roles}
-        return bool(roles) and others in ({"model"}, {"model", "mname"})
-    beside = tuple(d for d in dims if d != "tail")
-    return (
-        measure in SPLITS_THE_KEYLESS and "tail" in dims and beside in SPLIT_BESIDE_TAIL
-    )
-
-
 def shape(seed: int) -> Shape:
     rng = random.Random(seed)
     pool = DIMS if rng.random() < 0.85 else [*DIMS, "w", "id"]
@@ -109,41 +67,20 @@ def shape(seed: int) -> Shape:
     return dims, measures, rng.choice([""] * 4 + list(WHERES))
 
 
-def _marks(known_wrong: bool) -> list[pytest.MarkDecorator]:
-    return [pytest.mark.xfail(strict=True, raises=AssertionError)] * known_wrong
-
-
-def grid_cases() -> Iterator:
-    for dims, measure in grid():
-        yield pytest.param(dims, measure, marks=_marks(is_open(dims, measure)))
-
-
-def across_cases() -> Iterator:
-    for case in across():
-        yield pytest.param(*case, marks=_marks(case in OPEN_ACROSS))
-
-
-def seed_cases() -> Iterator:
-    for seed in SEEDS:
-        for declared in DECLARED:
-            known = seed in OPEN_SEEDS or (seed, declared) in OPEN_DECLARED
-            yield pytest.param(seed, declared, marks=_marks(known))
-
-
 @cache
-def parsed(declared: str) -> tuple[Executor, Environment]:
-    executor = star_executor(declared)
+def parsed(declared: str, shared: bool) -> tuple[Executor, Environment]:
+    executor = star_executor(declared, SHARED_VALUES if shared else ONE_UNMATCHED)
     return executor, deepcopy(executor.environment)
 
 
-def fresh(declared: str) -> Executor:
-    executor, pristine = parsed(declared)
+def fresh(declared: str, shared: bool = False) -> Executor:
+    executor, pristine = parsed(declared, shared)
     executor.environment = deepcopy(pristine)
     return executor
 
 
 @pytest.mark.parametrize("declared", list(DECLARED))
-@pytest.mark.parametrize("dims, measure", list(grid_cases()))
+@pytest.mark.parametrize("dims, measure", list(grid()))
 def test_every_member_is_a_row(
     dims: tuple[str, ...], measure: str, declared: str
 ) -> None:
@@ -151,13 +88,30 @@ def test_every_member_is_a_row(
 
 
 @pytest.mark.parametrize("declared", list(DECLARED))
-@pytest.mark.parametrize("dims, measures, where", list(across_cases()))
+@pytest.mark.parametrize("dims, measures, where", list(across()))
 def test_a_where_across_dimensions_keeps_its_members(
     dims: tuple[str, ...], measures: tuple[str, ...], where: str, declared: str
 ) -> None:
     assert_matches_oracle(fresh(declared), list(dims), list(measures), where)
 
 
-@pytest.mark.parametrize("seed, declared", list(seed_cases()))
+@pytest.mark.parametrize("declared", list(DECLARED))
+@pytest.mark.parametrize("seed", SEEDS)
 def test_random_select_keeps_its_members(seed: int, declared: str) -> None:
     assert_matches_oracle(fresh(declared), *shape(seed))
+
+
+@pytest.mark.parametrize("declared", list(DECLARED))
+@pytest.mark.parametrize("dims, measure", list(islice(grid(), 0, None, 5)))
+def test_members_sharing_a_value_are_one_row(
+    dims: tuple[str, ...], measure: str, declared: str
+) -> None:
+    executor = fresh(declared, shared=True)
+    assert_matches_oracle(executor, list(dims), [measure], "", SHARED_VALUES)
+
+
+@pytest.mark.parametrize("declared", list(DECLARED))
+@pytest.mark.parametrize("seed", SHARED_SEEDS)
+def test_random_select_over_shared_values(seed: int, declared: str) -> None:
+    executor = fresh(declared, shared=True)
+    assert_matches_oracle(executor, *shape(seed), SHARED_VALUES)

@@ -2,12 +2,13 @@
 them and the WHERE inputs tested over them. Shared by the region-domain
 decision (`region_domains`) and condition placement, which must agree."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from typing import TypeGuard
 
 from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept, BuildConceptArgs
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunction
 from trilogy.core.models.keyspace import Keyspace, Region
 
@@ -114,21 +115,17 @@ def evaluated_over_region(
     them, and one a WHERE testing a region's rows precedes reads the rows the WHERE
     keeps (`filtered_beside`).
 
+    Where no grouping key is held, one member counting the region brings its
+    rows under the whole group (`count(model)` beside `count(id)` by `id`); the
+    members absent there aggregate their NULLs.
+
     `one_pass`: a ROLLUP/CUBE/GROUPING SETS pass, whose subtotal rows nothing
-    joins back to. One member counting the region brings its rows under the
-    whole pass; the members absent there aggregate their NULLs, and an inline
-    argument taking a value there is named and projected on the solid rows
-    below the pass."""
-    members = tuple(members)
+    joins back to: an inline argument taking a value there is named and
+    projected on the solid rows below the pass."""
+    members, grain = tuple(members), tuple(grain)
     if aggregates_over_region(members, region, keyspace, environment):
         return True
-    if any(
-        not (one_pass and nameable(argument))
-        for m in members
-        for argument in inline_arguments_taking_a_value(
-            environment.concepts.get(m), region, keyspace, environment
-        )
-    ):
+    if _stays_solid(members, region, keyspace, environment, one_pass):
         return False
     held = [g for g in grain if keyspace.held_on(g, region)]
     if held:
@@ -143,8 +140,47 @@ def evaluated_over_region(
                 for m in members
             )
         )
-    return one_pass and any(
+    return any(
         aggregates_over_region((m,), region, keyspace, environment) for m in members
+    )
+
+
+def _stays_solid(
+    members: tuple[str, ...],
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+    one_pass: bool = False,
+) -> bool:
+    """An inline argument takes a value on the region's padded rows."""
+    return any(
+        not (one_pass and nameable(argument))
+        for m in members
+        for argument in inline_arguments_taking_a_value(
+            environment.concepts.get(m), region, keyspace, environment
+        )
+    )
+
+
+def joined_back_short_of_a_span(
+    members: tuple[str, ...],
+    grain: Collection[str],
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """The groups drop a span the region's rows are unmatched on (`tail` of a
+    `sum(w) by model, o_name`), and a key absent there keeps those rows in a
+    group of their own: joined back on `model` alone, an unflown aircraft pairs
+    with the flown ones of its model."""
+    held = [keyspace.held_on(g, region) for g in grain]
+    return (
+        any(held)
+        and not all(held)
+        and any(
+            not strict_fd_determines(environment, grain, span) for span in region.spans
+        )
+        and not _stays_solid(members, region, keyspace, environment)
     )
 
 

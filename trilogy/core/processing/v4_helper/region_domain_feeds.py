@@ -20,7 +20,12 @@ from .keyspace_entities import lineage_reads
 from .models import GroupAttrs
 from .projection import concept_satisfiable, lineage_crosses_row_shape_barrier
 from .region_domain_streams import _carried_arguments, _reads_only_carried
-from .region_reads import aggregates_over_region, evaluated_over_region, filtered_beside
+from .region_reads import (
+    aggregates_over_region,
+    evaluated_over_region,
+    filtered_beside,
+    joined_back_short_of_a_span,
+)
 
 
 def _reads_carried(
@@ -105,13 +110,9 @@ def feed_region_domains_to_present_scalars(
             elif not (
                 a.derivation == Derivation.AGGREGATE
                 and a.label == domain.label
-                and evaluated_over_region(
-                    a.primary_members,
-                    a.grain_components,
-                    region,
-                    keyspace,
-                    environment,
-                    one_pass=a.nulls_grouping_keys,
+                and (
+                    _reads_the_region(a, region, keyspace, environment)
+                    or _reads_beside(gid, attrs, region, keyspace, environment)
                 )
                 and not (solid and solid & nx.descendants(group_graph, gid))
             ):
@@ -124,6 +125,69 @@ def feed_region_domains_to_present_scalars(
                 )
             add_edge(group_graph, group_edges, domain_gid, gid, EdgeKind.LINEAGE)
             _ungate_by_reader(group_graph, group_edges, domain_gid, gid)
+
+
+def _reads_the_region(
+    a: GroupAttrs, region: Region, keyspace: Keyspace, environment: BuildEnvironment
+) -> bool:
+    return evaluated_over_region(
+        a.primary_members,
+        a.grain_components,
+        region,
+        keyspace,
+        environment,
+        one_pass=a.nulls_grouping_keys,
+    )
+
+
+def _reads_beside(
+    gid: str,
+    attrs: dict[str, GroupAttrs],
+    region: Region,
+    keyspace: Keyspace,
+    environment: BuildEnvironment,
+) -> bool:
+    """The region's rows, NULL to `gid`, are groups FINAL needs of it.
+
+    A WHERE testing a region's rows is applied on each aggregate's input, so
+    two of one grain hold the same groups only over the same rows: `count(tail)`
+    beside a `count(o_code)` reads the airports no flight names too, whose
+    one group the WHERE may keep for them alone. Under none, one aggregate of
+    the grain holds the groups for all (`joined_back_short_of_a_span`). Nor is
+    it needed of a `sum(group(seats) by id)`, which shares no pass with them,
+    beside one reading every such region."""
+    grain = attrs[gid].grain_components
+    read = [
+        frozenset(
+            r
+            for r in keyspace.live_regions
+            if _reads_the_region(other, r, keyspace, environment)
+        )
+        for other_gid, other in attrs.items()
+        if other_gid != gid
+        and other.derivation == Derivation.AGGREGATE
+        and other.label == attrs[gid].label
+        and other.grain_components == grain
+    ]
+    read_beside = any(region in regions for regions in read)
+    if filtered_beside(grain, keyspace):
+        held_beside = frozenset().union(*read) in read
+        return read_beside and not (
+            held_beside and _reads_an_aggregate(attrs[gid], environment)
+        )
+    return not read_beside and joined_back_short_of_a_span(
+        attrs[gid].primary_members, grain, region, keyspace, environment
+    )
+
+
+def _reads_an_aggregate(a: GroupAttrs, environment: BuildEnvironment) -> bool:
+    return any(
+        argument.derivation in (Derivation.AGGREGATE, Derivation.GROUP_TO)
+        for m in a.primary_members
+        if (concept := environment.concepts.get(m)) is not None
+        and isinstance(concept.lineage, BuildAggregateWrapper)
+        for argument in concept.lineage.function.concept_arguments
+    )
 
 
 def _ungate_by_reader(

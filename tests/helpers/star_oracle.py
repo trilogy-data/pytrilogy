@@ -5,21 +5,40 @@ answer is the same however it is declared."""
 
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 
 from tests.helpers.rows import fetch_rows
 from trilogy import Dialects, Executor
 
 Row = dict[str, object]
 
-AIRPORTS = {
-    "X": ("Xray", "c1"),
-    "Y": ("Yank", "c1"),
-    "Z": ("Zulu", "c2"),
-    "W": ("Whis", None),
-    "V": ("Vern", "c3"),
-}
-MODELS = {1: ("m1", 100), 2: ("m2", 200), 3: ("m3", 300)}
-AIRCRAFT = {"A": (1, 2000), "B": (2, 2001), "C": (2, 2000)}
+
+@dataclass(frozen=True)
+class Members:
+    airports: dict[str, tuple[str, str | None]]
+    models: dict[int, tuple[str, int]]
+    aircraft: dict[str, tuple[int, int]]
+
+
+ONE_UNMATCHED = Members(
+    airports={
+        "X": ("Xray", "c1"),
+        "Y": ("Yank", "c1"),
+        "Z": ("Zulu", "c2"),
+        "W": ("Whis", None),
+        "V": ("Vern", "c3"),
+    },
+    models={1: ("m1", 100), 2: ("m2", 200), 3: ("m3", 300)},
+    aircraft={"A": (1, 2000), "B": (2, 2001), "C": (2, 2000)},
+)
+# several members no fact names, sharing a name, a city, a model or a year: a
+# value they show is one group of all of them
+SHARED_VALUES = Members(
+    airports=ONE_UNMATCHED.airports
+    | {"U": ("Vern", "c3"), "T": ("Whis", None), "R": ("Yank", "c1")},
+    models=ONE_UNMATCHED.models | {4: ("m3", 300), 5: ("m3", 300), 6: ("m2", 200)},
+    aircraft=ONE_UNMATCHED.aircraft | {"D": (2, 2001), "E": (1, 2000), "F": (5, 2002)},
+)
 FLIGHTS = [
     (1, "X", "Y", "A", 5),
     (2, "X", "Z", "A", 7),
@@ -44,8 +63,10 @@ def _values(rows: list[tuple], columns: str) -> str:
     return f"query '''select * from (values {body}) t({columns})''';\n"
 
 
-def _model(declared: str) -> str:
-    airports = [(i, code, *named) for i, (code, named) in enumerate(AIRPORTS.items())]
+def _model(declared: str, members: Members) -> str:
+    airports = [
+        (i, code, *named) for i, (code, named) in enumerate(members.airports.items())
+    ]
     roles = "".join(
         DECLARED[declared].format(r=r)
         + "\n"
@@ -59,42 +80,49 @@ key tail string; property tail.year int;
 key id int; property id.w int;
 datasource models (model, mname, seats) grain (model)
 """
-        + _values([(m, *v) for m, v in MODELS.items()], "model, mname, seats")
+        + _values([(m, *v) for m, v in members.models.items()], "model, mname, seats")
         + "datasource aircraft (tail, model: ~model, year) grain (tail)\n"
-        + _values([(t, *v) for t, v in AIRCRAFT.items()], "tail, model, year")
+        + _values([(t, *v) for t, v in members.aircraft.items()], "tail, model, year")
         + "datasource flights (id, o_code: ~o_code, d_code: ~d_code, tail: ~tail, w)"
         + " grain (id)\n"
         + _values(FLIGHTS, "id, o_code, d_code, tail, w")
     )
 
 
-def _airport(role: str, code: str) -> Row:
-    name, city = AIRPORTS[code]
+def _airport(role: str, code: str, members: Members) -> Row:
+    name, city = members.airports[code]
     return {f"{role}_code": code, f"{role}_name": name, f"{role}_city": city}
 
 
-def _model_row(model: int) -> Row:
-    return {"model": model, "mname": MODELS[model][0], "seats": MODELS[model][1]}
+def _model_row(model: int, members: Members) -> Row:
+    mname, seats = members.models[model]
+    return {"model": model, "mname": mname, "seats": seats}
 
 
-def _aircraft(tail: str) -> Row:
-    model, year = AIRCRAFT[tail]
-    return {"tail": tail, "year": year, **_model_row(model)}
+def _aircraft(tail: str, members: Members) -> Row:
+    model, year = members.aircraft[tail]
+    return {"tail": tail, "year": year, **_model_row(model, members)}
 
 
-def _universe() -> list[Row]:
+def _universe(members: Members) -> list[Row]:
     """The facts, then each member no row before it names."""
     rows = [
-        {"id": i, "w": w, **_airport("o", o), **_airport("d", d), **_aircraft(t)}
+        {
+            "id": i,
+            "w": w,
+            **_airport("o", o, members),
+            **_airport("d", d, members),
+            **_aircraft(t, members),
+        }
         for i, o, d, t, w in FLIGHTS
     ]
-    members: list[tuple[str, list[Row]]] = [
-        ("o_code", [_airport("o", code) for code in AIRPORTS]),
-        ("d_code", [_airport("d", code) for code in AIRPORTS]),
-        ("tail", [_aircraft(tail) for tail in AIRCRAFT]),
-        ("model", [_model_row(model) for model in MODELS]),
+    dimensions: list[tuple[str, list[Row]]] = [
+        ("o_code", [_airport("o", code, members) for code in members.airports]),
+        ("d_code", [_airport("d", code, members) for code in members.airports]),
+        ("tail", [_aircraft(tail, members) for tail in members.aircraft]),
+        ("model", [_model_row(model, members) for model in members.models]),
     ]
-    for key, dimension in members:
+    for key, dimension in dimensions:
         named = {row.get(key) for row in rows}
         rows += [member for member in dimension if member[key] not in named]
     return rows
@@ -170,11 +198,13 @@ def _measure(measure: str, rows: list[Row]) -> object:
     return fold(list(held.values()))
 
 
-def _expected(dims: list[str], measures: list[str], where: str) -> list[tuple]:
+def _expected(
+    dims: list[str], measures: list[str], where: str, members: Members
+) -> list[tuple]:
     read = {*dims, *(MEASURES[m][0] for m in measures)}
     keeps = {**WHERES, **ACROSS}[where]
     groups: dict[tuple, list[Row]] = defaultdict(list)
-    for row in _universe():
+    for row in _universe(members):
         if keeps(row) and read & row.keys():
             groups[tuple(row.get(d) for d in dims)].append(row)
     return [
@@ -183,20 +213,24 @@ def _expected(dims: list[str], measures: list[str], where: str) -> list[tuple]:
     ]
 
 
-def star_executor(declared: str) -> Executor:
+def star_executor(declared: str, members: Members = ONE_UNMATCHED) -> Executor:
     executor = Dialects.DUCK_DB.default_executor()
     # DuckDB 2.0.1 reads a shared join's column off the wrong airport role (the
     # family of duckdb/duckdb#30706): these check the rows our SQL asks for
     executor.execute_raw_sql("set disabled_optimizers = 'common_subplan'")
-    executor.parse_text(_model(declared))
+    executor.parse_text(_model(declared, members))
     return executor
 
 
 def assert_matches_oracle(
-    executor: Executor, dims: list[str], measures: list[str], where: str
+    executor: Executor,
+    dims: list[str],
+    measures: list[str],
+    where: str,
+    members: Members = ONE_UNMATCHED,
 ) -> None:
     shown = [*dims, *(f"{m} as m{i}" for i, m in enumerate(measures))]
     query = f"{f'where {where} ' if where else ''}select {', '.join(shown)};"
     rows = [tuple(r) for r in fetch_rows(executor, query)]
-    expected = _expected(dims, measures, where)
+    expected = _expected(dims, measures, where, members)
     assert sorted(rows, key=str) == sorted(expected, key=str), query

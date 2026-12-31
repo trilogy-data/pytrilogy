@@ -13,7 +13,7 @@ from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.processing import plan_trace
 from trilogy.core.processing.condition_absence import args_holding_on_absent
 
-from .join_facts import JoinFacts, SideFacts
+from .join_facts import JoinFacts, SideFacts, whole_groups
 from .join_rows import _full_keys, _pads_for_different_members, _passed_all
 
 
@@ -362,7 +362,8 @@ def _extent_null_join(
     keys: set[str], facts: JoinFacts, left_facts: SideFacts, right_facts: SideFacts
 ) -> JoinType | None:
     """A value NULL on one side (a guest order's address, grouped) names a
-    real row; the other side's padding names nothing. Keep the row. An
+    real row; the other side's padding names nothing. Keep the row, and the
+    region's rows only the other side holds (a model no aircraft flies). An
     authored axis declines this like every other direction inference: the
     relation declares the pairing, so a NULL a side happens to carry on the
     declared key is not this rule's to read."""
@@ -375,6 +376,8 @@ def _extent_null_join(
     if not _guest_padding_only(keys, padded, facts) or _padding_unheld(
         keys, padded, other, facts
     ):
+        if _pads_alone(other, padded, keys):
+            return JoinType.FULL
         return _preserving(left_values)
     # the groups an atom over the joined rows kept pair only with the
     # rows it kept (83855; 131051 dropped padded ones)
@@ -422,7 +425,7 @@ def _pads_alone(side: SideFacts, other: SideFacts, keys: set[str]) -> bool:
     group shows once. A side past a filter may hold a row only the filter
     names, which is no row to keep."""
     if side.filters or (
-        keys <= other.nullables and not side.grain == other.grain == keys
+        keys <= other.nullables and not whole_groups(side, other, keys)
     ):
         return False
     every = frozenset.intersection(

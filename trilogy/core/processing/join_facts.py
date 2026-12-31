@@ -112,6 +112,15 @@ class SideFacts:
 _NO_FACTS = SideFacts()
 
 
+def whole_groups(left: SideFacts, right: SideFacts, keys: set[str]) -> bool:
+    """Both sides group to one grain and the join is on all of it: at most one
+    row a side for each value of `keys`, a NULL among them. A key past the grain
+    is one it determines (`model` of a `tail`), which each side groups by too."""
+    return left.grain == right.grain and all(
+        side.grain <= keys <= side.grain | side.determined for side in (left, right)
+    )
+
+
 @dataclass(frozen=True)
 class JoinFacts:
     """What a merge knows about every side, for typing any pair of them.

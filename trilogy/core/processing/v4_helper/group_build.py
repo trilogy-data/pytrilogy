@@ -636,11 +636,16 @@ def _generated_group_node(
         )
         if node is not None and derivation == Derivation.AGGREGATE:
             node.distinct_counts = frozenset(a.aggregate_distinct_addrs)
+            node_keys = {c.address for c in outputs}
+            # one grouped by the key as well reads one row a group again
+            folded = {m for m, on in a.folded_on.items() if not on <= node_keys}
+            if folded:
+                node.force_group = True
             if at_grain:
                 node.at_grain_aggregates = frozenset(
                     c.address
                     for c in outputs
-                    if c.address in inputs.primary_addrs and c.is_aggregate
+                    if c.address in inputs.primary_addrs - folded and c.is_aggregate
                 )
         if node is not None and element_filters:
             node = _join_element_filters(node, element_filters, environment)

@@ -188,6 +188,7 @@ class GroupNode(StrategyNode):
         comp_grain = grains.upstream
         if (
             not grains.required
+            and not self.repeats_at_grain
             and grouping_sets is None
             and not self._totals_stored(target_grain)
             and (

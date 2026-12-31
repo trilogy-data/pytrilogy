@@ -302,6 +302,7 @@ class Demand:
     rollup_padded: frozenset[str]
     scoped_axis_mates: dict[str, frozenset[str]] = field(default_factory=dict)
     relation_edge_members: frozenset[str] = frozenset()
+    keyspace: Keyspace = field(default_factory=Keyspace)
 
     # Read off the concept graph, the select and the environment, which no
     # step after the concept graph is built changes: each is stated once,

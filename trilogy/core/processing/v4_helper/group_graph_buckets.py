@@ -40,6 +40,7 @@ from .models import (
 )
 from .region_domain_feeds import feed_region_domains_to_present_scalars
 from .region_domain_streams import split_carried_only_row_streams
+from .region_groups import group_by_shown_values
 from .region_rows import host_region_rows
 from .root_partition import RootPartition, partition_root_demand, trace_buckets
 
@@ -377,6 +378,13 @@ def _assigned_buckets(
     )
     split_carried_only_row_streams(
         buckets, primary_group, partition.domains, stmt.keyspace, stmt.environment
+    )
+    group_by_shown_values(
+        buckets,
+        stmt.concept_attrs,
+        frozenset(c.address for c in stmt.mandatory_list),
+        stmt.keyspace,
+        stmt.environment,
     )
     trace_buckets("carried-only row streams split", buckets, primary_group)
     return primary_group, buckets, partition

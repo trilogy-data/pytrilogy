@@ -173,6 +173,10 @@ class FinalAssemblyContract:
     # sides recombine through them (`join_plan_identity.authored_axes`)
     authored_axes: frozenset[str] = frozenset()
     deduplicate_to_grain: bool = True
+    # the keys an extension region's rows are told apart by and the outputs do
+    # not tell (`region_groups.unshown_region_keys`): joined on one, the
+    # outputs repeat whatever `required_grain` implies
+    unshown_region_keys: frozenset[str] = frozenset()
 
 
 class _HeldKeys:
@@ -249,6 +253,8 @@ class GroupAttrs(_HeldKeys, Labelled):
     # (count-of-a-key over a finer row stream): render COUNT(DISTINCT ...)
     # instead of dedup-then-COUNT.
     aggregate_distinct_addrs: frozenset[str] = frozenset()
+    # See `GroupBucket.folded_on`.
+    folded_on: dict[str, frozenset[str]] = field(default_factory=dict)
     # See `GroupBucket.aggregate_first_row_grains`.
     aggregate_first_row_grains: dict[str, frozenset[str]] = field(default_factory=dict)
     # Atoms (BoolExpr) applied AT this group. A clause like
@@ -337,6 +343,7 @@ class GroupAttrs(_HeldKeys, Labelled):
             member_depths=dict(bucket.member_depths),
             aggregate_input_grain=bucket.aggregate_input_grain,
             aggregate_distinct_addrs=frozenset(bucket.aggregate_distinct_addrs),
+            folded_on=dict(bucket.folded_on),
             aggregate_first_row_grains=dict(bucket.aggregate_first_row_grains),
             grouping_mode=bucket.grouping_mode,
             extent_spans=bucket.extent_spans,
@@ -571,6 +578,10 @@ class GroupBucket(_HeldKeys, Labelled):
     # Member addresses to render COUNT(DISTINCT ...), merged in from a
     # coarser-input-grain sibling whose dedup folds into the aggregate.
     aggregate_distinct_addrs: set[str] = field(default_factory=set)
+    # Members reading many rows in a group of an extension region's, though the
+    # group is one row wherever its keys are present, each to the keys that
+    # would tell those rows apart (`region_groups`).
+    folded_on: dict[str, frozenset[str]] = field(default_factory=dict)
     # Members of a ROLLUP/CUBE/GROUPING SETS pass whose input stream repeats
     # their rows (two facts joined below the one pass), mapped to the grain
     # whose first row each reads.
