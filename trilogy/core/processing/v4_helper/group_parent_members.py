@@ -27,11 +27,9 @@ from trilogy.utility import assume_unique
 from .grain_contract import _filtered_rows
 from .models import GroupAttrs
 from .network_nulls import null_sensitive
-from .planned_key_widening import _widen_scan_chain
+from .planned_key_widening import _widen_scan_chain, computes_for_every_member
 from .projection import (
     parent_output_addresses,
-    renderable_addresses,
-    renders_at,
     shows_value,
     widen_projection,
 )
@@ -139,38 +137,47 @@ def _keeps_rows(
     return isinstance(node, (MergeNode, SelectNode)) and not node.force_group
 
 
-def _computed_on_members(
+def _member_source(
     node: StrategyNode,
     value: BuildConcept,
     keys: set[str],
     environment: BuildEnvironment,
-) -> StrategyNode | None:
-    """`node` reading `value` off the highest rows below it that all name
-    `keys`, or None if no source of its rows does."""
+) -> tuple[int, ...] | None:
+    """The path of parents from `node` to the source its rows read the members
+    of `keys` off, where that computes `value` for every one of them."""
     if not _keeps_rows(node, value, environment):
         return None
     for i, arm in enumerate(node.parents):
-        if not keys <= {o.address for o in arm.output_concepts}:
-            continue
-        if keys & _null_keys(arm).keys():
-            computed = _computed_on_members(arm, value, keys, environment)
-        else:
-            computed = _widened(arm, value)
-        if computed is None:
-            continue
-        parents = [
-            computed if j == i else _without(other, value)
-            for j, other in enumerate(node.parents)
-        ]
-        read = node.copy()
-        if isinstance(read, MergeNode):
-            read.replace_parents(parents)
-        else:
-            read.parents = parents
-        if not widen_projection(read, [value], input_candidates=[value]):
-            read.rebuild_cache()
-        return read
+        if computes_for_every_member(arm, value, keys):
+            return (i,)
+        below = _member_source(arm, value, keys, environment)
+        if below is not None:
+            return (i, *below)
     return None
+
+
+def _read_from(
+    node: StrategyNode, path: tuple[int, ...], value: BuildConcept
+) -> StrategyNode:
+    """`node` reading `value` off the source `path` leads to."""
+    if not path:
+        source = node.copy()
+        widened = _widen_scan_chain(source, value)
+        assert widened, f"{source} does not compute {value.address}"
+        return source
+    step, *rest = path
+    parents = [
+        _read_from(arm, tuple(rest), value) if i == step else _without(arm, value)
+        for i, arm in enumerate(node.parents)
+    ]
+    read = node.copy()
+    if isinstance(read, MergeNode):
+        read.replace_parents(parents)
+    else:
+        read.parents = parents
+    if not widen_projection(read, [value], input_candidates=[value]):
+        read.rebuild_cache()
+    return read
 
 
 def _without(node: StrategyNode, value: BuildConcept) -> StrategyNode:
@@ -180,15 +187,6 @@ def _without(node: StrategyNode, value: BuildConcept) -> StrategyNode:
     node = node.copy()
     node.set_output_concepts(assume_unique(kept))
     return node
-
-
-def _widened(node: StrategyNode, value: BuildConcept) -> StrategyNode | None:
-    widened = node.copy()
-    if renders_at(widened, value, renderable_addresses(widened)) and _widen_scan_chain(
-        widened, value
-    ):
-        return widened
-    return None
 
 
 def _member_rows(
@@ -208,12 +206,13 @@ def _member_rows(
 
 def _joined_to_members(
     parent: StrategyNode,
+    named: StrategyNode,
     value: BuildConcept,
     keys: list[BuildConcept],
     environment: BuildEnvironment,
 ) -> StrategyNode:
-    """`parent`'s rows, each joined to the `value` of the member it names."""
-    named = _member_rows(parent, keys, environment)
+    """`parent`'s rows, each joined to the `value` of the member it names, read
+    off its `named` rows."""
     _widen_scan_chain(named, value)
     members = GroupNode(
         input_concepts=[*keys, value],
@@ -235,16 +234,16 @@ def _joined_to_members(
     )
 
 
-def _reads_members_alone(
+def _reads_absent_rows(
     a: GroupAttrs,
     outputs: list[BuildConcept],
     primary_addrs: set[str],
     keys: list[BuildConcept],
     environment: BuildEnvironment,
 ) -> bool:
-    """Totals of `keys`' values and nothing else: a row naming no member of them
-    adds nothing to any."""
-    return set(a.grain_components) <= {ALL_ROWS_ADDRESS} and all(
+    """The group needs the rows naming no member of `keys` too: it shows their
+    NULL group, or counts something else on them."""
+    return not set(a.grain_components) <= {ALL_ROWS_ADDRESS} or not all(
         _is_of(_content(read), key.address, environment)
         for c in outputs
         if c.address in primary_addrs
@@ -260,22 +259,25 @@ def _on_member_rows(
     parents: list[StrategyNode],
     environment: BuildEnvironment,
 ) -> list[StrategyNode]:
-    """An aggregate's parent with each value it reads computed on rows that name
-    a member: on the source holding them where the plan joins one, else on the
-    parent's own rows that do."""
+    """An aggregate's parent with each value it reads computed where its key is
+    not NULL. A source the plan joins that holds every member is those rows
+    already; else they are the parent's own, under that test, and join back to
+    the rest only where the group reads the rest."""
     if a.derivation != Derivation.AGGREGATE or len(parents) != 1:
         return parents
     parent = parents[0]
     for value, keys in _member_values(
         a, outputs, primary_addrs, parent, environment
     ).values():
-        addresses = {k.address for k in keys}
-        if computed := _computed_on_members(parent, value, addresses, environment):
-            parent = computed
-        elif _reads_members_alone(a, outputs, primary_addrs, keys, environment):
-            parent = _member_rows(parent, keys, environment)
+        source = _member_source(parent, value, {k.address for k in keys}, environment)
+        if source is not None:
+            parent = _read_from(parent, source, value)
+            continue
+        named = _member_rows(parent, keys, environment)
+        if _reads_absent_rows(a, outputs, primary_addrs, keys, environment):
+            parent = _joined_to_members(parent, named, value, keys, environment)
         else:
-            parent = _joined_to_members(parent, value, keys, environment)
+            parent = named
     return [parent]
 
 

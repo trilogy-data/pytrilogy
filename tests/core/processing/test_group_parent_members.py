@@ -126,3 +126,19 @@ def test_a_value_of_the_line_repeats_no_row(
     query = f"where qty = 5 select supplier_id, sum({value}) as m, sum(qty) as q;"
     sql, rows = _run(model, query)
     assert rows == expected, sql
+
+
+@pytest.mark.parametrize(
+    "select,expected",
+    [
+        ("sum(v) as m", [(12,)]),
+        ("supplier_id, sum(v) as m", [(7, 10), (8, 1), (9, 1), (None, None)]),
+    ],
+)
+def test_a_member_its_table_lacks_takes_the_default(
+    monkeypatch: pytest.MonkeyPatch, select: str, expected: list[tuple]
+) -> None:
+    lines = MODELS["partial"].replace("(6, null, 5)", "(6, null, 5), (7, 9, 5)")
+    monkeypatch.setitem(MODELS, "lacking", lines)
+    sql, rows = _run("lacking", f"where qty = 5 select {select};")
+    assert rows == expected, sql

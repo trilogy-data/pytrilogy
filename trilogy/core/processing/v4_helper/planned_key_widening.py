@@ -179,6 +179,23 @@ def _pads_null_sensitive(node: StrategyNode, concept: BuildConcept) -> bool:
     )
 
 
+def computes_for_every_member(
+    node: StrategyNode, value: BuildConcept, keys: set[str]
+) -> bool:
+    """`node`'s rows are the members of `keys`, each of them, and hold what
+    `value` reads: no NULL key, and no binding that may lack a member."""
+    resolved = node.copy().resolve()
+    return (
+        isinstance(node, _WIDENABLE_PROJECTIONS)
+        and keys <= {o.address for o in node.output_concepts}
+        and not keys & {c.address for c in resolved.nullable_concepts}
+        and not keys & {c.address for c in resolved.partial_concepts}
+        and not _pads_null_sensitive(node, value)
+        and not _reads_pending_partial(node, value)
+        and renders_at(node, value, renderable_addresses(node))
+    )
+
+
 def _widen_inputs_below(
     node: StrategyNode, concept: BuildConcept, available: set[str], depth: int
 ) -> bool:
