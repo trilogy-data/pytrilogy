@@ -12,7 +12,7 @@ from .constants import AGGREGATING_DERIVATIONS
 from .grain_contract import _filtered_rows, _input_contract_carry_demands
 from .group_demand import _group_needed, _group_outputs_and_atoms
 from .group_parent_dedup import _dedup_aggregate_input
-from .group_parent_members import _aggregates_over_members
+from .group_parent_members import _on_member_rows
 from .group_parent_reads import _parent_nodes_for
 from .group_parent_shapes import (
     _finish_read_partials,
@@ -112,6 +112,7 @@ def _shaped_parents(
         parents = [
             _finish_read_partials(parents[0], outputs, primary_addrs, environment)
         ]
+    parents = _on_member_rows(a, outputs, primary_addrs, parents, environment)
     if derivation == Derivation.AGGREGATE and parents:
         parents = _project_basic_aggregate_inputs(
             outputs,
@@ -126,7 +127,6 @@ def _shaped_parents(
                 )
             ),
         )
-    outputs = _aggregates_over_members(a, outputs, primary_addrs, parents, environment)
     parents, at_grain = _dedup_aggregate_input(
         a, outputs, primary_addrs, parents, environment
     )

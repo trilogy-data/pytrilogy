@@ -264,6 +264,20 @@ class BuildEnvironment:
         default_factory=dict, repr=False, compare=False
     )
 
+    @cached_property
+    def unnamed_keys(self) -> frozenset[str]:
+        """Keys some table binds `?`: rows of it name no member. One declared
+        nullable has NULL among its members."""
+        return frozenset(
+            column.concept.address
+            for datasource in self.datasources.values()
+            if isinstance(datasource, BuildDatasource)
+            for column in datasource.columns
+            if column.optional
+            and column.concept.purpose == Purpose.KEY
+            and not column.concept.is_nullable
+        )
+
     def pass_of(self, concept: BuildConcept) -> BuildGroupingSets | None:
         """The select's grouping pass when `concept` is one of its aggregates."""
         if self.grouping is not None and self.grouping.computes(concept):

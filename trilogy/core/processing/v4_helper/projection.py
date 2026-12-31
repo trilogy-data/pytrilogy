@@ -16,14 +16,22 @@ from trilogy.core.models.build.environment import (
 from trilogy.core.models.build.functional_dependency import (
     build_fd_determines,
 )
-from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.functions import (
+    BuildFilterItem,
+    BuildFunction,
+    is_grain_pinned,
+)
 from trilogy.core.models.build.lineage import BuildRowsetItem
 from trilogy.core.models.build.rowsets import handle_content
+from trilogy.core.processing.node_generators.presence_probe import (
+    is_presence_probe,
+)
 from trilogy.core.processing.nodes import SelectNode, StrategyNode, UnionNode
 from trilogy.core.processing.nodes.select_node_v2 import RowsetNode
 from trilogy.utility import append_new
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS, ROW_STREAM_DERIVATIONS
+from .network_nulls import null_sensitive
 
 
 def parent_output_addresses(node: StrategyNode) -> set[str]:
@@ -294,6 +302,29 @@ def satisfiable_from(
                 keep_addrs.add(concept.address)
                 changed = True
     return [concept for concept in outputs if concept.address in keep_addrs]
+
+
+def defaults_a_member(concept: BuildConcept, environment: BuildEnvironment) -> bool:
+    """A row value that takes a default where a row names no member of what it
+    is a value of (`coalesce(weight, 1)`, of a `?supplier_id`). The aggregate
+    reading one computes it, inline or named, off rows that do
+    (`group_parent_members`): no group of its own stands between them."""
+    return (
+        inline_scalar(concept)
+        and bool(environment.unnamed_keys & set(concept.keys or ()))
+        and null_sensitive(concept)
+        and not is_presence_probe(concept.address)
+        and not is_grain_pinned(concept)
+    )
+
+
+def shows_value(expr: object, value: BuildConcept) -> bool:
+    """`expr` reads `value`, by name or written out."""
+    if isinstance(expr, BuildConcept):
+        return expr.address == value.address or shows_value(expr.lineage, value)
+    return isinstance(expr, BuildFunction) and (
+        expr == value.lineage or any(shows_value(arg, value) for arg in expr.arguments)
+    )
 
 
 def widen_projection(

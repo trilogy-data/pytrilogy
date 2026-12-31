@@ -65,6 +65,7 @@ from .models import ConceptAttrs
 from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
+    defaults_a_member,
     lineage_existence_only,
 )
 from .union_arms import (
@@ -587,7 +588,11 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
     if use_hub:
         _add_alternatives(concept, alternatives, nid, walk, label)
         return
-    upstreams = _lineage_upstreams(concept, grains, walk.environment)
+    upstreams = [
+        read
+        for upstream in _lineage_upstreams(concept, grains, walk.environment)
+        for read in _row_inputs(concept, upstream, walk)
+    ]
     upstream_labels = _upstream_labels(concept, upstreams, label, walk.environment)
     for upstream, upstream_walk_label in zip(upstreams, upstream_labels):
         upstream = _upstream_origin(upstream, walk)
@@ -599,6 +604,24 @@ def _add_concept(concept: BuildConcept, walk: _Walk, label: str = "") -> None:
             nid,
             EdgeKind.LINEAGE,
         )
+
+
+def _row_inputs(
+    concept: BuildConcept, upstream: BuildConcept, walk: _Walk
+) -> Sequence[BuildConcept]:
+    """What the plan reads for `upstream`: itself, or for an argument the
+    aggregate `concept` computes (`defaults_a_member`) what that reads. One the select
+    shows, by any name, is computed for it."""
+    if (
+        not isinstance(concept.lineage, BuildAggregateWrapper)
+        or upstream not in concept.lineage.function.arguments
+        or not defaults_a_member(upstream, walk.environment)
+        or upstream
+        in through_renames(_known_concepts(walk.row_dimensions, walk.environment))
+    ):
+        return [upstream]
+    assert upstream.lineage is not None
+    return upstream.lineage.concept_arguments
 
 
 def _add_alternatives(

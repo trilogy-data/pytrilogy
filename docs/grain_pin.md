@@ -36,8 +36,11 @@ select order_id, status;             -- unchanged: the expression's own grain
   select with no other key has no row lacking the inputs
   (`formal/Trilogy/Population.lean`, `Pred.pinned`).
   Nor does an aggregate give one to a row naming none: over lines of which some
-  name no supplier, `sum(coalesce(weight, 1))`, in total or per supplier, reads
-  the suppliers alone (`group_parent_members`).
+  name no supplier, `sum(coalesce(weight, 1))`, in total or per supplier,
+  defaults the suppliers alone. The plan computes the value on the suppliers'
+  rows, below the join that pads it (`group_parent_members`); the expression is
+  left as written. A group of another key (`by qty`), and a row that shows the
+  value itself, read the default.
 - **Nothing to absorb, no pin.** A null test of a column the WHERE already
   proves present says the same on every row kept, so it is left where it is
   (`grain_pin.present_under`).

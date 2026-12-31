@@ -12,7 +12,7 @@ from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFunc
 from trilogy.core.models.keyspace import Keyspace, Region
 
 from .extent_ownership import null_on_padding
-from .projection import decided_at_output_grain, iter_row_lineage
+from .projection import decided_at_output_grain, defaults_a_member, iter_row_lineage
 
 
 def inline_arguments_taking_a_value(
@@ -24,14 +24,15 @@ def inline_arguments_taking_a_value(
     """The arguments of the aggregate `concept` written inline (`sum(coalesce(
     amount, 0))`) that take a value on a padded row of `region`: they read
     something absent there and are not NULL for it. No concept node stands for
-    one, so nothing computes it on the solid rows before they are padded."""
+    one (nor for a named one its aggregate computes, `defaults_a_member`), so
+    nothing computes it on the solid rows before they are padded."""
     if concept is None or not isinstance(concept.lineage, BuildAggregateWrapper):
         return []
     return [
         arg
         for arg in concept.lineage.function.arguments
         if isinstance(arg, BuildConceptArgs)
-        and not isinstance(arg, BuildConcept)
+        and (not isinstance(arg, BuildConcept) or defaults_a_member(arg, environment))
         and not null_on_padding(arg, region, keyspace, environment)
         and any(
             not keyspace.defined_on(read.address, region)
@@ -40,10 +41,10 @@ def inline_arguments_taking_a_value(
     ]
 
 
-def nameable(argument: BuildConceptArgs) -> TypeGuard[BuildFunction]:
+def nameable(argument: BuildConceptArgs) -> TypeGuard[BuildFunction | BuildConcept]:
     """An inline argument the strategy builder can stand a concept in for and
     project on the solid rows (`_name_inline_arguments`)."""
-    return isinstance(argument, BuildFunction)
+    return isinstance(argument, (BuildFunction, BuildConcept))
 
 
 def arguments_within(
