@@ -1560,6 +1560,238 @@ class TestDeployTokenCommands:
         assert payload["source_key"] == "github.com/acme/models#etl"
 
 
+class TestGithubIdentity:
+    """Deploying as a GitHub workflow: the identity token GitHub signs,
+    exchanged for a deploy token, with nothing stored in the repository."""
+
+    @pytest.fixture
+    def actions(self, cloud_api, monkeypatch):
+        """A job with `id-token: write`, its token endpoint on the fake API."""
+        monkeypatch.setenv(
+            cloud_mod.ENV_ACTIONS_TOKEN_URL, f"{cloud_api.url}/actions/token?v=2"
+        )
+        monkeypatch.setenv(cloud_mod.ENV_ACTIONS_TOKEN_KEY, "runner-key")
+        cloud_api.routes[("GET", "/actions/token")] = {"value": "signed.by.github"}
+        return cloud_api
+
+    @staticmethod
+    def _paths(api) -> list[str]:
+        return [c.path for c in api.calls]
+
+    def test_a_workflow_with_no_token_exchanges_its_identity(self, actions, run_cloud):
+        result = run_cloud("--org", actions.org, "jobs", "list")
+        assert result.exit_code == 0, result.output
+        asked, exchanged, listed = actions.calls
+        assert asked.path == "/actions/token"
+        assert asked.query == {"v": ["2"], "audience": [actions.url]}
+        assert asked.headers["authorization"] == "Bearer runner-key"
+        assert exchanged.body == {"org": actions.org, "token": "signed.by.github"}
+        assert "authorization" not in exchanged.headers
+        assert listed.headers["authorization"] == "Bearer tri_exchanged"
+
+    @pytest.mark.parametrize("source", ["flag", "env", "stored"])
+    def test_any_other_credential_wins(self, actions, run_cloud, monkeypatch, source):
+        args = []
+        if source == "flag":
+            args = ["--token", "tri_other"]
+        elif source == "env":
+            monkeypatch.setenv(cloud_mod.ENV_TOKEN, "tri_other")
+        else:
+            cloud_mod.store_token(actions.url, "tri_other", None)
+        run_cloud(*args, "--org", actions.org, "jobs", "list")
+        assert "/auth/github/exchange" not in self._paths(actions)
+        assert actions.calls[-1].headers["authorization"] == "Bearer tri_other"
+
+    def test_an_empty_secret_does_not_block_it(self, actions, run_cloud, monkeypatch):
+        """`${{ secrets.X }}` renders empty once the secret is deleted."""
+        monkeypatch.setenv(cloud_mod.ENV_TOKEN, "")
+        assert run_cloud("--org", actions.org, "jobs", "list").exit_code == 0
+        assert "/auth/github/exchange" in self._paths(actions)
+
+    def test_the_org_has_to_be_named(self, actions, run_cloud):
+        result = run_cloud("jobs", "list")
+        assert result.exit_code != 0
+        assert "--org" in result.output
+        assert actions.calls == []
+
+    def test_a_refusal_says_what_the_platform_said(self, actions, run_cloud):
+        actions.fail(
+            "POST",
+            "/auth/github/exchange",
+            403,
+            "org does not trust this workflow: ref refs/heads/x",
+        )
+        result = run_cloud("--org", actions.org, "jobs", "list")
+        assert result.exit_code != 0
+        assert "refs/heads/x" in result.output
+        assert "cloud login" not in result.output
+
+    def test_a_gateway_error_is_retried(self, actions, run_cloud):
+        good = actions.routes[("POST", "/auth/github/exchange")]
+        actions.set_steps(
+            "POST", "/auth/github/exchange", [actions.failure(502, "bad"), good]
+        )
+        assert run_cloud("--org", actions.org, "jobs", "list").exit_code == 0
+
+    def test_no_identity_token_is_reported_as_githubs_doing(self, actions, run_cloud):
+        actions.routes[("GET", "/actions/token")] = {}
+        empty = run_cloud("--org", actions.org, "jobs", "list")
+        assert "carried no token" in empty.output
+        actions.fail("GET", "/actions/token", 403, "nope")
+        refused = run_cloud("--org", actions.org, "jobs", "list")
+        assert "HTTP 403" in refused.output
+        assert "/auth/github/exchange" not in self._paths(actions)
+
+    def test_one_command_exchanges_once(self, actions):
+        context = click.Context(cloud_mod.cloud, obj={"CLOUD_ORG": actions.org})
+        assert cloud_mod._client(context).token == "tri_exchanged"
+        assert cloud_mod._client(context).token == "tri_exchanged"
+        assert self._paths(actions).count("/auth/github/exchange") == 1
+
+    def test_without_the_permission_it_is_not_logged_in(self, cloud_api, run_cloud):
+        result = run_cloud("--org", cloud_api.org, "jobs", "list")
+        assert result.exit_code != 0
+        assert "Not logged in" in result.output
+
+
+class TestGithubTrust:
+    """`cloud github`: which repositories' workflows the org lets deploy."""
+
+    SYNC: ClassVar[list[str]] = TestDeployTokenCommands.SYNC
+
+    @pytest.fixture
+    def checkout(self, logged_in, monkeypatch):
+        TestBootstrap._git(monkeypatch)
+        monkeypatch.setattr(cloud_mod, "GITHUB_API_URL", logged_in.url)
+        monkeypatch.delenv("GH_TOKEN", raising=False)
+        monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+        logged_in.routes[("GET", "/repos/acme/models")] = {
+            "id": 42,
+            "full_name": "Acme/models",
+        }
+        return logged_in
+
+    @staticmethod
+    def _body(api) -> dict:
+        return api.body_for("POST", f"/orgs/{api.org}/github-trusts")
+
+    def _trusted(self, api) -> bool:
+        return any(c.path.endswith("/github-trusts") for c in api.calls)
+
+    def test_it_pins_the_checkout_to_its_default_branch(self, checkout, run_cloud):
+        result = run_cloud("github", "trust", "--environment", "prod", "--prune")
+        assert result.exit_code == 0, result.output
+        body = self._body(checkout)
+        assert sorted(body.pop("capabilities")) == sorted([*self.SYNC, "jobs:delete"])
+        assert body == {
+            "repository": "acme/models",
+            "repository_id": "42",
+            "source_key": "github.com/acme/models#etl",
+            "environment": "prod",
+            "branch": "main",
+        }
+
+    def test_our_token_is_not_sent_to_github(self, checkout, run_cloud):
+        run_cloud("github", "trust")
+        lookup = next(c for c in checkout.calls if c.path == "/repos/acme/models")
+        assert "authorization" not in lookup.headers
+
+    def test_any_branch_needs_an_environment(self, checkout, run_cloud):
+        assert run_cloud("github", "trust", "--any-branch").exit_code != 0
+        assert not self._trusted(checkout)
+        run_cloud("github", "trust", "--any-branch", "--environment", "prod")
+        assert "branch" not in self._body(checkout)
+
+    def test_a_private_repository_can_name_its_id(self, checkout, run_cloud):
+        checkout.fail("GET", "/repos/acme/models", 404, "Not Found")
+        refused = run_cloud("github", "trust")
+        assert refused.exit_code != 0
+        assert "--repository-id" in refused.output
+        assert not self._trusted(checkout)
+        assert run_cloud("github", "trust", "--repository-id", "7").exit_code == 0
+        assert self._body(checkout)["repository_id"] == "7"
+
+    def test_a_renamed_repository_is_refused(self, checkout, run_cloud):
+        checkout.routes[("GET", "/repos/acme/models")] = {
+            "id": 42,
+            "full_name": "acme/renamed",
+        }
+        result = run_cloud("github", "trust")
+        assert result.exit_code != 0
+        assert "acme/renamed" in result.output
+        assert not self._trusted(checkout)
+
+    def test_only_a_github_checkout_can_be_trusted(
+        self, checkout, run_cloud, monkeypatch
+    ):
+        monkeypatch.setattr(
+            cloud_mod,
+            "resolve_origin",
+            lambda d: SourceOrigin(kind="git", location="gitlab.com/acme/models"),
+        )
+        result = run_cloud("github", "trust")
+        assert result.exit_code != 0
+        assert not self._trusted(checkout)
+
+    def test_github_being_down_is_not_a_missing_repository(self, checkout, run_cloud):
+        checkout.fail("GET", "/repos/acme/models", 500, "unicorn")
+        result = run_cloud("github", "trust")
+        assert "500" in result.output
+        assert "--repository-id" not in result.output
+
+    def test_workspaces_beyond_the_tree_are_bound_by_id(self, checkout, run_cloud):
+        known = checkout.routes[("GET", f"/orgs/{checkout.org}/workspaces")]
+        result = run_cloud("github", "trust", "--bind-workspace", known[0]["name"])
+        assert result.exit_code == 0, result.output
+        assert self._body(checkout)["bind_workspace_ids"] == [known[0]["id"]]
+
+    def test_json_mode_emits_the_trust(self, checkout, run_cloud, json_mode):
+        payload = json.loads(run_cloud("github", "trust").output)
+        assert payload["event"] == "github_trust_created"
+        assert payload["repository"] == "acme/models"
+
+    def test_list_and_untrust(self, checkout, run_cloud):
+        assert "acme/models" in run_cloud("github", "list").output
+        assert run_cloud("github", "untrust", "trust-1").exit_code == 0
+        assert checkout.calls[-1].path == f"/orgs/{checkout.org}/github-trusts/trust-1"
+
+    def test_bootstrap_trusts_instead_of_minting(
+        self, checkout, run_cloud, monkeypatch, tmp_path
+    ):
+        TestBootstrap._stub_sync(monkeypatch)
+        result = run_cloud(
+            "bootstrap",
+            str(TestBootstrap._repo(tmp_path)),
+            "--github-trust",
+            "--github-environment",
+            "prod",
+            "--write-workflow",
+        )
+        assert result.exit_code == 0, result.output
+        assert self._body(checkout)["environment"] == "prod"
+        assert not any(c.path.endswith("/tokens") for c in checkout.calls)
+        written = Path(cloud_mod.DEFAULT_WORKFLOW_PATH).read_text(encoding="utf-8")
+        assert "secrets." not in written
+        assert "permissions:\n  contents: read\n  id-token: write\n" in written
+        assert "    environment: prod\n    steps:\n" in written
+        assert "        run: trilogy cloud --org " in written
+
+    def test_bootstrap_refuses_token_options_with_a_trust(self, checkout, run_cloud):
+        for extra in (["--name", "ci"], ["--no-expiry"], ["--expires-in-days", "3"]):
+            assert run_cloud("bootstrap", "--github-trust", *extra).exit_code != 0
+        assert run_cloud("bootstrap", "--github-environment", "p").exit_code != 0
+        assert not self._trusted(checkout)
+
+    def test_a_dry_bootstrap_trusts_nothing(
+        self, checkout, run_cloud, monkeypatch, tmp_path
+    ):
+        TestBootstrap._stub_sync(monkeypatch)
+        root = str(TestBootstrap._repo(tmp_path))
+        result = run_cloud("bootstrap", root, "--github-trust", "--dry-run")
+        assert "Would trust acme/models" in result.output
+        assert not self._trusted(checkout)
+
+
 class TestBootstrap:
     """`cloud bootstrap`: the one-command first-time setup — sync to
     production as yourself, mint the source-pinned deploy token, print the CI

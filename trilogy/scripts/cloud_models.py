@@ -106,6 +106,34 @@ class IssuedDeployToken(BaseModel):
 # ============================================================================
 
 
+class ExchangedToken(BaseModel):
+    """``auth/github.rs::ExchangeResponse`` — the short-lived deploy token a
+    GitHub workflow gets for proving which repository it runs for."""
+
+    token: str
+    org: str
+    trust_id: str
+    expires_at: datetime
+
+
+class GithubTrust(BaseModel):
+    """``routes/github_trusts.rs::TrustView`` — a repository whose workflows may
+    deploy to the org. A workflow has to match ``environment`` and ``branch``
+    wherever they are set, and its tokens act as ``created_by``."""
+
+    id: str
+    repository: str
+    repository_id: str
+    environment: str | None = None
+    branch: str | None = None
+    capabilities: list[str] = []
+    source_key: str | None = None
+    bind_workspace_ids: list[str] | None = None
+    created_by: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+
+
 class SourceFingerprint(BaseModel):
     """What a pushed bundle was, and where it came from.
 
