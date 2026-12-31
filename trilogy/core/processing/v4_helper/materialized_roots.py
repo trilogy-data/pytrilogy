@@ -64,8 +64,16 @@ def _column_reproduces(
         return False
     if not where or not derivations & {Derivation.AGGREGATE, Derivation.WINDOW}:
         return True
+    # The column is the only source of this value. A test of the value itself
+    # filters the stored rows after the aggregate or window was computed.
+    tests_column = not where.existence_arguments and {
+        arg.address for arg in where.row_arguments
+    } == {concept.address}
     return any(
-        _conditions_cannot_move(concept, derivations, ds, where, environment)
+        (
+            tests_column
+            or _conditions_cannot_move(concept, derivations, ds, where, environment)
+        )
         and _datasource_materializes(concept, ds, where, environment)
         for ds in datasources
     )

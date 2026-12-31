@@ -117,6 +117,29 @@ def test_in_a_where(value: str, where: str, shown: str) -> None:
     )
 
 
+@pytest.mark.parametrize("shown", ["kind", "kind, {value}"])
+@pytest.mark.parametrize(
+    "value, where",
+    [("size", "size = 'big'"), ("size", "size = 'small'"), ("rk", "rk = 2")],
+)
+def test_where_on_a_stored_scalar_or_rank(value: str, where: str, shown: str) -> None:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.execute_raw_sql(
+        "CREATE TABLE kinds AS SELECT * FROM (VALUES ('a', 'big', 1), ('b', 'big', 2))"
+        " t(kind, size, rk)"
+    )
+    executor.parse_text(VALUES + """
+auto rk <- rank(kind) over (order by measured desc);
+root datasource kinds (kind, size, rk) grain (kind) address kinds;
+""")
+    shown = shown.format(value=value)
+    expected = executor.execute_raw_sql(
+        f"select {shown} from kinds where {where}"
+    ).fetchall()
+    rows = executor.execute_text(f"where {where} select {shown};")[-1].fetchall()
+    assert sorted(map(tuple, rows)) == sorted(map(tuple, expected))
+
+
 @pytest.mark.parametrize("where", ["", "where level = 'kind' "])
 def test_a_case_over_counts_at_three_grains(where: str) -> None:
     shown = "kind, area, level, through"
