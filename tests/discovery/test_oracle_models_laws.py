@@ -366,14 +366,9 @@ def shape13(seed: int) -> tuple[str, list[tuple]]:
 
 
 SEEDS = 300
-# a value the model names counts once per joined row, not once per record
-REPEATED = [
-    3, 76, 91, 116, 117, 119, 125, 146, 155, 165, 179, 206, 225, 239, 248, 253,
-    262, 263, 271, 281, 296, 297,
-]  # fmt: skip
 # a group or a value of the rows one side has no record on is wrong
 UNMATCHED = [32, 135, 168, 191, 195, 223]
-OPEN = dict.fromkeys(REPEATED, "repeated") | dict.fromkeys(UNMATCHED, "unmatched")
+OPEN = dict.fromkeys(UNMATCHED, "unmatched")
 
 
 def cases():
