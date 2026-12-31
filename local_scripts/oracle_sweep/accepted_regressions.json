@@ -110,6 +110,7 @@
     "20080": "open: +1 keyed join, no more reads: a projection folded onto the join it is part of leaves a later sibling to pair back to that join"
   },
   "named": {
+    "2333": "+1 join, needed: main summed a species value once per tree beside a per-tree sum, right here only because each city kept one linden tree (the same select over Acer is wrong on main); the inline spelling joins the two sums on main too",
     "17": "#1369 a one-row `on 1=1` join only",
     "27": "#1369 main tests another value (`height - height`, or the shown value in place of the tested one) or skips the test on the shown rows, and is right here by luck: the +keyed joins compute and apply what the WHERE asks",
     "78": "#1369 a one-row `on 1=1` join only",

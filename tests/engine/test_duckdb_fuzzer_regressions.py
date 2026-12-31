@@ -440,18 +440,17 @@ def test_partial_binder_not_elected_for_grain_count(partial_binder_executor):
 
 
 def test_named_derived_filtered_count_matches_inline(partial_binder_executor):
-    # fuzzer edge__distinct_count__filtered_named_derived_key_count: a named
-    # derived row expression counts the condition's row population, exactly
-    # like its anonymous inline spelling (previously it deduped to the key
-    # grain and self-joined, fanning within groups).
+    # fuzzer edge__distinct_count__filtered_named_derived_key_count: a value of
+    # a group counts once per group with a matching event. Unparenthesised,
+    # `group_id + 0 ? c` is `group_id + (0 ? c)`, a value per event.
     partial_binder_executor.execute_text("auto gid_label <- group_id + 0;")
     named = partial_binder_executor.execute_text(
         "select count(gid_label ? event_amount > 4) as x;"
     )[-1].fetchall()
     inline = partial_binder_executor.execute_text(
-        "select count(group_id + 0 ? event_amount > 4) as x;"
+        "select count((group_id + 0) ? event_amount > 4) as x;"
     )[-1].fetchall()
-    assert named == inline == [(4,)]
+    assert named == inline == [(3,)]
 
 
 def test_bare_key_filtered_count_keeps_domain_semantics(partial_binder_executor):

@@ -2997,25 +2997,22 @@ select count(distinct row(k, value))
 from left_facts
 """,
     )
-    # KNOWN BUG COMPANION to filtered_grain_row_population: the same
-    # partial-binder source election corrupts a NAMED derived concept over the
-    # shared key — with `returns`/`sales` (~group_id binders) in the model the
-    # planner dedupes events to (amount, gid) pairs and self-joins on gid
-    # (edge: 7; correct 4). The anonymous inline spelling `count(group_id + 0
-    # ? ...)` plans a clean single scan.
+    # A value of a group counts once per group with a matching event, as the bare
+    # key does. Unparenthesised, `group_id + 0 ? c` is `group_id + (0 ? c)`, a
+    # value per event. `returns`/`sales` (~group_id binders) must not join in.
     filtered_named_derived = _case(
         seed,
         "distinct_count",
         "filtered_named_derived_key_count",
-        "An inline-filtered count of a named derived key-expression counts rows.",
-        ("distinct_count", "aggregate", "derived", "filter", "population"),
+        "An inline-filtered count of a named value of a key counts it once per key.",
+        ("distinct_count", "aggregate", "derived", "filter"),
         """
 auto gid_label <- group_id + 0;
 
-select count(gid_label ? event_amount > 4) as filtered_rows;
+select count(gid_label ? event_amount > 4) as filtered_groups;
 """,
         """
-select count(*) filter (where amount > 4)
+select count(distinct gid) filter (where amount > 4)
 from events
 """,
     )

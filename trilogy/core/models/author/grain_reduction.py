@@ -323,13 +323,34 @@ def concepts_to_grain_concepts_ordered(
 
 def _bindings_minimal(grain: Grain, environment: Environment) -> Grain:
     """A row expression's grain is the union of its inputs' grains, less what
-    the rest of it determines through datasource bindings."""
+    the rest of it determines: a property its keys do, and what datasource
+    bindings do."""
     if len(grain.components) < 2:
         return grain
-    kept = minimize_by_bindings(grain.component_order, environment)
+    kept = minimize_by_bindings(
+        _without_keyed_properties(grain.component_order, environment), environment
+    )
     return Grain(
         components=set(kept), component_order=kept, where_clause=grain.where_clause
     )
+
+
+def _without_keyed_properties(
+    components: list[str], environment: Environment
+) -> list[str]:
+    """`components` without a property whose keys are among the others (a tree's
+    grid cell beside the tree)."""
+    kept = list(components)
+    for address in sorted(components):
+        concept = environment.concepts.get(address)
+        if (
+            concept is not None
+            and concept.purpose == Purpose.PROPERTY
+            and concept.keys
+            and concept.keys <= set(kept) - {address}
+        ):
+            kept.remove(address)
+    return kept
 
 
 def minimize_by_bindings(

@@ -217,6 +217,52 @@ def _group_span_scope(
     )
 
 
+def _planned_reads(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    ownership: ExtentOwnership,
+    gid: str,
+) -> frozenset[str]:
+    """`region_reads` of the node `gid` will build: the spans it is stamped
+    with (`_stamp_region_rows`) and its parents' reads. A ROOT re-sources its
+    rows, and a rowset boundary's reads are its own."""
+    group = attrs[gid]
+    held = group.extent_spans or ownership.holders.get(gid, frozenset())
+    if group.derivation in (Derivation.ROOT, Derivation.ROWSET):
+        return held
+    return held.union(
+        *(
+            _planned_reads(group_graph, attrs, ownership, parent)
+            for parent in group_graph.predecessors(gid)
+        )
+    )
+
+
+def planned_span_scope(
+    group_graph: nx.DiGraph,
+    attrs: dict[str, GroupAttrs],
+    gid: str,
+    environment: BuildEnvironment,
+) -> SpanScope:
+    """The scope `gid` will build under, read before its parents are built."""
+    ownership = attrs[FINAL_NODE_ID].extent_ownership or ExtentOwnership()
+    parent_reads = frozenset[str]().union(
+        *(
+            _planned_reads(group_graph, attrs, ownership, parent)
+            for parent in group_graph.predecessors(gid)
+        )
+    )
+    return _group_span_scope(
+        environment.span_scope,
+        ownership,
+        gid,
+        attrs,
+        parent_reads,
+        group_graph,
+        environment,
+    )
+
+
 def _is_total_group(group: GroupAttrs) -> bool:
     return group.derivation == Derivation.AGGREGATE and group.grain_components <= {
         ALL_ROWS_ADDRESS
