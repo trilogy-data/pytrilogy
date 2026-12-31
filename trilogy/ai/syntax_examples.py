@@ -357,6 +357,13 @@ order by iris.species asc;
 # and inline-`?` aggregates DO see the filtered rows). `by` pins the groups,
 # never the input rows; for an aggregate over the filtered rows use `having`
 # or a `then where` stage.
+#
+# The SELECT then recalculates: a WHERE on an aggregate or window only picks the
+# rows, and the selected value is computed over the rows it kept. With
+# `auto rk <- rank(id) over (order by v desc);`
+#   `where rk = 2 select id, rk`  -> the row ranked 2 of all rows, shown as rk = 1
+#   `select id, rk having rk = 2` -> the same row, shown as rk = 2
+# To filter on the value the query shows, use HAVING.
 """,
     ),
     SyntaxExample(

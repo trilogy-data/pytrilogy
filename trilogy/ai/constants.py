@@ -82,7 +82,7 @@ Full annotated example: trilogy agent-info syntax example query-structure.
 
 Aggregates/windows in WHERE do not filter each other's inputs. Use inline filters, or a staged `then where` chain: each `then where` stage's aggregates compute over only the rows passing earlier stages (`where x = 5 then where sum(y) > 10` ≡ `where x = 5 and sum(y ? x = 5) > 10`). One rule: the SAME cross-row expression cannot gate two different stages — give one an inline filter.
 
-Windows need all rows in their range: filter AFTER the window (in `having`) rather than in `where` when the window must see the full set.
+**A `where` on an aggregate or window picks rows; the select then recalculates the value over the rows kept.** `where rk = 2 select id, rk` finds the row ranked 2 among ALL rows, then ranks what is left, so it shows `rk` = 1. To filter on the value the query shows, use `having`: `select id, rk having rk = 2` (hide it with `--rk`).
 
 ## Membership (semijoins)
 
