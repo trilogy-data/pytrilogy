@@ -30,15 +30,6 @@ from .projection import (
 from .strategy_common import _concept_at, _row_lineage_closure
 
 
-def _output_spelling(
-    concept: BuildConcept, outputs: dict[str, BuildConcept]
-) -> BuildConcept | None:
-    """The output naming `concept`'s column: itself, or a merge twin."""
-    if concept.address in outputs:
-        return outputs[concept.address]
-    return next((o for o in outputs.values() if concept.address in o.pseudonyms), None)
-
-
 def _pairs_repeated_elements(keys: set[str], node: StrategyNode) -> bool:
     """Rows of a parent row and one of its list's elements repeat once per
     repeat in the list (`[1, 1]`), so they are never unique on a grain of the
@@ -264,28 +255,22 @@ def _dedup_columns(
             # the parent that can render it.
             # A stand-in for an inline argument is only in the aggregate's lineage.
             candidate = _concept_at(environment, addr) or aggregate_args[addr]
-            for parent in parents:
-                available = renderable_addresses(parent)
-                if not concept_satisfiable(candidate, available):
-                    continue
-                widen_projection(
-                    parent,
-                    [candidate],
-                    input_candidates=_row_lineage_closure(candidate),
-                    available_addresses=available,
-                )
-                concept_match = candidate
-                break
-            else:
-                # No parent renders it, so it is derived at the
-                # aggregate: keep the row columns it reads (a merge
-                # twin a parent outputs under its other name) in the
-                # dedup, which then groups on them too.
-                for arg in _row_lineage_closure(candidate)[1:]:
-                    read = _output_spelling(arg, normalize_parent_output_by_addr)
-                    if read is not None and read.address not in matched_addrs:
-                        matched_addrs.add(read.address)
-                        normalize_concepts.append(read)
+            renderer = next(
+                (
+                    parent
+                    for parent in parents
+                    if concept_satisfiable(candidate, renderable_addresses(parent))
+                ),
+                None,
+            )
+            assert renderer is not None, f"no parent renders aggregate input {addr}"
+            widen_projection(
+                renderer,
+                [candidate],
+                input_candidates=_row_lineage_closure(candidate),
+                available_addresses=renderable_addresses(renderer),
+            )
+            concept_match = candidate
         if concept_match is not None and concept_match.address not in matched_addrs:
             matched_addrs.add(concept_match.address)
             normalize_concepts.append(concept_match)
