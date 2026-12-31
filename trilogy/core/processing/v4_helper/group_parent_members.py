@@ -11,7 +11,6 @@ from trilogy.core.models.build.condition_utility import where_of
 from trilogy.core.models.build.conditions import BoolExpr, BuildComparison
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import (
-    strict_fd_determines,
     strict_fd_determines_all,
 )
 from trilogy.core.models.build.functions import BuildFilterItem
@@ -50,10 +49,11 @@ def _null_keys(node: StrategyNode) -> dict[str, BuildConcept]:
 
 
 def _is_of(value: BuildConcept, key: str, environment: BuildEnvironment) -> bool:
-    """`value` is one of `key`'s members'. Not one its other keys look `key` up
-    for (a tree's prediction, read by genus): the row names a tree."""
+    """`key`'s member fixes `value`. One that reads the row's own columns too
+    (`coalesce(weight, qty)`), or whose other keys look `key` up (a tree's
+    prediction, read by genus), has a value on a row naming no member."""
     keys = value.keys or set()
-    return key in keys and not strict_fd_determines(environment, set(keys) - {key}, key)
+    return key in keys and strict_fd_determines_all(environment, {key}, keys)
 
 
 def _groups_members(a: GroupAttrs, key: str, environment: BuildEnvironment) -> bool:

@@ -107,3 +107,19 @@ def test_an_inline_value_plans_as_a_named_one() -> None:
 def test_a_value_inside_an_argument(model: str) -> None:
     sql, rows = _run(model, "where qty = 5 select sum(v * qty) as m;")
     assert rows == [(115,)], sql
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("coalesce(weight, qty)", [(7, 20, 10), (8, 5, 5), (None, 10, 10)]),
+        ("coalesce(weight, 0) + qty", [(7, 30, 10), (8, 5, 5), (None, 10, 10)]),
+    ],
+)
+def test_a_value_of_the_line_repeats_no_row(
+    model: str, value: str, expected: list[tuple]
+) -> None:
+    query = f"where qty = 5 select supplier_id, sum({value}) as m, sum(qty) as q;"
+    sql, rows = _run(model, query)
+    assert rows == expected, sql
