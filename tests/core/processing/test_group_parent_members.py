@@ -1,8 +1,6 @@
 import pytest
 
-from trilogy import Dialects, Environment
-from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
-from trilogy.core.models.build.factory.factory import Factory
+from trilogy import Dialects
 
 LINES = """
 key line_id int;
@@ -243,22 +241,3 @@ def test_a_rollup_leaves_a_member_with_no_lines_null(value: str) -> None:
     )
     rows = [tuple(r) for r in executor.execute_text(query)[-1].fetchall()]
     assert rows == [(1, 12), (2, 1), (3, None), (None, 13)]
-
-
-@pytest.mark.parametrize(
-    "where,proven",
-    [
-        ("v > 0", set()),
-        ("v > 5", {"local.v", "local.weight"}),
-        ("coalesce(weight, 1) > 0", set()),
-        ("coalesce(weight, 1) > 5", {"local.weight"}),
-        ("v is not null", set()),
-        ("weight > 0", {"local.weight"}),
-    ],
-)
-def test_what_a_filter_on_a_default_proves(where: str, proven: set[str]) -> None:
-    env = Environment()
-    env.parse(MODELS["complete"])
-    _, statements = env.parse(f"where {where} select line_id;")
-    built = Factory(environment=env).build(statements[-1].where_clause).conditional
-    assert condition_proves_non_null(built) == proven

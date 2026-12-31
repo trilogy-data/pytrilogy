@@ -16,13 +16,13 @@ from trilogy.core.models.build.functional_dependency import (
 from trilogy.core.models.build.functions import BuildFilterItem
 from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
-from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import (
     GroupNode,
     MergeNode,
     SelectNode,
     StrategyNode,
 )
+from trilogy.core.processing.nodes.base_node import NodeJoin
 from trilogy.utility import assume_unique
 
 from .grain_contract import _filtered_rows
@@ -250,12 +250,15 @@ def _joined_to_members(
         output_concepts=[*rows.output_concepts, value, *filtered],
         environment=environment,
         parents=[rows, members],
-        force_join_type=JoinType.LEFT_OUTER,
+        # stated, not inferred: a filter `members` applied (`value > 0`) held of
+        # the default on a row naming none, which finds no match here
+        node_joins=[
+            NodeJoin(
+                left=rows, right=members, join_type=JoinType.LEFT_OUTER, concepts=keys
+            )
+        ],
         # both sides hold the keys; only `rows` holds their NULL group
         preserve_parents=True,
-        planned_pairs=PlannedPairs.star(
-            rows, [(members, frozenset(k.address for k in keys))]
-        ),
     )
 
 
