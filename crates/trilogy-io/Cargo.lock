@@ -2055,7 +2055,7 @@ dependencies = [
 
 [[package]]
 name = "trilogy-io"
-version = "0.3.611"
+version = "0.3.612"
 dependencies = [
  "arrow",
  "arrow-cast",
