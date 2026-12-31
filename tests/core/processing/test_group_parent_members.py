@@ -51,6 +51,8 @@ def _run(model: str, query: str) -> tuple[str, list[tuple]]:
         ("sum(case when weight in (10, 11) then 0 else 3 end)", 3),
         ("sum(case when weight > 3 or weight is not null then 1 else 0 end)", 1),
         ("sum(coalesce(weight, 0))", 10),
+        ("sum(coalesce(weight, 1) + 1)", 13),
+        ("sum(v + 1)", 13),
         ("sum(weight)", 10),
         ("sum(v ? qty = 5)", 11),
     ],
@@ -114,6 +116,7 @@ def test_a_value_inside_an_argument(model: str) -> None:
     "value,expected",
     [
         ("coalesce(weight, qty)", [(7, 20, 10), (8, 5, 5), (None, 10, 10)]),
+        ("v * qty", [(7, 100, 10), (8, 5, 5), (None, 10, 10)]),
         ("coalesce(weight, 0) + qty", [(7, 30, 10), (8, 5, 5), (None, 10, 10)]),
     ],
 )

@@ -458,16 +458,19 @@ class FactoryPins:
         )
 
     def _defaults_a_member(self, expr: Any) -> TypeGuard[Function]:
-        """An inline NULL-absorbing value of a key some rows name no member of
-        (`coalesce(weight, 1)`, of a `?supplier_id`): it builds as its own
-        concept, so the plan can compute it on the rows that do
-        (`group_parent_members`)."""
+        """An inline NULL-absorbing value, itself or through a value it names,
+        of a key some rows name no member of (`coalesce(weight, 1)`, of a
+        `?supplier_id`): it builds as its own concept, so the plan can compute
+        it on the rows that do (`group_parent_members`)."""
+        if not isinstance(expr, Function) or not self._unnamed_keys:
+            return False
+        value = inline_basic(expr, self.environment)
         return (
-            absorbs_null(expr)
-            and not reads_nested_value(expr)
+            absorbs_null(value)
+            and not reads_nested_value(value)
             and any(
                 key in self._unnamed_keys
-                for address in expression_reads(expr)
+                for address in expression_reads(value)
                 if (read := self.environment.concepts.get(address)) is not None
                 for key in read.keys or ()
             )
