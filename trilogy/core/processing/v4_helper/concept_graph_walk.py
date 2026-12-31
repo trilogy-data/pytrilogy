@@ -20,6 +20,7 @@ from trilogy.core.models.build.functions import (
     BuildFilterItem,
     BuildFunction,
 )
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.build.rollups import rollup_reaggregate
 from trilogy.core.models.build.rowsets import counted_key, handle_content, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
@@ -62,7 +63,6 @@ from .labels import (
     label_scope,
 )
 from .models import ConceptAttrs
-from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
     defaults_a_member,

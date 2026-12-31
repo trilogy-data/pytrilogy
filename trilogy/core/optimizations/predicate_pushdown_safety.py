@@ -1,6 +1,7 @@
 """Whether a predicate is safe past a CTE's grouping, windows and null
 extension, and the padding a child adds."""
 
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConceptArgs
 from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
 from trilogy.core.models.build.condition_utility import gather_windows
@@ -10,6 +11,7 @@ from trilogy.core.models.build.conditions import (
     BuildParenthetical,
 )
 from trilogy.core.models.build.functions import BuildWindowItem
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.optimizations.utils import (
     null_padded_nodes,
@@ -76,6 +78,36 @@ def _passes_padding_a_child_adds(
     return any(
         isinstance(child, CTE) and _parent_nullable_in_cte(child, parent.name)
         for child in children
+    )
+
+
+def _reads_padded(cte: CTE | UnionCTE, address: str) -> bool:
+    """`cte`'s column of `address` comes off a side a join pads, here or in
+    the CTE it is read from."""
+    if not isinstance(cte, CTE):
+        return False
+    sources = set(cte.source_map.get(address) or ())
+    return bool(sources & {node.name for node in null_padded_nodes(cte)}) or any(
+        _reads_padded(parent, address)
+        for parent in cte.parent_ctes
+        if parent.name in sources
+    )
+
+
+def _parent_pads_a_default(
+    candidate: BuildComparison | BuildConditional | BuildParenthetical,
+    cte: CTE | UnionCTE,
+    parent: CTE,
+) -> bool:
+    """The candidate tests a named default (`coalesce(weight, 1)`) `cte` reads
+    elsewhere, and `parent` holds it padded: NULL where the default passes
+    (`QueryDatasource._padded_suffix`)."""
+    return any(
+        arg.derivation is Derivation.BASIC
+        and null_sensitive(arg)
+        and parent.name not in (cte.source_map.get(arg.address) or ())
+        and _reads_padded(parent, arg.address)
+        for arg in candidate.row_arguments
     )
 
 

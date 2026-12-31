@@ -37,6 +37,7 @@ from trilogy.core.models.build.functions import (
     BuildNavigationWindowItem,
     is_grain_pinned,
 )
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.core import ListWrapper, TupleWrapper
 
 # Operators whose result is NULL (and therefore not TRUE) when either operand is
@@ -69,8 +70,11 @@ def concepts_implied_non_null(value: object, per_group: bool = False) -> set[str
     asking about a group whose every row is NULL (a padded one).
     """
     if isinstance(value, BuildConcept):
-        # a padded COUNT reads 0, never NULL (see `_zero_default_proves`)
-        return set() if value.zero_on_empty else {value.address}
+        # a padded COUNT reads 0, never NULL (see `_zero_default_proves`), and
+        # a named default its default (see `_coalesce_primary_proves_non_null`)
+        if value.zero_on_empty or _names_a_default(value):
+            return set()
+        return {value.address}
     if isinstance(value, BuildParenthetical):
         return concepts_implied_non_null(value.content, per_group)
     if isinstance(value, BuildAggregateWrapper):
@@ -85,6 +89,10 @@ def concepts_implied_non_null(value: object, per_group: bool = False) -> set[str
             addresses |= concepts_implied_non_null(arg, per_group)
         return addresses
     return set()
+
+
+def _names_a_default(value: BuildConcept) -> bool:
+    return value.derivation is Derivation.BASIC and null_sensitive(value)
 
 
 def _strict_arguments(value: BuildFunction) -> Sequence[object]:
@@ -119,9 +127,11 @@ def _coalesce_primary_proves_non_null(
     Returns the implied non-null set, or empty when the pattern doesn't apply
     (LHS isn't a coalesce, any default is a non-literal, any default survives
     the comparison, or the comparator isn't statically foldable)."""
-    expr = maybe_coalesce
-    while isinstance(expr, BuildParenthetical):
-        expr = expr.content  # type: ignore[assignment]
+    expr = _unwrap_parens(maybe_coalesce)
+    named: set[str] = set()
+    if isinstance(expr, BuildConcept) and _names_a_default(expr):
+        named = {expr.address}
+        expr = _unwrap_parens(expr.lineage)
     if not isinstance(expr, BuildFunction):
         return set()
     if expr.operator != FunctionType.COALESCE:
@@ -138,7 +148,8 @@ def _coalesce_primary_proves_non_null(
         outcome = _eval_literal_comparison(default_value, op, rhs_value)
         if outcome is None or outcome is True:
             return set()
-    return concepts_implied_non_null(expr.arguments[0])
+    primary = concepts_implied_non_null(expr.arguments[0])
+    return primary | named if primary else set()
 
 
 def holds_at_zero(atom: object) -> tuple[BuildConcept, bool] | None:

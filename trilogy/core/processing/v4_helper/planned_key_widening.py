@@ -6,6 +6,7 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines_all
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
 from trilogy.core.processing.nodes import (
     FilterNode,
@@ -18,7 +19,6 @@ from trilogy.core.processing.nodes import (
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS
-from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
     parent_output_addresses,

@@ -60,8 +60,8 @@ bottom of it reads build models:
 
     network_model       : the vocabulary: candidates, covers, obligations, cost
     network_build       : stage A: label the network (with its steps
-                          network_candidates, network_inputs and
-                          network_nulls, the ONLY build-model reader)
+                          network_candidates and network_inputs, the ONLY
+                          build-model reader)
     network_coalescing  : stage A: presence probes and union-join axis families
     network_topology    : how a cover hangs together; shared by the two stages
     network_obligations : what a partial cover still owes

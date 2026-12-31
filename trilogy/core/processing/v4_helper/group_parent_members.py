@@ -14,6 +14,7 @@ from trilogy.core.models.build.functional_dependency import (
     strict_fd_determines_all,
 )
 from trilogy.core.models.build.functions import BuildFilterItem
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.aggregate_rollup import sourced_function_arguments
 from trilogy.core.processing.join_resolution import PlannedPairs
 from trilogy.core.processing.nodes import (
@@ -26,10 +27,11 @@ from trilogy.utility import assume_unique
 
 from .grain_contract import _filtered_rows
 from .models import GroupAttrs
-from .network_nulls import null_sensitive
 from .planned_key_widening import _widen_scan_chain, computes_for_every_member
 from .projection import (
+    iter_row_lineage,
     parent_output_addresses,
+    row_lineage_arguments,
     shows_value,
     widen_projection,
 )
@@ -128,7 +130,14 @@ def _keeps_rows(
     node: StrategyNode, value: BuildConcept, environment: BuildEnvironment
 ) -> bool:
     """`node`'s rows are its parents', joined, projected or deduplicated on what
-    determines `value`, so `value` read off a parent changes none."""
+    determines `value`, so `value` read off a parent changes none. A filter on
+    `value` reads its default, which a parent's column would hide."""
+    if node.conditions is not None and any(
+        read.address == value.address
+        for arg in node.conditions.row_arguments
+        for read in iter_row_lineage(arg)
+    ):
+        return False
     if isinstance(node, GroupNode):
         outputs = {o.address for o in node.output_concepts}
         return outputs <= parent_output_addresses(node) and strict_fd_determines_all(
@@ -180,8 +189,9 @@ def _read_from(
     return read
 
 
-def _without(node: StrategyNode, value: BuildConcept) -> StrategyNode:
-    kept = [o for o in node.output_concepts if o.address != value.address]
+def _without(node: StrategyNode, *values: BuildConcept) -> StrategyNode:
+    dropped = {value.address for value in values}
+    kept = [o for o in node.output_concepts if o.address not in dropped]
     if len(kept) == len(node.output_concepts):
         return node
     node = node.copy()
@@ -204,6 +214,15 @@ def _member_rows(
     return _filtered_rows([parent], where, environment)
 
 
+def _filters_of(node: StrategyNode, value: BuildConcept) -> list[BuildConcept]:
+    """What `node` already filtered `value` to, its default included."""
+    return [
+        o
+        for o in node.output_concepts
+        if o.address != value.address and _content(o).address == value.address
+    ]
+
+
 def _joined_to_members(
     parent: StrategyNode,
     named: StrategyNode,
@@ -221,13 +240,19 @@ def _joined_to_members(
         parents=[named],
         force_group=True,
     )
-    rows = _without(parent, value)
+    filtered = _filters_of(parent, value)
+    rows = _without(parent, value, *filtered)
+    for read in (r for f in filtered for r in row_lineage_arguments(f)):
+        if read.address != value.address:
+            _widen_scan_chain(rows, read)
     return MergeNode(
         input_concepts=[*rows.output_concepts, value],
-        output_concepts=[*rows.output_concepts, value],
+        output_concepts=[*rows.output_concepts, value, *filtered],
         environment=environment,
         parents=[rows, members],
         force_join_type=JoinType.LEFT_OUTER,
+        # both sides hold the keys; only `rows` holds their NULL group
+        preserve_parents=True,
         planned_pairs=PlannedPairs.star(
             rows, [(members, frozenset(k.address for k in keys))]
         ),
@@ -269,7 +294,11 @@ def _on_member_rows(
     for value, keys in _member_values(
         a, outputs, primary_addrs, parent, environment
     ).values():
-        source = _member_source(parent, value, {k.address for k in keys}, environment)
+        source = (
+            None
+            if _filters_of(parent, value)
+            else _member_source(parent, value, {k.address for k in keys}, environment)
+        )
         if source is not None:
             parent = _read_from(parent, source, value)
             continue

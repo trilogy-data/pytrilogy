@@ -24,6 +24,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.null_reads import absorbs_null
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.common import relevant_authored_join_pairs
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
@@ -44,7 +45,6 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceCandidate,
     SourceNetwork,
 )
-from trilogy.core.processing.v4_helper.network_nulls import absorbs_null
 
 
 def _subsumed_arms(candidates: dict[str, SourceCandidate]) -> dict[str, str]:

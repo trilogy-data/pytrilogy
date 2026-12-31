@@ -17,6 +17,7 @@ from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import origin_relation_stored
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
     member_binding_datasources,
@@ -33,7 +34,6 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceCandidate,
     datasource_identifiers,
 )
-from trilogy.core.processing.v4_helper.network_nulls import null_sensitive
 from trilogy.core.processing.v4_helper.projection import (
     inline_scalar,
     origin_inputs_sourceable,

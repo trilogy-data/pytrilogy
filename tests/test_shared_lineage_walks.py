@@ -15,9 +15,9 @@ from trilogy.core.models.build.condition_utility import (
     is_scalar_condition,
 )
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.v4_helper.final_parts import _reads_aggregate
 from trilogy.core.processing.v4_helper.group_demand import _merge_origin_intermediates
-from trilogy.core.processing.v4_helper.network_nulls import null_sensitive
 from trilogy.dialect.base_concepts import ConceptRenderer
 
 DEPTH = 60

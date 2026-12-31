@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from trilogy.constants import CONFIG, RECURSIVE_GATING_CONCEPT, logger
-from trilogy.core.enums import Purpose, SetOperator, SourceType
+from trilogy.core.enums import Derivation, Purpose, SetOperator, SourceType
 from trilogy.core.models.build.concept import BuildConcept, BuildGrain
 from trilogy.core.models.build.condition_null_proofs import (
     condition_proves_non_null,
@@ -17,6 +17,7 @@ from trilogy.core.models.build.condition_null_proofs import (
 from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.lineage import BuildGroupingSets, BuildOrderBy
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.execute.filters import zero_filled_counts
 from trilogy.core.models.execute.joins import Join, ResolvedSource, mirrors_full_join
 from trilogy.core.models.execute.merges import (
@@ -486,6 +487,25 @@ class QueryDatasource(ResolvedSource):
             return ""
         return f"_preserving_{string_to_hash('|'.join(outer))}"
 
+    def _padded_suffix(self) -> str:
+        # A default a join pads is NULL where one computed above that join is
+        # the default: two columns of one address, so two relations.
+        padded = {
+            side
+            for join in self.joins
+            if isinstance(join, Join)
+            for side in _null_extended_sides(join)
+        }
+        padding = [s for s in self.datasources if s.identifier in padded]
+        carried = sorted(
+            c.address
+            for c in self.output_concepts
+            if any(s in self.source_map.get(c.address, ()) for s in padding)
+            and c.derivation is Derivation.BASIC
+            and null_sensitive(c)
+        )
+        return f"_padding_{string_to_hash('|'.join(carried))}" if carried else ""
+
     def _compute_identifier(self) -> str:
         if self.source_type == SourceType.UNION:
             return self._union_identifier()
@@ -516,6 +536,7 @@ class QueryDatasource(ResolvedSource):
             + limited
             + unnested
             + preserving
+            + self._padded_suffix()
             + (
                 f"_sets_{string_to_hash(str(self.grouping_sets))}"
                 if self.grouping_sets

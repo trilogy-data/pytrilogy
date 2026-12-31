@@ -22,6 +22,7 @@ from trilogy.core.models.build.functions import (
     is_grain_pinned,
 )
 from trilogy.core.models.build.lineage import BuildRowsetItem
+from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
@@ -31,7 +32,6 @@ from trilogy.core.processing.nodes.select_node_v2 import RowsetNode
 from trilogy.utility import append_new
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS, ROW_STREAM_DERIVATIONS
-from .network_nulls import null_sensitive
 
 
 def parent_output_addresses(node: StrategyNode) -> set[str]:
