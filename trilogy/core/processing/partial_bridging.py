@@ -153,12 +153,10 @@ def _pair_siblings(
             _structural_partial(other, c) and c.concept.address in key_spellings
             for c in other.columns
         )
-        if grain & key_spellings:
+        # a fact binding the key as a column (an order's customer) holds its
+        # members as surely as one keyed by it
+        if key_spellings & (grain | {c.concept.address for c in other.columns}):
             (partials if partial else anchors).append(other)
-        # a fact binding the key complete as a column (an order's customer)
-        # holds its members as surely as one keyed by it
-        elif not partial and key_spellings & {c.concept.address for c in other.columns}:
-            anchors.append(other)
     return anchors, partials
 
 
@@ -279,6 +277,14 @@ def _healed_spans(
             ds, partials, component_refs, facts, environment
         )
         span_binders = {ds.identifier} | {p.identifier for p in partials}
+        # A WHERE `ds` tests on its own rows reads them alone, whatever
+        # members a fact merely naming the key holds.
+        if _any_supplies_killers([ds], killers, facts, span_binders, datasources):
+            read = [
+                r
+                for r in read
+                if r in anchors or key.all_spellings & set(r.grain.components)
+            ]
         if _any_supplies_killers(read, killers, facts, span_binders, datasources):
             continue
         if authored.keyspace.binding_is_complete(ds.identifier, span):
