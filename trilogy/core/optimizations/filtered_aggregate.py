@@ -1,10 +1,24 @@
 from dataclasses import replace
 
-from trilogy.core.enums import FunctionType, JoinType
+from trilogy.core.enums import NULL_STRICT_FUNCTIONS, FunctionType, JoinType
 from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.condition_atoms import (
+    decompose_condition,
+    is_null_literal,
+)
 from trilogy.core.models.build.condition_null_proofs import condition_proves_non_null
-from trilogy.core.models.build.conditions import BuildWhereClause
-from trilogy.core.models.build.functions import BuildAggregateWrapper, BuildFilterItem
+from trilogy.core.models.build.conditions import (
+    BoolExpr,
+    BuildParenthetical,
+    BuildWhereClause,
+)
+from trilogy.core.models.build.functions import (
+    BuildAggregateWrapper,
+    BuildCaseElse,
+    BuildCaseWhen,
+    BuildFilterItem,
+    BuildFunction,
+)
 from trilogy.core.models.execute.cte import CTE, UnionCTE
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.optimizations.base_optimization import MergedCTEMap, OptimizationRule
@@ -89,8 +103,130 @@ def _reads_unwired_set(cte: CTE, where: BuildWhereClause, required: set[str]) ->
     )
 
 
+# evaluated at their anchors' grain, so not a filter on this row
+_ROW_STRICT_FUNCTIONS = NULL_STRICT_FUNCTIONS - {
+    FunctionType.GROUP,
+    FunctionType.GRAIN_PIN,
+}
+
+
+def _single_branch(case: BuildFunction) -> BuildCaseWhen | None:
+    """The WHEN of a ``case when p then x else null end``."""
+    when, *rest = case.arguments
+    if not isinstance(when, BuildCaseWhen):
+        return None
+    if all(isinstance(r, BuildCaseElse) and is_null_literal(r.expr) for r in rest):
+        return when
+    return None
+
+
+def _row_filters(value: object) -> list[BoolExpr]:
+    """Conditions true of every row on which ``value`` is not NULL."""
+    if isinstance(value, BuildParenthetical):
+        return _row_filters(value.content)
+    if isinstance(value, BuildConcept):
+        return _row_filters(value.lineage)
+    if isinstance(value, BuildFilterItem):
+        return [
+            *decompose_condition(value.where.conditional),
+            *_row_filters(value.content),
+        ]
+    if not isinstance(value, BuildFunction):
+        return []
+    if value.operator == FunctionType.CASE:
+        when = _single_branch(value)
+        if when is None:
+            return []
+        return [*decompose_condition(when.comparison), *_row_filters(when.expr)]
+    if value.operator not in _ROW_STRICT_FUNCTIONS:
+        return []
+    return [atom for argument in value.arguments for atom in _row_filters(argument)]
+
+
+def _aggregate_filters(concept: BuildConcept) -> list[BoolExpr]:
+    """Conditions a row must pass to add anything to ``concept``."""
+    lineage = concept.lineage
+    if (
+        not isinstance(lineage, BuildAggregateWrapper)
+        or lineage.function.operator not in NULL_IGNORING_AGGREGATES
+        or len(lineage.function.arguments) != 1
+    ):
+        return []
+    return _row_filters(lineage.function.arguments[0])
+
+
+def _bound_row_condition(cte: CTE, atom: BoolExpr) -> bool:
+    where = BuildWhereClause(conditional=atom)
+    return (
+        bool(where.row_arguments)
+        and not where.existence_arguments
+        and all(cte.source_map.get(arg.address) for arg in where.row_arguments)
+    )
+
+
+def _applied_filters(cte: CTE | UnionCTE) -> list[BoolExpr]:
+    """Conditions ``cte`` or anything it reads applies: predicate pushdown may
+    have moved one this rule placed, and it is not to be placed again."""
+    applied: list[BoolExpr] = []
+    seen: set[str] = set()
+    todo: list[CTE | UnionCTE] = [cte]
+    while todo:
+        node = todo.pop()
+        if node.name in seen:
+            continue
+        seen.add(node.name)
+        if isinstance(node, UnionCTE):
+            todo.extend(node.internal_ctes)
+        elif node.condition is not None:
+            applied.extend(decompose_condition(node.condition))
+        todo.extend(node.dependency_nodes())
+    return applied
+
+
+def _shared_filters(cte: CTE, aggregates: list[BuildConcept]) -> list[BoolExpr]:
+    """Conditions every aggregate reads its rows through and ``cte`` can
+    evaluate, less those already applied."""
+    first, *rest = [_aggregate_filters(concept) for concept in aggregates]
+    applied = _applied_filters(cte)
+    shared: list[BoolExpr] = []
+    for atom in first:
+        if (
+            all(atom in filters for filters in rest)
+            and atom not in applied
+            and atom not in shared
+            and _bound_row_condition(cte, atom)
+        ):
+            shared.append(atom)
+    return shared
+
+
+def _empty_groups_rejected(
+    cte: CTE, aggregate_addresses: set[str], consumers: list[CTE | UnionCTE]
+) -> bool:
+    if cte.condition is not None and aggregate_addresses.intersection(
+        condition_proves_non_null(cte.condition)
+    ):
+        return True
+    return bool(consumers) and all(
+        isinstance(consumer, CTE)
+        and (
+            (
+                consumer.condition is not None
+                and bool(
+                    aggregate_addresses.intersection(
+                        condition_proves_non_null(consumer.condition)
+                    )
+                )
+            )
+            or _global_rollup_ignores_null_groups(consumer, aggregate_addresses)
+        )
+        for consumer in consumers
+    )
+
+
 class PushFilteredAggregateInput(OptimizationRule):
-    """Apply a common aggregate filter before grouping when empty groups are rejected."""
+    """Apply the filters a group's aggregates share before grouping, when the
+    groups that leaves empty are rejected."""
 
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
@@ -104,37 +240,32 @@ class PushFilteredAggregateInput(OptimizationRule):
         ]
         if not aggregates:
             return False, None
-        matches = [filtered_aggregate(concept) for concept in aggregates]
-        if any(match is None for match in matches):
-            return False, None
-        filtered = [match for match in matches if match is not None]
-        predicate = filtered[0][1].where.conditional
-        if any(item.where.conditional != predicate for _, item in filtered[1:]):
-            return False, None
-        consumers = inverse_map.get(cte.name, [])
-        aggregate_addresses = {concept.address for concept in aggregates}
-        self_rejects_empty_groups = cte.condition is not None and bool(
-            aggregate_addresses.intersection(condition_proves_non_null(cte.condition))
-        )
-        if not self_rejects_empty_groups and (
-            not consumers
-            or any(
-                not isinstance(consumer, CTE)
-                or (
-                    (
-                        consumer.condition is None
-                        or not aggregate_addresses.intersection(
-                            condition_proves_non_null(consumer.condition)
-                        )
-                    )
-                    and not _global_rollup_ignores_null_groups(
-                        consumer, aggregate_addresses
-                    )
-                )
-                for consumer in consumers
-            )
+        if not _empty_groups_rejected(
+            cte,
+            {concept.address for concept in aggregates},
+            inverse_map.get(cte.name, []),
         ):
             return False, None
+        if self._replace_filter(cte, aggregates):
+            return True, None
+        shared = _shared_filters(cte, aggregates)
+        for atom in shared:
+            cte.condition = append_condition(cte.condition, atom)
+        return bool(shared), None
+
+    @staticmethod
+    def _replace_filter(cte: CTE, aggregates: list[BuildConcept]) -> bool:
+        """Move one filter common to every aggregate into the WHERE outright."""
+        filtered = [
+            match
+            for concept in aggregates
+            if (match := filtered_aggregate(concept)) is not None
+        ]
+        if len(filtered) != len(aggregates):
+            return False
+        where = filtered[0][1].where
+        if any(item.where.conditional != where.conditional for _, item in filtered):
+            return False
         required = {
             argument.address
             for _, item in filtered
@@ -144,13 +275,13 @@ class PushFilteredAggregateInput(OptimizationRule):
             ]
         }
         if not required or any(not cte.source_map.get(address) for address in required):
-            return False, None
-        if _reads_unwired_set(cte, filtered[0][1].where, required):
-            return False, None
+            return False
+        if _reads_unwired_set(cte, where, required):
+            return False
         for concept, (argument, item) in zip(aggregates, filtered):
             _remove_filter(cte, concept, argument, item)
-        cte.condition = append_condition(cte.condition, predicate)
-        return True, None
+        cte.condition = append_condition(cte.condition, where.conditional)
+        return True
 
 
 def _filtered_count(
