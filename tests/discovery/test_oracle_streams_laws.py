@@ -283,14 +283,9 @@ def shape12(seed: int) -> tuple[str, list[tuple]]:
 
 
 SEEDS = 300
-# a value named by the model counts once per joined row, not once per record
-REPEATED = [
-    21, 35, 49, 62, 74, 75, 83, 87, 88, 90, 91, 96, 111, 112, 119, 137, 140, 142,
-    144, 177, 181, 186, 271, 272, 282, 286, 287, 299,
-]  # fmt: skip
 # rows whose customer the other fact lacks are lost
-LOST = [2, 12, 30, 32, 38, 64, 84, 124, 148, 188, 198, 202, 218, 228, 278, 292]
-OPEN = dict.fromkeys(REPEATED, "repeated") | dict.fromkeys(LOST, "lost")
+LOST = [148, 198, 218]
+OPEN = dict.fromkeys(LOST, "lost")
 
 
 def cases():
