@@ -123,6 +123,14 @@ SHARED_CASES: list[tuple[str, str, str]] = [
     ("o_code, mname, tail", "count(id)", ""),
     ("o_name, id", "sum(group(seats) by id), count(model)", ""),
     ("mname, tail, d_name", "count(model), count(id)", "mname != 'm1'"),
+    ("mname, year, tail", "max(seats), count(id)", ""),
+    ("mname, o_name, tail", "max(seats), count(id)", ""),
+    ("mname, o_city, tail", "max(seats)", "mname != 'm1'"),
+    ("mname, o_name, tail", "max(seats)", "mname != 'm1'"),
+    ("mname, d_code, tail", "max(seats)", "mname != 'm1'"),
+    ("mname, o_city, tail", "count(model)", "mname != 'm1'"),
+    ("mname, o_name, tail", "count(model)", "mname != 'm1'"),
+    ("mname, d_code, tail", "count(model)", "mname != 'm1'"),
 ]
 
 

@@ -407,6 +407,9 @@ class StrategyNode:
     # aggregate outputs whose input grain is the group's own
     # (`QueryDatasource.at_grain_aggregates`); copies keep it.
     at_grain_aggregates: frozenset[str] = frozenset()
+    # The rows below repeat though their declared grain says not: a key it rests
+    # on is NULL for several of them. The group is never an identity; copies keep it.
+    repeats_at_grain: bool = False
     # Each rollup output re-aggregated from a parent's partial under another
     # address (`QueryDatasource.partial_sources`); copies keep it.
     partial_sources: Mapping[str, BuildConcept] = MappingProxyType({})
@@ -828,6 +831,7 @@ class StrategyNode:
         node.origin_group = self.origin_group
         node.distinct_counts = self.distinct_counts
         node.at_grain_aggregates = self.at_grain_aggregates
+        node.repeats_at_grain = self.repeats_at_grain
         node.partial_sources = self.partial_sources
         node.grouped_at_source = self.grouped_at_source
         return node

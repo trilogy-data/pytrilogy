@@ -256,6 +256,8 @@ select shows of it. Four decisions, all in the group graph, keep them apart
 4. **The FINAL contract names the keys the outputs do not tell apart**
    (`FinalAssemblyContract.unshown_region_keys`): joined on one, two members
    sharing every shown value are one row, whatever `required_grain` implies.
+   That dedup is marked `repeats_at_grain`, so the node layer does not drop it
+   as an identity (`is_identity_group`) on the same implication.
 
 ## Rows a WHERE and several aggregates share
 

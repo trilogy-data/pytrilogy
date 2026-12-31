@@ -430,15 +430,20 @@ def _final_merge_dedup(
     # Collapse explicitly to the coalesced axis. A hidden region join key is
     # the same story: the in-place narrowing would take it off the merge that
     # hosts by it.
-    if (shown.axis_mates or shown.region_keys) and final_contract.deduplicate_to_grain:
-        return _dedup_to_mandatory(merged, fa.mandatory_addresses, fa.environment)
-    if final_contract.deduplicate_to_grain and any(
+    # So is a key only the extension rows' identity needs: they repeat at the
+    # output grain, whose own keys are NULL on them.
+    repeats = any(
         o.address in final_contract.unshown_region_keys
         for parent in merged.parents
         # a hidden one parts the parent's rows as well
         for o in parent.output_concepts
+    )
+    if final_contract.deduplicate_to_grain and (
+        shown.axis_mates or shown.region_keys or repeats
     ):
-        return _dedup_to_mandatory(merged, fa.mandatory_addresses, fa.environment)
+        deduped = _dedup_to_mandatory(merged, fa.mandatory_addresses, fa.environment)
+        deduped.repeats_at_grain = repeats
+        return deduped
     # Dedup the assembled merge to the requested output grain (as the
     # single-contributor path above does). A contributor left whole at a
     # finer row grain (a root scan kept at {store, wh, product} to preserve a
