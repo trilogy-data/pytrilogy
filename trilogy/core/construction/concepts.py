@@ -181,31 +181,21 @@ def filter_item_to_concept(
     modifiers = get_lineage_modifiers(parent, environment)
     grain = cparent.grain if cparent.purpose == Purpose.PROPERTY else Grain()
     granularity = cparent.granularity
-    if (
-        grain.abstract
-        and (
-            cparent.purpose == Purpose.CONSTANT
-            # a written total; a bare aggregate takes the select's grain later
-            or (
-                cparent.granularity == Granularity.SINGLE_ROW
-                and not reads_bare_aggregate(parent.content, environment)
-            )
+    if grain.abstract and (
+        cparent.purpose == Purpose.CONSTANT
+        # a written total; a bare aggregate takes the select's grain later
+        or (
+            cparent.granularity == Granularity.SINGLE_ROW
+            and not reads_bare_aggregate(parent.content, environment)
         )
-    ) or (
-        cparent.derivation == Derivation.BASIC and cparent.purpose == Purpose.PROPERTY
     ):
         # A filter over a grainless *constant* (`1 ? cond`) still produces a
         # distinct CASE-mask per row of the condition's row-grain args, so it must
         # carry that grain (descended to keys — the mask varies per row, not per
         # distinct property value). Otherwise `sum(1 ? cond)` treats the mask as a
         # single-row constant and dedups it to one row, collapsing the count.
-        # A DERIVED row expression (`gid_label <- group_id + 0`) is the same
-        # case: its mask varies per condition row, and counting it must range
-        # over the row population — exactly the plan its anonymous inline
-        # spelling (`count(group_id + 0 ? cond)`) already gets. Narrowing to
-        # the content's own key grain dedups the rows and re-joins the mask at
-        # the wrong grain. A bare key/property content keeps its own row grain:
-        # a KEY's filtered count ranges over the key's domain by design.
+        # Content with keys of its own, stored or derived, keeps them: the
+        # condition picks which of its values are read, not how often.
         cond_key_addrs: list[str] = []
         for ref in parent.where.row_arguments:
             if ref.address not in environment.concepts:
@@ -216,10 +206,7 @@ def filter_item_to_concept(
             cond_key_addrs += (
                 list(cond_concept.keys) if cond_concept.keys else [cond_concept.address]
             )
-        base_components = [] if grain.abstract else list(grain.components)
-        cond_grain = Grain.from_concepts(
-            base_components + cond_key_addrs, environment=environment
-        )
+        cond_grain = Grain.from_concepts(cond_key_addrs, environment=environment)
         if not cond_grain.abstract and cond_grain.components != grain.components:
             grain = cond_grain
             granularity = Granularity.MULTI_ROW

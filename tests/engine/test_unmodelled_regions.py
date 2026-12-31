@@ -329,9 +329,10 @@ TWO_FACT_JOIN_CASES = [
         "select reason_class, count(sale_date) as d",
         [("defect", 1), ("other", 1), (None, 1)],
     ),
+    # reason_class is the reason's: the two sales with no return share the NULL one
     (
         "select sale_year, count(ticket) as n, count(reason_class) as c",
-        [(1999, 2, 2), (2000, 2, 2)],
+        [(1999, 2, 2), (2000, 2, 1)],
     ),
 ]
 
