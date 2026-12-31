@@ -42,6 +42,7 @@ FAMILIES = {
     "scalars": ("tests.discovery.test_oracle_scalars_laws", "shape10"),
     "named": ("tests.discovery.test_oracle_named_laws", "shape11"),
     "streams": ("tests.discovery.test_oracle_streams_laws", "shape12"),
+    "models": ("tests.discovery.test_oracle_models_laws", "shape13"),
 }
 GENERATOR_FILES = [
     "tests/discovery/test_rollup_resolution_laws.py",
@@ -87,6 +88,10 @@ FAMILY_FILES = {
     "scalars": ["tests/discovery/test_oracle_scalars_laws.py"],
     "named": ["tests/discovery/test_oracle_named_laws.py"],
     "streams": ["tests/discovery/test_oracle_streams_laws.py"],
+    "models": [
+        "tests/discovery/test_oracle_streams_laws.py",
+        "tests/discovery/test_oracle_models_laws.py",
+    ],
 }
 # Bump when a record's fields or meaning change: cached records are keyed on it.
 RECORD_VERSION = 1

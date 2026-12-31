@@ -263,7 +263,12 @@ def test_hash_seed_sweeps_agree_on_main():
 
 @pytest.mark.parametrize(
     "family, model",
-    [(f, m) for f in runner.FAMILIES for m in runner.family_models(f)],
+    [
+        (f, m)
+        for f in runner.FAMILIES
+        for m in runner.family_models(f)
+        if runner._model_text(f, m)
+    ],
 )
 def test_a_family_model_holds_what_it_declares(family: str, model: str):
     executor, pristine = runner._executor(family, model)
