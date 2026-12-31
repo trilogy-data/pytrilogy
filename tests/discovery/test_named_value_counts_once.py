@@ -271,3 +271,99 @@ def test_a_max_repeats_cannot_change_reads_one_stream(spelling: str):
     sql, rows = answer(REPEAT_BLIND, value, spelling, select)
     assert set(rows) == {(2, None, 1), (9, 9, 2), (None, None, 1)}, sql
     assert sql.count("JOIN") == 2, sql
+
+
+NULL_KEYS = """
+key line_id int;
+key supplier_id int;
+property line_id.qty int;
+property supplier_id.weight int;
+property supplier_id.kind string;
+datasource lines (line_id, supplier_id: {binding}supplier_id, qty) grain (line_id)
+query '''select * from (values (1,7,5), (2,7,5), (3,8,5), (4,7,2){null_lines})
+    t(line_id, supplier_id, qty)''';
+datasource suppliers (supplier_id, weight, kind) grain (supplier_id)
+query '''select * from (values (7,10,'e'), (8,20,'f'))
+    t(supplier_id, weight, kind)''';
+"""
+NO_NULL_LINE = NULL_KEYS.format(binding="?", null_lines="")
+NULL_LINES = NULL_KEYS.format(binding="?", null_lines=", (5,null,5), (6,null,5)")
+PARTIAL_NULL_LINES = NULL_KEYS.format(
+    binding="~?", null_lines=", (5,null,5), (6,null,5)"
+)
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize(
+    "value, outputs, no_null, nulls",
+    [
+        ("coalesce(weight, 1) * 2", "sum({v}) as m", [(60,)], [(64,)]),
+        ("case when weight > 10 then 3 else 1 end", "sum({v}) as m", [(4,)], [(6,)]),
+        (
+            "coalesce(weight, 1)",
+            "sum({v}) as m, sum(weight) as w",
+            [(30, 30)],
+            [(32, 30)],
+        ),
+        ("coalesce(weight, 1)", "qty, count({v}) as n", [(5, 2)], [(5, 4)]),
+        (
+            "coalesce(weight, 1)",
+            "supplier_id, sum({v}) as m",
+            [(7, 10), (8, 20)],
+            [(7, 10), (8, 20), (None, 2)],
+        ),
+        ("coalesce(weight, 1)", "count_distinct({v}) as n", [(2,)], [(3,)]),
+    ],
+)
+@pytest.mark.parametrize(
+    "model", [NO_NULL_LINE, NULL_LINES, PARTIAL_NULL_LINES], ids=["none", "nulls", "~"]
+)
+def test_a_value_on_a_nullable_key_counts_once_per_member_and_per_null_row(
+    model: str, value: str, outputs: str, no_null: list, nulls: list, spelling: str
+):
+    sql, rows = answer(model, value, spelling, f"where qty = 5 select {outputs};")
+    assert set(rows) == set(no_null if model == NO_NULL_LINE else nulls), sql
+    assert len(rows) == len(set(rows)), sql
+
+
+@pytest.mark.parametrize("spelling", ["inline", "named"])
+@pytest.mark.parametrize(
+    "value, agg, expected, kept_apart",
+    [
+        ("case when supplier_id is not null then 1 else 0 end", "sum", 2, False),
+        ("case when weight * 2 > 20 then 1 else 0 end", "sum", 1, False),
+        ("coalesce(weight, 0)", "sum", 30, False),
+        ("case when weight > 10 then 1 else 0 end", "count", 4, True),
+        ("case when weight is null then 1 else 0 end", "sum", 2, True),
+        ("case when weight > 10 or qty = 5 then 1 else 0 end", "count", 5, False),
+    ],
+)
+def test_null_rows_are_kept_apart_only_where_they_add_to_the_aggregate(
+    value: str, agg: str, expected: int, kept_apart: bool, spelling: str
+):
+    select = f"where qty = 5 select {agg}({{v}}) as m;"
+    sql, rows = answer(NULL_LINES, value, spelling, select)
+    assert rows == [(expected,)], sql
+    assert ('"supplier_id" is null THEN' in sql) == kept_apart, sql
+
+
+@pytest.mark.xfail(
+    strict=True, reason="one stream holds both keys, so a NULL supplier is read once"
+)
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_values_on_two_nullable_keys_each_count_their_null_rows(spelling: str):
+    model = NULL_LINES + """
+key part_id int;
+property part_id.price int;
+datasource line_parts (line_id, part_id: ?part_id) grain (line_id)
+query '''select * from (values (1,1), (2,1), (3,null), (4,1), (5,null), (6,null))
+    t(line_id, part_id)''';
+datasource parts (part_id, price) grain (part_id)
+query '''select 1 as part_id, 5 as price''';
+"""
+    select = (
+        "where qty = 5 select part_id, sum({v}) as m,"
+        " sum(coalesce(weight, 0) + coalesce(price, 0)) as c;"
+    )
+    sql, rows = answer(model, "coalesce(weight, 1)", spelling, select)
+    assert set(rows) == {(1, 10, 15), (None, 22, 20)}, sql

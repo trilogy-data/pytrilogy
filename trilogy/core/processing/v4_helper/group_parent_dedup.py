@@ -4,14 +4,13 @@ and the parents already at that grain."""
 from collections.abc import Mapping
 
 from trilogy.core.constants import ALL_ROWS_ADDRESS
-from trilogy.core.enums import Derivation, Purpose
+from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines
 from trilogy.core.models.build.functions import BuildAggregateWrapper
 from trilogy.core.processing.aggregate_rollup import (
     sourced_arguments,
-    sourced_function_arguments,
 )
 from trilogy.core.processing.nodes import GroupNode, MergeNode, SelectNode, StrategyNode
 
@@ -21,7 +20,7 @@ from .constants import (
 )
 from .group_parts import _unnested_addresses
 from .models import GroupAttrs
-from .network_nulls import null_sensitive
+from .null_key_rows import null_key_row_columns
 from .planned_key_widening import _row_source_parents
 from .planned_keys import _subtree_pinned_addresses
 from .projection import (
@@ -135,34 +134,6 @@ def _parents_already_at_input_grain(
         return False
     keys = set(input_grain)
     return all(_at_input_grain(parent, keys, environment) for parent in parents)
-
-
-def _counts_values_off_their_key(
-    outputs: list[BuildConcept],
-    primary_addrs: set[str],
-    parents: list[StrategyNode],
-    partials: Mapping[str, BuildConcept],
-) -> bool:
-    """Every argument a repeat could change takes a value on rows whose key is
-    NULL (`case ... else 'other'` on a line with no return). Those rows name no
-    one entity, so each is counted, and a dedup on the key would make them one.
-    A derived key is no such value: it ranges over its distinct members."""
-    nullable = {c.address for p in parents for c in p.resolve().nullable_concepts}
-    read = [
-        arg
-        for c in outputs
-        if c.address in primary_addrs
-        and isinstance(c.lineage, BuildAggregateWrapper)
-        and c.lineage.function.operator not in REPEAT_BLIND_AGGREGATES
-        for arg in sourced_function_arguments(c, partials)
-    ]
-    return bool(read) and all(
-        isinstance(arg, BuildConcept)
-        and arg.purpose != Purpose.KEY
-        and null_sensitive(arg)
-        and bool(arg.grain.components & nullable)
-        for arg in read
-    )
 
 
 def _scalar_of_aggregate(concept: BuildConcept) -> bool:
@@ -345,15 +316,20 @@ def _dedup_aggregate_input(
             parents, a.aggregate_input_grain, environment
         )
         and not _repeat_blind(outputs, primary_addrs, environment.partial_sources)
-        and not _counts_values_off_their_key(
-            outputs, primary_addrs, parents, environment.partial_sources
+    )
+    null_key_rows = (
+        null_key_row_columns(
+            outputs, primary_addrs, a.aggregate_input_grain, parents, environment
         )
+        if repeats_input
+        else []
     )
     # An input grain that is the group's own is one input row per group: each
     # aggregate is that row's value, read off the repeated rows without a dedup
     # (`QueryDatasource.at_grain_aggregates`). A subtotal row spans many groups.
     at_grain = (
         repeats_input
+        and not null_key_rows
         and a.aggregate_input_grain == a.grain_components
         and not any(environment.pass_of(c) is not None for c in outputs)
         and not _reads_inner_aggregate_rows(
@@ -380,6 +356,7 @@ def _dedup_aggregate_input(
     normalize_concepts = _dedup_columns(
         normalize_addrs, aggregate_args, parents, environment
     )
+    normalize_concepts.extend(null_key_rows)
     # a constant a parent hides (the all-rows marker) is free to show
     for parent in parents:
         shown = {
