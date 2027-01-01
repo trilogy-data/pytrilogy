@@ -37,9 +37,10 @@ select order_id, status;             -- unchanged: the expression's own grain
   (`formal/Trilogy/Population.lean`, `Pred.pinned`).
   Nor does an aggregate give one to a row naming none: over lines of which some
   name no supplier, `sum(coalesce(weight, 1))`, in total or per supplier,
-  defaults the suppliers alone. The plan computes the value on the suppliers'
-  rows, below the join that pads it (`group_parent_members`); the expression is
-  left as written. A group of another key (`by qty`), and a row that shows the
+  defaults the suppliers alone. The keyspace states the rows naming no member
+  of a key (`Keyspace.unnamed_regions`), and grouping gives the aggregates of
+  that key's members a bucket reading the other rows (`member_rows`); the
+  expression is left as written. A group of another key (`by qty`), and a row that shows the
   value itself, read the default.
 - **Nothing to absorb, no pin.** A null test of a column the WHERE already
   proves present says the same on every row kept, so it is left where it is

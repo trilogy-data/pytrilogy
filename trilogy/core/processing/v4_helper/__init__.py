@@ -14,8 +14,8 @@ Each stage of discovery lives in its own module:
                         _alternatives, _aggregates, _relations,
                         _conditions, _existence, over concept_graph_base)
     keyspace          : the plan's row universe (keyspace_regions,
-                        _region_reads, _witness, over keyspace_entities
-                        and keyspace_facts)
+                        _region_reads, _witness, _unnamed, over
+                        keyspace_entities and keyspace_facts)
     region_domains    : a region's own rows as a domain (region_domain_scope,
                         _feeds, _streams, over region_domain_base);
                         region_entry says where its rows enter
@@ -27,6 +27,8 @@ Each stage of discovery lives in its own module:
     group_rules       : stage 2: the per-derivation grouping rules
                         (group_rule_roots, _aggregates, _signatures, over
                         group_rule_base)
+    member_rows       : stage 2: the aggregates reading only the rows that
+                        name a member of a key
     condition_placement : stage 2: place the WHERE's atoms on groups
                         (steps: placement_atom, placement_relation_hosts,
                         placement_exposing, placement_scope, placement_base;
@@ -60,8 +62,8 @@ bottom of it reads build models:
 
     network_model       : the vocabulary: candidates, covers, obligations, cost
     network_build       : stage A: label the network (with its steps
-                          network_candidates and network_inputs, the ONLY
-                          build-model reader)
+                          network_candidates, network_inputs and
+                          network_nulls, the ONLY build-model reader)
     network_coalescing  : stage A: presence probes and union-join axis families
     network_topology    : how a cover hangs together; shared by the two stages
     network_obligations : what a partial cover still owes

@@ -6,7 +6,6 @@ from trilogy.core.enums import Derivation
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_determines_all
-from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.aggregate_rollup import reads_partial_coarser
 from trilogy.core.processing.nodes import (
     FilterNode,
@@ -19,6 +18,7 @@ from trilogy.core.processing.nodes import (
 from trilogy.core.processing.scan_partials import scan_partial_addresses
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS
+from .network_nulls import null_sensitive
 from .projection import (
     concept_satisfiable,
     parent_output_addresses,
@@ -176,23 +176,6 @@ def _pads_null_sensitive(node: StrategyNode, concept: BuildConcept) -> bool:
                 partial_is_full=node.partial_is_full,
             )
         )
-    )
-
-
-def computes_for_every_member(
-    node: StrategyNode, value: BuildConcept, keys: set[str]
-) -> bool:
-    """`node`'s rows are the members of `keys`, each of them, and hold what
-    `value` reads: no NULL key, and no binding that may lack a member."""
-    resolved = node.copy().resolve()
-    return (
-        isinstance(node, _WIDENABLE_PROJECTIONS)
-        and keys <= {o.address for o in node.output_concepts}
-        and not keys & {c.address for c in resolved.nullable_concepts}
-        and not keys & {c.address for c in resolved.partial_concepts}
-        and not _pads_null_sensitive(node, value)
-        and not _reads_pending_partial(node, value)
-        and renders_at(node, value, renderable_addresses(node))
     )
 
 

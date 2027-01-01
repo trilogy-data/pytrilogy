@@ -1,7 +1,7 @@
 """The reads the group graph elects and applies: grouping providers, folds,
 regrafts onto a candidate parent and the projections placed for them."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from trilogy.core import graph as nx
 from trilogy.core.enums import Derivation
@@ -36,6 +36,7 @@ from .group_graph_base import (
     trace_group_graph,
 )
 from .group_graph_sets import _concept_sets
+from .member_rows import drop_idle_member_tests, unnamed_defaults
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -55,7 +56,12 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
     """State the concept sets, elect folds, grouping providers and projections,
     then apply them; return the stated sets."""
     graph, edges, attrs, buckets = built.graph, built.edges, built.attrs, built.buckets
-    sets = _concept_sets(graph, edges, attrs, buckets, stmt.demand)
+    sets = replace(
+        _concept_sets(graph, edges, attrs, buckets, stmt.demand),
+        unnamed_defaults=unnamed_defaults(
+            graph, attrs, stmt.datasources, stmt.keyspace, stmt.environment
+        ),
+    )
     folds = _elect_folds(graph, edges, attrs, sets, stmt.concept_attrs)
     grouping = _elect_grouping_providers(graph, attrs, sets, stmt.environment, folds)
     placed = _place_projections(graph, edges, attrs, buckets, grouping)
@@ -85,6 +91,7 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
         stmt.environment,
         placed,
     )
+    drop_idle_member_tests(graph, edges, attrs, stmt.environment)
     trace_group_graph("sources regrafted", graph, edges, attrs)
     _read_through_groupings(graph, edges, attrs, sets, stmt)
     trace_group_graph("sources read through groupings", graph, edges, attrs)
@@ -565,7 +572,7 @@ def _synthetic_dimension_regraft_parent(
         return None
     # a pinned value is evaluated on the select's rows: a lookup at its reads'
     # own key holds none its anchors pad (`Pin.lookup_drops_padded_anchor`)
-    if sets.pin_anchors.get(gid):
+    if sets.pin_anchors.get(gid) or gid in sets.unnamed_defaults:
         return None
     key = set(current.grain_components)
     if not key:
@@ -870,6 +877,11 @@ def _elect_read(
     )
     if dimension is not None:
         return dimension
+    # an aggregate reads the value on its own rows, not off a sibling total
+    if any(
+        attrs[s].derivation == Derivation.AGGREGATE for s in group_graph.successors(gid)
+    ):
+        return None
     spine = _regraft_candidate(
         group_graph,
         group_edges,

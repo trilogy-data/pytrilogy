@@ -614,6 +614,9 @@ class MergeNodeJoins(StrategyNode):
             key_proofs=own.key_proofs,
             key_sources=own.key_sources,
             filtered_ids=filtered_ids,
+            rendered=tuple(
+                decompose_condition(self.conditions) if self.conditions else ()
+            ),
             padding_proofs=padding_proofs,
             coalescing_keys=(
                 graph.full_relation_keys() | graph.coalescing_relation_members()

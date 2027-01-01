@@ -34,7 +34,6 @@ from trilogy.core.optimizations.predicate_pushdown_removal import (
 from trilogy.core.optimizations.predicate_pushdown_safety import (
     _parent_materialized_addrs,
     _parent_nullable_in_cte,
-    _parent_pads_a_default,
     _passes_padding_a_child_adds,
     _predicate_safe_past_grouping,
     _predicate_safe_past_null_extension,
@@ -550,9 +549,7 @@ class PredicatePushdown(OptimizationRule):
                 f"and {candidate} is not null-rejecting; not pushing"
             )
             return False
-        if not _parent_holds_the_same_concepts(
-            candidate, parent_cte
-        ) or _parent_pads_a_default(candidate, cte, parent_cte):
+        if not _parent_holds_the_same_concepts(candidate, parent_cte):
             return False
         if _parent_holds_partial(candidate, parent_cte, inverse_map):
             self.debug(

@@ -255,7 +255,7 @@ def _entity_reads(
     if concept.purpose == Purpose.KEY and concept.derivation != Derivation.BASIC:
         return _merge_origins(concept, local, environment, graph)
     if concept.derivation == Derivation.BASIC and concept.lineage is not None:
-        addresses = expression_reads(concept.lineage)
+        addresses = _expr_reads(concept.lineage)
     else:
         addresses = _row_keys(concept) - {concept.address}
     return [
@@ -278,14 +278,14 @@ def _own_identity(concept: Concept, reads_outside: set[str]) -> bool:
     )
 
 
-def expression_reads(expr: Any) -> set[str]:
+def _expr_reads(expr: Any) -> set[str]:
     """Addresses `expr` reads rows of: an inline aggregate is read on its
     `by`, never on its argument's rows."""
     if isinstance(expr, ConceptRef):
         return {expr.address}
     if isinstance(expr, AggregateWrapper):
-        return set().union(*(expression_reads(b) for b in expr.by))
-    return set().union(*(expression_reads(child) for child in _child_exprs(expr)))
+        return set().union(*(_expr_reads(b) for b in expr.by))
+    return set().union(*(_expr_reads(child) for child in _child_exprs(expr)))
 
 
 def _own_keys(

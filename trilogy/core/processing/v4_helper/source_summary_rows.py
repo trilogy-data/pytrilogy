@@ -15,7 +15,6 @@ from trilogy.core.models.build.conditions import BoolExpr, BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
 from trilogy.core.models.build.functional_dependency import strict_fd_closure
-from trilogy.core.models.build.null_reads import absorbs_null
 from trilogy.core.processing.aggregate_rollup import (
     _datasource_has_matching_rollup_aggregate,
     _is_rollable_aggregate,
@@ -33,6 +32,7 @@ from trilogy.core.processing.v4_helper.condition_injection import condition_row_
 from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from trilogy.core.processing.v4_helper.models import pairing_keys
 from trilogy.core.processing.v4_helper.network_inputs import rollup_concepts_by_node
+from trilogy.core.processing.v4_helper.network_nulls import absorbs_null
 from trilogy.core.processing.v4_helper.projection import default_reads
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,

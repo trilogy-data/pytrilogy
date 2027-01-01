@@ -149,7 +149,7 @@ def _own_members(attrs: dict[str, GroupAttrs], gid: str) -> set[str]:
 
 def _atoms_at(attrs: dict[str, GroupAttrs], gid: str) -> list[BoolExpr]:
     """Atoms injected AT `gid` only. These become the WHERE for this node."""
-    return list(attrs[gid].condition_atoms)
+    return attrs[gid].applied_atoms
 
 
 def _replace_parents(node: StrategyNode, parents: list[StrategyNode]) -> None:

@@ -34,7 +34,7 @@ from trilogy.core.processing.nodes.base_node import (
     region_reads,
 )
 from trilogy.core.processing.nodes.select_node_v2 import row_chain
-from trilogy.utility import assume_unique
+from trilogy.utility import assume_unique, unique
 
 from .condition_injection import (
     condition_row_args,
@@ -697,11 +697,20 @@ def _trace_group_build(
     )
 
 
+def _lack_the_unnamed(node: StrategyNode, group: GroupAttrs) -> None:
+    """An aggregate of a key's members lacks the group naming none."""
+    key = group.member_key
+    if key is not None and key.address in {c.address for c in node.output_concepts}:
+        node.partial_concepts = unique([*node.partial_concepts, key], "address")
+        node.rebuild_cache()
+
+
 def _finished_group_node(
     inputs: _GroupInputs, ctx: _GroupBuild, node: StrategyNode
 ) -> StrategyNode:
     gid = inputs.gid
     node = _stamp_region_rows(node, gid, inputs.select_addrs, ctx)
+    _lack_the_unnamed(node, inputs.a)
     # Elide here, not only in the tree pass: consumers take their own copy
     # of this node, so a passthrough left standing becomes the SHARED
     # parent two single-column consumers each regroup over, and the merge

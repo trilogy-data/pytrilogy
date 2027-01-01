@@ -81,6 +81,7 @@ from .keyspace_facts import (
 )
 from .keyspace_region_reads import _region_reads, _RegionReads
 from .keyspace_regions import _completions, _entity_reach, _extension_region
+from .keyspace_unnamed import with_unnamed_regions
 from .keyspace_witness import RowsetWitness
 from .models import ConceptAttrs
 
@@ -226,22 +227,15 @@ def _base_region(reads: _RegionReads) -> Region:
     )
 
 
-def build_keyspace(
+def _keyspace(
     concept_attrs: dict[str, ConceptAttrs],
     mandatory_list: list[BuildConcept],
     environment: BuildEnvironment,
     conditions: list[BuildWhereClause],
+    facts: ModelFacts,
     scope: ScopeDatasources,
-    rowset_witnesses: tuple[RowsetWitness, ...] = (),
+    rowset_witnesses: tuple[RowsetWitness, ...],
 ) -> Keyspace:
-    """`scope` is the bindings the plan is built over (its graph's), or the
-    bindings as authored for the heal that decides them. `rowset_witnesses`
-    are the rowsets the plan reads, sources beside them.
-
-    The facts are read whether or not any `~` survives (pin-heal may have
-    dropped the last one): an entity is spelled by the same canonical
-    address either way, and a plan's keys are compared across plans."""
-    facts = _keyspace_facts(scope, environment, rowset_witnesses)
     licensed = _has_extension_license(scope.datasources) or any(
         w.licensed for w in rowset_witnesses
     )
@@ -290,6 +284,36 @@ def build_keyspace(
         & spans_in_play(regions),
         axis_arms=reads.axis_arms,
         canonical=canonical,
+    )
+
+
+def build_keyspace(
+    concept_attrs: dict[str, ConceptAttrs],
+    mandatory_list: list[BuildConcept],
+    environment: BuildEnvironment,
+    conditions: list[BuildWhereClause],
+    scope: ScopeDatasources,
+    rowset_witnesses: tuple[RowsetWitness, ...] = (),
+) -> Keyspace:
+    """`scope` is the bindings the plan is built over (its graph's), or the
+    bindings as authored for the heal that decides them. `rowset_witnesses`
+    are the rowsets the plan reads, sources beside them.
+
+    The facts are read whether or not any `~` survives (pin-heal may have
+    dropped the last one): an entity is spelled by the same canonical
+    address either way, and a plan's keys are compared across plans."""
+    facts = _keyspace_facts(scope, environment, rowset_witnesses)
+    keyspace = _keyspace(
+        concept_attrs,
+        mandatory_list,
+        environment,
+        conditions,
+        facts,
+        scope,
+        rowset_witnesses,
+    )
+    return with_unnamed_regions(
+        keyspace, facts, scope.datasources, conditions, environment
     )
 
 

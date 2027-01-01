@@ -80,6 +80,7 @@ def narrow_join_types(
             by_id,
             stream,
             proofs.padding_proofs,
+            proofs.rendered,
         )
         if isinstance(join, Join):
             padded |= padded_by(join, stream)

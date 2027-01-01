@@ -8,7 +8,6 @@ from collections.abc import Mapping
 from dataclasses import replace as dc_replace
 from datetime import date, datetime
 from enum import Enum
-from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, TypeGuard
 
 from trilogy.constants import PRESENCE_PROBE_PREFIX
@@ -27,7 +26,6 @@ from trilogy.core.enums import (
 )
 from trilogy.core.grain_pin import (
     absorbs_null,
-    expression_reads,
     grain_pin,
     inline_basic,
     is_null_absorbing,
@@ -455,40 +453,6 @@ class FactoryPins:
             and is_null_absorbing(expr)
             and not (is_null_test(expr) and self._holds(expr.left))
             and bool(self._pin_keys(expr, None))
-        )
-
-    def _defaults_a_member(self, expr: Any) -> TypeGuard[Function]:
-        """An inline NULL-absorbing value, itself or through a value it names,
-        of a key some rows name no member of (`coalesce(weight, 1)`, of a
-        `?supplier_id`): it builds as its own concept, so the plan can compute
-        it on the rows that do (`group_parent_members`)."""
-        if not isinstance(expr, Function) or not self._unnamed_keys:
-            return False
-        value = inline_basic(expr, self.environment)
-        return (
-            absorbs_null(value)
-            and not reads_nested_value(value)
-            and any(
-                key in self._unnamed_keys
-                for address in expression_reads(value)
-                if (read := self.environment.concepts.get(address)) is not None
-                for key in read.keys or ()
-            )
-        )
-
-    @cached_property
-    def _unnamed_keys(self) -> frozenset[str]:
-        """Keys a source binds nullable. One declared nullable has NULL among
-        its members."""
-        concepts = self.environment.concepts
-        return frozenset(
-            column.concept.address
-            for datasource in self.environment.datasources.values()
-            for column in datasource.columns
-            if Modifier.NULLABLE in column.modifiers
-            and column.concept.address in concepts
-            and concepts[column.concept.address].purpose == Purpose.KEY
-            and Modifier.NULLABLE not in concepts[column.concept.address].modifiers
         )
 
     def _nests(self, expr: Any) -> Any:

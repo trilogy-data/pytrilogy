@@ -505,6 +505,10 @@ def _cover_candidates(reads: _CoverReads, concept: BuildConcept) -> list[str]:
         for gid in candidates
         if not only_a_set(reads.group_graph, reads.group_edges, gid)
     ] or candidates
+    # an aggregate of a key's members lacks the group naming none
+    candidates = [
+        g for g in candidates if not attrs[g].lacks_unnamed(addr)
+    ] or candidates
     # A COALESCING mate carries only its own side's domain: a group that
     # never read the one hosting the concept itself misses that side's rows.
     if addr in reads.coalescing:

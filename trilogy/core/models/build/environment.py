@@ -266,16 +266,12 @@ class BuildEnvironment:
 
     @cached_property
     def unnamed_keys(self) -> frozenset[str]:
-        """Keys some table binds `?`: rows of it name no member. One declared
-        nullable has NULL among its members."""
-        return frozenset(
-            column.concept.address
-            for datasource in self.datasources.values()
-            if isinstance(datasource, BuildDatasource)
-            for column in datasource.columns
-            if column.optional
-            and column.concept.purpose == Purpose.KEY
-            and not column.concept.is_nullable
+        return frozenset().union(
+            *(
+                datasource.unnamed_keys
+                for datasource in self.datasources.values()
+                if isinstance(datasource, BuildDatasource)
+            )
         )
 
     def pass_of(self, concept: BuildConcept) -> BuildGroupingSets | None:

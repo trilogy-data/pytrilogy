@@ -660,7 +660,7 @@ def _group_reads(
             ins |= parent_addrs
         else:
             ins.add(concept_addr)
-    for atom in attrs[gid].condition_atoms:
+    for atom in attrs[gid].applied_atoms:
         for arg in atom.row_arguments:
             if arg.address not in fact.primary:
                 ins.add(arg.address)

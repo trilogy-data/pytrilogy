@@ -21,11 +21,9 @@ from .planned_key_sides import _origin_group, _region_reads_by_side
 from .region_reads import inline_arguments_taking_a_value, nameable
 
 
-def _named_argument(argument: BuildFunction | BuildConcept) -> BuildConcept:
+def _named_argument(argument: BuildFunction) -> BuildConcept:
     """A concept standing in for an inline aggregate argument, so the solid
     rows can carry its value through the join that pads them."""
-    if isinstance(argument, BuildConcept):
-        return argument
     name = generate_concept_name(argument)
     return BuildConcept(
         name=name,

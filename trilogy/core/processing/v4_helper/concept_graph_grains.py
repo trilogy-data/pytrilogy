@@ -31,7 +31,6 @@ from trilogy.core.models.build.functions import (
     BuildFunction,
 )
 from trilogy.core.models.build.lineage import BuildRowsetItem
-from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.build.rowsets import counted_key, rowset_of
 from trilogy.core.processing.aggregate_rollup import (
     sourced_function_arguments,
@@ -57,6 +56,7 @@ from .constants import (
     REPEAT_BLIND_AGGREGATES,
     ROW_SHAPE_BARRIER_DERIVATIONS,
 )
+from .network_nulls import null_sensitive
 from .projection import (
     lineage_existence_parts,
 )

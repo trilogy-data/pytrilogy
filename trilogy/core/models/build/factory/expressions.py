@@ -12,7 +12,6 @@ from trilogy.core.domain_minting import assemble_full_graph
 from trilogy.core.enums import (
     AggregateGroupingMode,
     Derivation,
-    FunctionClass,
     FunctionType,
     Modifier,
     Purpose,
@@ -158,10 +157,6 @@ class FactoryExpressions(FactoryPins):
                 isinstance(arg, (AggregateWrapper, FilterItem, WindowItem))
                 or (isinstance(arg, Function) and arg.operator == FunctionType.GROUP)
                 or (base.operator != FunctionType.GRAIN_PIN and self._pins_inline(arg))
-                or (
-                    base.operator in FunctionClass.AGGREGATE_FUNCTIONS.value
-                    and self._defaults_a_member(arg)
-                )
             ):
                 narg, _ = self.instantiate_concept(arg)
                 raw_args.append(narg)

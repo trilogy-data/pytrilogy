@@ -18,11 +18,9 @@ from trilogy.core.models.build.functional_dependency import (
 )
 from trilogy.core.models.build.functions import (
     BuildFilterItem,
-    BuildFunction,
     is_grain_pinned,
 )
 from trilogy.core.models.build.lineage import BuildRowsetItem
-from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.models.build.rowsets import handle_content
 from trilogy.core.processing.node_generators.presence_probe import (
     is_presence_probe,
@@ -32,6 +30,7 @@ from trilogy.core.processing.nodes.select_node_v2 import RowsetNode
 from trilogy.utility import append_new
 
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS, ROW_STREAM_DERIVATIONS
+from .network_nulls import null_sensitive
 
 
 def parent_output_addresses(node: StrategyNode) -> set[str]:
@@ -306,9 +305,7 @@ def satisfiable_from(
 
 def defaults_a_member(concept: BuildConcept, environment: BuildEnvironment) -> bool:
     """A row value that takes a default where a row names no member of what it
-    is a value of (`coalesce(weight, 1)`, of a `?supplier_id`). The aggregate
-    reading one computes it, inline or named, off rows that do
-    (`group_parent_members`): no group of its own stands between them."""
+    is a value of (`coalesce(weight, 1)`, of a `?supplier_id`)."""
     return (
         inline_scalar(concept)
         and bool(environment.unnamed_keys & set(concept.keys or ()))
@@ -326,15 +323,6 @@ def default_reads(
     if not defaults_a_member(concept, environment):
         return []
     return [s for s in concept.sources if s.derivation == Derivation.ROOT]
-
-
-def shows_value(expr: object, value: BuildConcept) -> bool:
-    """`expr` reads `value`, by name or written out."""
-    if isinstance(expr, BuildConcept):
-        return expr.address == value.address or shows_value(expr.lineage, value)
-    return isinstance(expr, BuildFunction) and (
-        expr == value.lineage or any(shows_value(arg, value) for arg in expr.arguments)
-    )
 
 
 def widen_projection(

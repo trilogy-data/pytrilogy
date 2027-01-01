@@ -15,7 +15,6 @@ from trilogy.core.enums import (
 from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.condition_atoms import decompose_condition
 from trilogy.core.models.build.conditions import BoolExpr
-from trilogy.core.models.build.null_reads import null_sensitive
 from trilogy.core.processing.nodes import (
     FilterNode,
     GroupNode,
@@ -29,6 +28,7 @@ from trilogy.core.processing.nodes.base_node import (
 )
 from trilogy.utility import UniqueList
 
+from .network_nulls import null_sensitive
 from .planned_key_widening import _widen_scan_chain
 from .projection import (
     parent_output_addresses,

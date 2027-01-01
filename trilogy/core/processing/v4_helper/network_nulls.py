@@ -1,5 +1,4 @@
-"""What a row value reads as where its inputs are NULL: null-sensitive and
-null-absorbing expressions."""
+"""Null reads of a network's expressions: null-sensitive and null-absorbing."""
 
 from __future__ import annotations
 

@@ -106,6 +106,60 @@ def test_an_inline_value_plans_as_a_named_one() -> None:
 
 
 @pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("where", ["", "where qty = 5 "])
+@pytest.mark.parametrize("named", [True, False])
+@pytest.mark.parametrize(
+    "value,aggregate,expected",
+    [
+        ("concat(kind, 'x')", "count", 2),
+        ("kind is null", "count", 2),
+        ("case kind when 'e' then 1 else 5 end", "sum", 6),
+        ("greatest(weight, 1)", "sum", 11),
+    ],
+)
+def test_a_function_skipping_nulls_defaults_members_alone(
+    model: str, where: str, named: bool, value: str, aggregate: str, expected: int
+) -> None:
+    define = f"auto g <- {value}; " if named else ""
+    argument = "g" if named else value
+    sql, rows = _run(model, f"{define}{where}select {aggregate}({argument}) as m;")
+    assert rows == [(expected,)], sql
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("where", ["", "where qty > 0 "])
+def test_a_line_value_beside_a_member_value(model: str, where: str) -> None:
+    sql, rows = _run(
+        model, f"{where}select supplier_id, sum(v) as m, sum(v * qty) as n;"
+    )
+    assert rows == [(7, 10, 120), (8, 1, 5), (None, None, 10)], sql
+    assert sql.count("JOIN") == (1 if model == "denormalised" else 2), sql
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize(
+    "where,joins",
+    [
+        ("weight > 3", 0),
+        ("kind = 'e'", 0),
+        ("kind = 'e' and qty = 5", 1),
+    ],
+)
+def test_a_filter_proving_the_member_adds_no_join(
+    model: str, where: str, joins: int
+) -> None:
+    sql, rows = _run(model, f"where {where} select supplier_id, sum(v) as m;")
+    assert rows == [(7, 10)], sql
+    assert sql.count("JOIN") == (0 if model == "denormalised" else joins), sql
+
+
+def test_a_total_off_a_whole_lookup_reads_the_lines_once() -> None:
+    sql, rows = _run("complete", "select supplier_id, sum(v) as m, sum(qty) as q;")
+    assert rows == [(7, 10, 12), (8, 1, 5), (None, None, 10)], sql
+    assert sql.count("JOIN") == 1, sql
+
+
+@pytest.mark.parametrize("model", MODELS)
 def test_a_value_inside_an_argument(model: str) -> None:
     sql, rows = _run(model, "where qty = 5 select sum(v * qty) as m;")
     assert rows == [(115,)], sql
