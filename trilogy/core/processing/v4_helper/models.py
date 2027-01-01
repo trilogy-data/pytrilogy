@@ -265,6 +265,10 @@ class GroupAttrs(_HeldKeys, Labelled):
     # genuinely recomputes over rows (a twin-reused value is read through,
     # and the extra WHERE would resurrect the redundant fact-rescan parent).
     conjunction_atoms: list[BoolExpr] = field(default_factory=list)
+    # a BASIC an aggregate reads, taking a default on rows naming no member of
+    # a key; and whether a lookup keyed by the member would lose it
+    is_member_default: bool = False
+    default_lost_in_lookup: bool = False
     # See `GroupBucket.member_key`.
     member_key: BuildConcept | None = None
     # A scalar handing FINAL rows a WHERE atom rejects
@@ -644,8 +648,6 @@ class ConceptSets:
     outputs: dict[str, frozenset[str]] = field(default_factory=dict)
     inputs: dict[str, frozenset[str]] = field(default_factory=dict)
     pin_anchors: dict[str, frozenset[str]] = field(default_factory=dict)
-    # the groups whose default a reader takes on rows naming no member
-    unnamed_defaults: frozenset[str] = frozenset()
 
     def outputs_of(self, gid: str) -> frozenset[str]:
         return self.outputs.get(gid, frozenset())

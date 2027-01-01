@@ -153,36 +153,49 @@ def _part(bucket: GroupBucket, members: list[int], key: BuildConcept) -> GroupBu
     )
 
 
-def unnamed_defaults(
+def mark_member_defaults(
     group_graph: nx.DiGraph,
     attrs: dict[str, GroupAttrs],
     datasources: Sequence[BuildDatasource],
     keyspace: Keyspace,
     environment: BuildEnvironment,
-) -> frozenset[str]:
-    """The groups whose default is read on the statement's own rows. An
-    aggregate takes it where a row names no member (`sum(v * qty)`), and a
-    lookup keyed by the member leaves it NULL there; nor does a lookup that may
-    lack a member spare an aggregate of the members its test."""
-    regions = {k: r for k, r in keyspace.unnamed_regions.items() if not r.is_empty}
-    whole = {k for k in regions if _holds_every_member(datasources, k)}
-    return frozenset(
-        gid
-        for gid, group in attrs.items()
-        if regions
-        and group.derivation == Derivation.BASIC
-        and any(
-            attrs[reader].derivation == Derivation.AGGREGATE
-            and ((key := attrs[reader].member_key) is None or key.address not in whole)
-            # a grain the value is part of reads it off the same rows
-            and attrs[reader].grain_components.isdisjoint(group.primary_members)
+) -> None:
+    """Mark the groups whose default an aggregate reads. One of other rows than
+    the member's takes it where a row names none (`sum(v * qty)`), and a lookup
+    keyed by the member leaves it NULL there; nor does a lookup that may lack a
+    member spare an aggregate of the members its test."""
+    for gid, group in attrs.items():
+        if group.derivation != Derivation.BASIC:
+            continue
+        readers = [
+            attrs[reader]
             for reader in group_graph.successors(gid)
+            if attrs[reader].derivation == Derivation.AGGREGATE
+        ]
+        keys = {
+            key
+            for key, region in keyspace.unnamed_regions.items()
+            if readers
+            and any(
+                _defaults(environment.concepts[a], key, region, keyspace, environment)
+                for a in group.primary_members
+            )
+        }
+        group.is_member_default = bool(keys)
+        live = {k for k in keys if not keyspace.unnamed_regions[k].is_empty}
+        group.default_lost_in_lookup = bool(live) and any(
+            not _reads_whole_lookup(reader, datasources)
+            # a grain the value is part of reads it off the same rows
+            and reader.grain_components.isdisjoint(group.primary_members)
+            for reader in readers
         )
-        and any(
-            _defaults(environment.concepts[a], k, region, keyspace, environment)
-            for a in group.primary_members
-            for k, region in regions.items()
-        )
+
+
+def _reads_whole_lookup(
+    reader: GroupAttrs, datasources: Sequence[BuildDatasource]
+) -> bool:
+    return reader.member_key is not None and _holds_every_member(
+        datasources, reader.member_key.address
     )
 
 
