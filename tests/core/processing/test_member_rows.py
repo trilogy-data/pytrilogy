@@ -153,6 +153,15 @@ def test_a_filter_proving_the_member_adds_no_join(
     assert sql.count("JOIN") == (0 if model == "denormalised" else joins), sql
 
 
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("beside", ["sum(1)", "count(coalesce(supplier_id, 0))"])
+def test_a_sibling_keeps_the_group_naming_no_member(model: str, beside: str) -> None:
+    sql, rows = _run(
+        model, f"where qty = 5 select supplier_id, sum(v) as m, {beside} as n;"
+    )
+    assert rows == [(7, 10, 1), (8, 1, 1), (None, None, 1)], sql
+
+
 def test_a_total_off_a_whole_lookup_reads_the_lines_once() -> None:
     sql, rows = _run("complete", "select supplier_id, sum(v) as m, sum(qty) as q;")
     assert rows == [(7, 10, 12), (8, 1, 5), (None, None, 10)], sql
