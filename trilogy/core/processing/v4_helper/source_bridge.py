@@ -21,6 +21,7 @@ from trilogy.core.processing.v4_helper.network_model import (
     SourceNetwork,
     SourceSolution,
 )
+from trilogy.core.processing.v4_helper.projection import defaults_a_member
 from trilogy.core.processing.v4_helper.source_request import (
     BridgePlan,
     SourceRequest,
@@ -153,7 +154,8 @@ def _carry_joined_scalars(
 ) -> None:
     """A requested scalar of columns no one chosen scan binds together
     (`len(native_ecoregions) + len(native_biomes)` off two species tables) is
-    no scan's column: the merge computes it on the joined rows."""
+    no scan's column: the merge computes it on the joined rows. Nor is the
+    default a joined row takes where it names no member of the scan."""
     carried = {concept.address for concept in bridge_concepts}
     for concept in _requested_concepts(request):
         if concept.address in carried:
@@ -161,7 +163,7 @@ def _carry_joined_scalars(
         leaves = _scalar_leaves(concept, carried, request.environment)
         if not leaves:
             continue
-        if any(
+        if not defaults_a_member(concept, request.environment) and any(
             _classes(leaves, network)
             <= _classes(network.candidates[node].bindings, network)
             for node in solution.sources

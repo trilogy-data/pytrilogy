@@ -35,6 +35,7 @@ from trilogy.core.processing.v4_helper.network_model import (
     datasource_identifiers,
 )
 from trilogy.core.processing.v4_helper.projection import (
+    defaults_a_member,
     inline_scalar,
     origin_inputs_sourceable,
 )
@@ -83,6 +84,26 @@ def _may_bind(
     return datasource.identifier in pinned
 
 
+def _pads_unnamed_rows(
+    datasource: BuildDatasource | BuildUnionDatasource,
+    concept: BuildConcept,
+    environment: BuildEnvironment,
+) -> bool:
+    """A row elsewhere may name no member of what `concept` is a value of, and
+    this scan holds the members alone: joined to it, that row is padded."""
+    keys = environment.unnamed_keys & set(concept.keys or ())
+    arms = (
+        datasource.children
+        if isinstance(datasource, BuildUnionDatasource)
+        else [datasource]
+    )
+    return defaults_a_member(concept, environment) and any(
+        column.concept.address in keys and not column.optional
+        for arm in arms
+        for column in arm.columns
+    )
+
+
 def _candidate(
     node: str,
     datasource: BuildDatasource | BuildUnionDatasource,
@@ -112,10 +133,12 @@ def _candidate(
     emitted = {
         address
         for address in emitted
-        if address not in partial
-        or (concept := _concept(address, environment)) is None
+        if (concept := _concept(address, environment)) is None
         or concept.spellings & stored
         or not null_sensitive(concept)
+        or not (
+            address in partial or _pads_unnamed_rows(datasource, concept, environment)
+        )
     }
     return SourceCandidate(
         node=node,

@@ -20,6 +20,8 @@ from trilogy.core.processing.aggregate_rollup import (
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 from trilogy.core.processing.v4_helper.network_coalescing import probe_owners
 from trilogy.core.processing.v4_helper.network_model import datasource_identifiers
+from trilogy.core.processing.v4_helper.projection import default_reads
+from trilogy.utility import unique
 
 
 def _emitted_addresses(graph: ReferenceGraph, node: str) -> set[str]:
@@ -86,14 +88,19 @@ def rollup_concepts_by_node(
 
 
 def owed_columns(
-    datasource: BuildDatasource | BuildUnionDatasource, rolled: list[BuildConcept]
+    datasource: BuildDatasource | BuildUnionDatasource,
+    rolled: list[BuildConcept],
+    environment: BuildEnvironment,
 ) -> dict[str, list[BuildConcept]]:
     """Each rolled `agg(x ? c)` -> the columns of `c` a lookup onto
     `datasource`'s rows must supply (`joined_condition_columns`)."""
     if not isinstance(datasource, BuildDatasource):
         return {}
     return {
-        concept.address: columns
+        concept.address: unique(
+            [r for c in columns for r in default_reads(c, environment) or [c]],
+            "address",
+        )
         for concept in rolled
         if (columns := joined_condition_columns(datasource, concept))
     }
@@ -181,7 +188,7 @@ def _network_inputs(
     owed_by_node = {
         node: owed
         for node, rolled in rollups.items()
-        if (owed := owed_columns(graph.datasources[node], rolled))
+        if (owed := owed_columns(graph.datasources[node], rolled, environment))
     }
     owed_addresses = {
         c.address for owed in owed_by_node.values() for cs in owed.values() for c in cs

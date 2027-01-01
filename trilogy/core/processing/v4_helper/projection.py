@@ -318,6 +318,16 @@ def defaults_a_member(concept: BuildConcept, environment: BuildEnvironment) -> b
     )
 
 
+def default_reads(
+    concept: BuildConcept, environment: BuildEnvironment
+) -> list[BuildConcept]:
+    """The columns a join supplies for a default (`defaults_a_member`), which
+    is computed on the joined rows: the join pads a row naming no member."""
+    if not defaults_a_member(concept, environment):
+        return []
+    return [s for s in concept.sources if s.derivation == Derivation.ROOT]
+
+
 def shows_value(expr: object, value: BuildConcept) -> bool:
     """`expr` reads `value`, by name or written out."""
     if isinstance(expr, BuildConcept):
