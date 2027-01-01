@@ -25,9 +25,11 @@ from trilogy.core.models.build.functions import (
 from trilogy.core.models.keyspace import Keyspace, Region
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
 
+from .constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from .edges import EdgeMap, lineage_predecessors
 from .extent_ownership import aggregates_nothing_on, null_on_padding
 from .models import GroupAttrs, GroupBucket, RootReason
+from .projection import lineage_crosses_row_shape_barrier
 
 
 def _content(value: object) -> object:
@@ -51,8 +53,16 @@ def _shows(expr: object, value: object) -> bool:
 def _is_of(
     value: object, key: str, keyspace: Keyspace, environment: BuildEnvironment
 ) -> bool:
-    """`key`'s member fixes `value`, which reads nothing of the row's own."""
+    """`key`'s member fixes `value`, which reads nothing of the row's own. An
+    aggregate by the key is no such value: the rows naming no member make a
+    group of it (`sum(qty) by item`)."""
     reads = [value] if isinstance(value, BuildConcept) else get_concept_arguments(value)
+    if any(
+        r.derivation in ROW_SHAPE_BARRIER_DERIVATIONS
+        or lineage_crosses_row_shape_barrier(r)
+        for r in reads
+    ):
+        return False
     keys = keyspace.entities_of({k for read in reads for k in read.keys or ()})
     return key in keys and strict_fd_determines_all(environment, {key}, keys)
 
