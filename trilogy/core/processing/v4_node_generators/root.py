@@ -24,6 +24,10 @@ from trilogy.core.processing.v4_helper.condition_injection import (
     inject_condition_at_node,
     split_existence_atoms,
 )
+from trilogy.core.processing.v4_helper.gate_members import (
+    defaults_a_lacking_member,
+    gated_members,
+)
 from trilogy.core.processing.v4_helper.history import V4History
 from trilogy.core.processing.v4_helper.projection import lineage_existence_only
 from trilogy.core.processing.v4_helper.source_planning import plan_source
@@ -277,6 +281,7 @@ def _resolve_root_condition_sources(
                 v4_history,
                 preexisting_conditions,
                 staged_conditions,
+                conditions,
             )
             sources.row_parents.append(row_node)
             rejoins.append(keys)
@@ -324,6 +329,7 @@ def _resolve_row_arg_source(
     v4_history: V4History,
     preexisting_conditions: BuildWhereClause | None,
     staged_conditions: list[BuildWhereClause] | None,
+    conditions: BuildWhereClause,
 ) -> tuple[StrategyNode, frozenset[str]]:
     """Re-source one group of condition row args from datasources, with the
     keys it rejoins `node` on: what it was searched for beside the args (an
@@ -358,6 +364,12 @@ def _resolve_row_arg_source(
     # over unfiltered rows and silently replaces the bounded one the group
     # graph planned.
     inherited = inherited + _staged_precondition_clauses(staged_conditions, row_args)
+    # Completing a key the aggregate's input binds partially only adds members
+    # it has no row of: NULL, as the rejoin pads them, short of a default.
+    complete_partials = not aggregate_only
+    if aggregate_only:
+        complete_partials = defaults_a_lacking_member(row_args, environment)
+        inherited = inherited + gated_members(row_args, conditions, environment)
     row_node = search_parent(
         row_search + correlation,
         environment,
@@ -365,10 +377,7 @@ def _resolve_row_arg_source(
         g,
         depth=1,
         conditions=inherited,
-        # This search rebuilds an aggregate's fact input, where a key
-        # carried by the fact is the intended population rather than an
-        # incomplete dimension projection.
-        complete_partials=not aggregate_only,
+        complete_partials=complete_partials,
         staged_conditions=staged_conditions,
     )
     if correlation and row_node is None:
@@ -380,7 +389,7 @@ def _resolve_row_arg_source(
             g,
             depth=1,
             conditions=inherited,
-            complete_partials=not aggregate_only,
+            complete_partials=complete_partials,
             staged_conditions=staged_conditions,
         )
     if row_node is None:

@@ -27,6 +27,8 @@ Each stage of discovery lives in its own module:
     group_rules       : stage 2: the per-derivation grouping rules
                         (group_rule_roots, _aggregates, _signatures, over
                         group_rule_base)
+    gate_members      : stage 3: which members of a key the source of an
+                        aggregate gate in the WHERE has to hold
     member_rows       : stage 2: the aggregates reading only the rows that
                         name a member of a key
     condition_placement : stage 2: place the WHERE's atoms on groups

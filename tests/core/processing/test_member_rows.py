@@ -432,3 +432,71 @@ def test_a_filtered_default_shown_under_another_name_is_joined_once(
     sql, rows = _run(model, "where v = 10 select line_id, v as g;")
     assert rows == [(1, 10), (2, 10), (4, 10)], sql
     assert sql.count("JOIN") == (model != "denormalised"), sql
+
+
+UNLISTED = MODELS["partial"].replace("(6, null, 5)", "(6, null, 5), (7, 9, 5)")
+
+
+def _gated(model: str, gate: str) -> tuple[str, list[int]]:
+    executor = Dialects.DUCK_DB.default_executor()
+    executor.parse_text(model)
+    query = f"where {gate} select line_id;"
+    sql = executor.generate_sql(query)[-1]
+    return sql, sorted(r[0] for r in executor.execute_text(query)[-1].fetchall())
+
+
+@pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
+@pytest.mark.parametrize(
+    "gate,expected,joins",
+    [
+        ("sum({v}) by supplier_id > 0", [1, 2, 3, 4, 7], 2),
+        ("sum({v}) by supplier_id > 5", [1, 2, 4], 2),
+        ("sum({v} ? qty = 5) by supplier_id > 0", [1, 2, 3, 4, 7], 2),
+        ("count({v}) by supplier_id > 0", [1, 2, 3, 4, 7], 2),
+        ("count({v}) by supplier_id = 0", [5, 6], 3),
+        ("sum({v}) by supplier_id is null", [5, 6], 3),
+        ("sum({v}) by supplier_id > 0 and sum(qty) by qty > 5", [1, 2, 3, 7], 4),
+        (
+            "(sum({v}) by supplier_id > 0 or sum(qty) by supplier_id > 5)",
+            [1, 2, 3, 4, 5, 6, 7],
+            3,
+        ),
+    ],
+)
+def test_a_gate_defaults_a_member_its_table_lacks(
+    value: str, gate: str, expected: list[int], joins: int
+) -> None:
+    sql, lines = _gated(UNLISTED, gate.format(v=value))
+    assert lines == expected, sql
+    assert sql.count("JOIN") <= joins, sql
+
+
+@pytest.mark.parametrize(
+    "gate,expected",
+    [
+        ("sum(weight) by supplier_id > 0", [1, 2, 4]),
+        ("sum(weight) by supplier_id is null", [3, 5, 6, 7]),
+        ("count(weight) by supplier_id = 0", [3, 5, 6, 7]),
+        ("sum(qty) by supplier_id > 5", [1, 2, 4, 5, 6]),
+    ],
+)
+def test_a_gate_with_no_default_reads_the_partial_table_alone(
+    gate: str, expected: list[int]
+) -> None:
+    sql, lines = _gated(UNLISTED, gate)
+    assert lines == expected, sql
+    assert sql.count("JOIN") <= 1, sql
+
+
+def test_a_gate_on_a_partial_fact_key_reads_the_fact_alone() -> None:
+    model = MODELS["complete"].replace("?supplier_id", "~?supplier_id")
+    sql, lines = _gated(model, "sum(qty) by supplier_id > 5")
+    assert lines == [1, 2, 4, 5, 6], sql
+    assert sql.count("suppliers") == 0, sql
+
+
+@pytest.mark.parametrize("model", ["complete", "denormalised"])
+def test_a_gate_rejecting_null_joins_back_once(model: str) -> None:
+    sql, lines = _gated(MODELS[model], "sum(v) by supplier_id > 0")
+    assert lines == [1, 2, 3, 4], sql
+    assert sql.count("JOIN") == 1, sql

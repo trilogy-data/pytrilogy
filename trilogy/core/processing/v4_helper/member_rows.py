@@ -32,7 +32,7 @@ from .models import GroupAttrs, GroupBucket, RootReason
 from .projection import lineage_crosses_row_shape_barrier
 
 
-def _content(value: object) -> object:
+def unfiltered(value: object) -> object:
     """What a filter keeps rows of, NULL wherever its content is."""
     lineage = value.lineage if isinstance(value, BuildConcept) else value
     return lineage.content if isinstance(lineage, BuildFilterItem) else value
@@ -95,7 +95,7 @@ def _member_key(
     shows it."""
     grain = bucket.grain_components - {ALL_ROWS_ADDRESS}
     shown = [environment.concepts[a] for a in grain if a in environment.concepts]
-    arguments = [_content(arg) for arg in _arguments(aggregate)]
+    arguments = [unfiltered(arg) for arg in aggregate_arguments(aggregate)]
     values = [v for v in arguments if not any(_shows(c, v) for c in shown)]
     for key, region in keyspace.unnamed_regions.items():
         if region.is_empty and not bucket.label:
@@ -231,12 +231,12 @@ def drop_idle_member_tests(
         if looked_up and all(
             looked_up & concepts_implied_non_null(argument)
             for member in group.primary_members
-            for argument in _arguments(environment.concepts[member])
+            for argument in aggregate_arguments(environment.concepts[member])
         ):
             group.member_key = None
 
 
-def _arguments(aggregate: BuildConcept) -> Sequence[object]:
+def aggregate_arguments(aggregate: BuildConcept) -> Sequence[object]:
     lineage = aggregate.lineage
     return (
         lineage.function.arguments if isinstance(lineage, BuildAggregateWrapper) else ()

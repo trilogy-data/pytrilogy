@@ -42,6 +42,11 @@ select order_id, status;             -- unchanged: the expression's own grain
   that key's members a bucket reading the other rows (`member_rows`); the
   expression is left as written. A group of another key (`by qty`), and a row that shows the
   value itself, read the default.
+  A member its own table lacks (`supplier_id: ~supplier_id`) is still a member,
+  and has the default: an aggregate gate (`where sum(coalesce(weight, 1)) by
+  supplier_id > 0`) reads the key from a source holding all of them. A gate
+  with no default reads the partial table alone, as the join back pads the
+  missing member NULL (`gate_members`).
 - **Nothing to absorb, no pin.** A null test of a column the WHERE already
   proves present says the same on every row kept, so it is left where it is
   (`grain_pin.present_under`).
