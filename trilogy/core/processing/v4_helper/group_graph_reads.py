@@ -89,7 +89,7 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
         stmt.environment,
         placed,
     )
-    drop_idle_member_tests(graph, edges, attrs, stmt.environment)
+    drop_idle_member_tests(graph, edges, attrs, stmt.datasources, stmt.environment)
     trace_group_graph("sources regrafted", graph, edges, attrs)
     _read_through_groupings(graph, edges, attrs, sets, stmt)
     trace_group_graph("sources read through groupings", graph, edges, attrs)

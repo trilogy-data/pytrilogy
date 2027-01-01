@@ -31,10 +31,23 @@ query '''select * from (values (1, 7, 5, 10, 'e'), (2, 7, 5, 10, 'e'),
 """,
 }
 
+SPLIT_SUPPLIERS = (
+    LINES.replace("kind string", "kind enum<string>['big', 'small']") + """
+datasource lines (line_id, supplier_id: ?supplier_id) grain (line_id)
+query '''select * from (values (1, 7), (2, 8), (3, null)) t(line_id, supplier_id)''';
+partial datasource big (supplier_id, weight: ?weight, kind) grain (supplier_id)
+complete where kind = 'big'
+query '''select 7 as supplier_id, 10 as weight, 'big' as kind''';
+partial datasource small (supplier_id, weight: ?weight, kind) grain (supplier_id)
+complete where kind = 'small'
+query '''select 8 as supplier_id, null::int as weight, 'small' as kind''';
+"""
+)
+
 
 def _run(model: str, query: str) -> tuple[str, list[tuple]]:
     executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(MODELS[model])
+    executor.parse_text(SPLIT_SUPPLIERS if model == "split" else MODELS[model])
     sql = executor.generate_sql(query)[-1]
     rows = [tuple(r) for r in executor.execute_text(query)[-1].fetchall()]
     return sql, sorted(rows, key=str)
@@ -240,6 +253,26 @@ def test_a_filter_on_the_default_keeps_the_null_group(
     assert rows[-1][1:] == absent, sql
 
 
+@pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
+@pytest.mark.parametrize("where", ["v > 0", "v + 1 > 1", "coalesce(weight, 1) > 0"])
+@pytest.mark.parametrize("model", MODELS)
+def test_a_filter_on_the_default_alone_keeps_the_null_group(
+    model: str, where: str, value: str
+) -> None:
+    sql, rows = _run(
+        model, f"where {where} select supplier_id, sum({value}) as m, sum(qty) as q;"
+    )
+    assert rows == [(7, 10, 12), (8, 1, 5), (None, None, 10)], sql
+    assert sql.count("JOIN") <= 2, sql
+
+
+@pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
+def test_a_filtered_count_off_a_whole_lookup_reads_the_lines_once(value: str) -> None:
+    sql, rows = _run("complete", f"select supplier_id, count({value} ? qty = 5) as m;")
+    assert rows == [(7, 1), (8, 1), (None, 0)], sql
+    assert sql.count("JOIN") == 1, sql
+
+
 @pytest.mark.parametrize("model", MODELS)
 def test_a_filter_on_the_default_keeps_the_lines_of_a_total(model: str) -> None:
     query = "where qty > 0 and v > 0 select sum(v) as m, count(line_id) as c;"
@@ -360,30 +393,26 @@ def test_a_renamed_default_beside_its_total_repeats_no_line(model: str) -> None:
     assert [r[2] for r in rows[:4]] == [10, 10, 1, 10], sql
 
 
-SPLIT_SUPPLIERS = LINES + """
-datasource lines (line_id, supplier_id: ?supplier_id) grain (line_id)
-query '''select * from (values (1, 7), (2, 8), (3, null)) t(line_id, supplier_id)''';
-partial datasource big (supplier_id, weight: ?weight, kind) grain (supplier_id)
-complete where kind = 'big'
-query '''select 7 as supplier_id, 10 as weight, 'big' as kind''';
-partial datasource small (supplier_id, weight: ?weight, kind) grain (supplier_id)
-complete where kind = 'small'
-query '''select 8 as supplier_id, null::int as weight, 'small' as kind''';
-"""
+@pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
+def test_a_filter_on_the_default_over_split_suppliers(value: str) -> None:
+    sql, rows = _run("split", f"where {value} > 0 select line_id, v;")
+    assert rows == [(1, 10), (2, 1), (3, 1)], sql
 
 
 @pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
-def test_a_filter_on_the_default_over_split_suppliers(value: str) -> None:
-    executor = Dialects.DUCK_DB.default_executor()
-    executor.parse_text(
-        SPLIT_SUPPLIERS.replace(
-            "property supplier_id.kind string",
-            "property supplier_id.kind enum<string>['big', 'small']",
-        )
-    )
-    query = f"where {value} > 0 select line_id, v order by line_id asc;"
-    rows = [tuple(r) for r in executor.execute_text(query)[-1].fetchall()]
-    assert rows == [(1, 10), (2, 1), (3, 1)]
+@pytest.mark.parametrize(
+    "select,expected",
+    [
+        ("sum({v}) as m", [(11,)]),
+        ("sum({v}) as m, count(line_id) as c", [(11, 3)]),
+        ("supplier_id, sum({v}) as m", [(7, 10), (8, 1), (None, None)]),
+    ],
+)
+def test_split_suppliers_default_members_alone(
+    select: str, expected: list[tuple], value: str
+) -> None:
+    sql, rows = _run("split", f"where line_id < 4 select {select.format(v=value)};")
+    assert rows == expected, sql
 
 
 TOTALS = """
@@ -493,6 +522,27 @@ def test_a_gate_on_a_partial_fact_key_reads_the_fact_alone() -> None:
     sql, lines = _gated(model, "sum(qty) by supplier_id > 5")
     assert lines == [1, 2, 4, 5, 6], sql
     assert sql.count("suppliers") == 0, sql
+
+
+@pytest.mark.parametrize("model", MODELS)
+@pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
+def test_a_gate_rejecting_the_null_group_spares_the_select_its_test(
+    model: str, value: str
+) -> None:
+    sql, rows = _run(
+        model,
+        f"where sum({value}) by supplier_id > 0"
+        f" select supplier_id, count({value} ? qty = 5) as m;",
+    )
+    assert rows == [(7, 1), (8, 1)], sql
+    assert sql.count("JOIN") <= (3 if model == "partial" else 2), sql
+    sql, rows = _run(
+        model,
+        f"where sum({value}) by supplier_id > 0"
+        f" select supplier_id, sum({value}) as m, sum(qty) as q;",
+    )
+    assert rows == [(7, 10, 12), (8, 1, 5)], sql
+    assert sql.count("JOIN") <= (5 if model == "partial" else 3), sql
 
 
 @pytest.mark.parametrize("model", ["complete", "denormalised"])

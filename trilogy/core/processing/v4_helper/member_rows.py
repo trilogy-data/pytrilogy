@@ -28,7 +28,7 @@ from trilogy.core.processing.node_generators.presence_probe import is_presence_p
 from .constants import ROW_SHAPE_BARRIER_DERIVATIONS
 from .edges import EdgeMap, lineage_predecessors
 from .extent_ownership import aggregates_nothing_on, null_on_padding
-from .models import GroupAttrs, GroupBucket, RootReason
+from .models import DepthLabel, GroupAttrs, GroupBucket, RootReason
 from .projection import lineage_crosses_row_shape_barrier
 
 
@@ -50,7 +50,7 @@ def _shows(expr: object, value: object) -> bool:
     )
 
 
-def _is_of(
+def fixed_by_member(
     value: object, key: str, keyspace: Keyspace, environment: BuildEnvironment
 ) -> bool:
     """`key`'s member fixes `value`, which reads nothing of the row's own. An
@@ -75,7 +75,7 @@ def _defaults(
     environment: BuildEnvironment,
 ) -> bool:
     return (
-        _is_of(value, key, keyspace, environment)
+        fixed_by_member(value, key, keyspace, environment)
         and not null_on_padding(value, region, keyspace, environment)
         and not (
             isinstance(value, BuildConcept)
@@ -173,32 +173,57 @@ def mark_member_defaults(
     """Mark the groups whose default an aggregate reads. One of other rows than
     the member's takes it where a row names none (`sum(v * qty)`), and a lookup
     keyed by the member leaves it NULL there; nor does a lookup that may lack a
-    member spare an aggregate of the members its test."""
-    for gid, group in attrs.items():
-        if group.derivation != Derivation.BASIC:
-            continue
-        readers = [
+    member spare an aggregate of the members its test. Nor one the WHERE's own
+    default (`v > 0`) would be tested in: it holds none of the rows naming no
+    member, which pass."""
+    readers = {
+        gid: [
             attrs[reader]
             for reader in group_graph.successors(gid)
             if attrs[reader].derivation == Derivation.AGGREGATE
         ]
-        keys = {
-            key
-            for key, region in keyspace.unnamed_regions.items()
-            if readers
-            and any(
-                _defaults(environment.concepts[a], key, region, keyspace, environment)
-                for a in group.primary_members
-            )
-        }
-        group.is_member_default = bool(keys)
-        live = {k for k in keys if not keyspace.unnamed_regions[k].is_empty}
-        group.default_lost_in_lookup = bool(live) and any(
-            not _reads_whole_lookup(reader, datasources)
+        for gid, group in attrs.items()
+        if group.derivation == Derivation.BASIC
+    }
+    keys = {
+        gid: _defaulted_keys(attrs[gid], keyspace, environment)
+        for gid, read_by in readers.items()
+        if read_by
+    }
+    live = {
+        gid: {k for k in found if not keyspace.unnamed_regions[k].is_empty}
+        for gid, found in keys.items()
+    }
+    tested = {
+        k
+        for gid, found in live.items()
+        if attrs[gid].depth_label == DepthLabel.D1
+        # not one an aggregate gate reads
+        and any(r.depth_label != DepthLabel.D1 for r in readers[gid])
+        for k in found
+    }
+    for gid, found in keys.items():
+        group = attrs[gid]
+        group.is_member_default = bool(found)
+        group.default_lost_in_lookup = bool(live[gid]) and any(
+            (live[gid] & tested or not _reads_whole_lookup(reader, datasources))
             # a grain the value is part of reads it off the same rows
             and reader.grain_components.isdisjoint(group.primary_members)
-            for reader in readers
+            for reader in readers[gid]
         )
+
+
+def _defaulted_keys(
+    group: GroupAttrs, keyspace: Keyspace, environment: BuildEnvironment
+) -> set[str]:
+    return {
+        key
+        for key, region in keyspace.unnamed_regions.items()
+        if any(
+            _defaults(environment.concepts[a], key, region, keyspace, environment)
+            for a in group.primary_members
+        )
+    }
 
 
 def _reads_whole_lookup(
@@ -213,6 +238,7 @@ def drop_idle_member_tests(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
     attrs: dict[str, GroupAttrs],
+    datasources: Sequence[BuildDatasource],
     environment: BuildEnvironment,
 ) -> None:
     """An aggregate reading its values off a lookup of every member finds them
@@ -220,16 +246,28 @@ def drop_idle_member_tests(
     for gid, group in attrs.items():
         if group.member_key is None:
             continue
+        parents = lineage_predecessors(group_graph, group_edges, gid)
+        # `v ? qty = 5` is NULL wherever the `v` it reads is
+        if _reads_whole_lookup(group, datasources):
+            parents = [
+                *parents,
+                *(
+                    source
+                    for parent in parents
+                    if attrs[parent].derivation == Derivation.FILTER
+                    for source in lineage_predecessors(group_graph, group_edges, parent)
+                ),
+            ]
         looked_up = {
             address
-            for parent in lineage_predecessors(group_graph, group_edges, gid)
+            for parent in parents
             if _reads_lookup(
                 parent, group.member_key.address, group_graph, group_edges, attrs
             )
             for address in attrs[parent].primary_members
         }
         if looked_up and all(
-            looked_up & concepts_implied_non_null(argument)
+            looked_up & concepts_implied_non_null(unfiltered(argument))
             for member in group.primary_members
             for argument in aggregate_arguments(environment.concepts[member])
         ):
