@@ -35,6 +35,18 @@ select order_id, status;             -- unchanged: the expression's own grain
   nothing, and `where order_id is null select order_id` makes up no order: a
   select with no other key has no row lacking the inputs
   (`formal/Trilogy/Population.lean`, `Pred.pinned`).
+  Nor does an aggregate give one to a row naming none: over lines of which some
+  name no supplier, `sum(coalesce(weight, 1))`, in total or per supplier,
+  defaults the suppliers alone. The keyspace states the rows naming no member
+  of a key (`Keyspace.unnamed_regions`), and grouping gives the aggregates of
+  that key's members a bucket reading the other rows (`member_rows`); the
+  expression is left as written. A group of another key (`by qty`), and a row that shows the
+  value itself, read the default.
+  A member its own table lacks (`supplier_id: ~supplier_id`) is still a member,
+  and has the default: an aggregate gate (`where sum(coalesce(weight, 1)) by
+  supplier_id > 0`) reads the key from a source holding all of them. A gate
+  with no default reads the partial table alone, as the join back pads the
+  missing member NULL (`gate_members`).
 - **Nothing to absorb, no pin.** A null test of a column the WHERE already
   proves present says the same on every row kept, so it is left where it is
   (`grain_pin.present_under`).

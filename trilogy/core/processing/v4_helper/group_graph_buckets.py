@@ -32,6 +32,7 @@ from .group_graph_base import (
 from .group_rule_base import _lineage_reach
 from .group_rules import DEFAULT_RULE, GROUPING_RULES
 from .joined_rows import host_joined_rows
+from .member_rows import split_member_aggregates
 from .models import (
     ConceptAttrs,
     FinalAssemblyContract,
@@ -379,6 +380,8 @@ def _assigned_buckets(
         buckets, primary_group, partition.domains, stmt.keyspace, stmt.environment
     )
     trace_buckets("carried-only row streams split", buckets, primary_group)
+    split_member_aggregates(buckets, primary_group, stmt.keyspace, stmt.environment)
+    trace_buckets("member aggregates split", buckets, primary_group)
     return primary_group, buckets, partition
 
 

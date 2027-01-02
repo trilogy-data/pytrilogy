@@ -36,6 +36,7 @@ from .group_graph_base import (
     trace_group_graph,
 )
 from .group_graph_sets import _concept_sets
+from .member_rows import drop_idle_member_tests, mark_member_defaults
 from .models import (
     ConceptAttrs,
     ConceptSets,
@@ -55,6 +56,9 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
     """State the concept sets, elect folds, grouping providers and projections,
     then apply them; return the stated sets."""
     graph, edges, attrs, buckets = built.graph, built.edges, built.attrs, built.buckets
+    mark_member_defaults(
+        graph, attrs, stmt.datasources, stmt.keyspace, stmt.environment
+    )
     sets = _concept_sets(graph, edges, attrs, buckets, stmt.demand)
     folds = _elect_folds(graph, edges, attrs, sets, stmt.concept_attrs)
     grouping = _elect_grouping_providers(graph, attrs, sets, stmt.environment, folds)
@@ -85,6 +89,7 @@ def _elect_and_apply_reads(stmt: _GroupGraphInputs, built: _BuiltGroups) -> Conc
         stmt.environment,
         placed,
     )
+    drop_idle_member_tests(graph, edges, attrs, stmt.datasources, stmt.environment)
     trace_group_graph("sources regrafted", graph, edges, attrs)
     _read_through_groupings(graph, edges, attrs, sets, stmt)
     trace_group_graph("sources read through groupings", graph, edges, attrs)
@@ -334,7 +339,8 @@ def _regraft_candidate(
     merge.
     """
     needed = sets.inputs_of(gid)
-    if not needed:
+    # an aggregate reads a member's default on its own rows, not a sibling's
+    if not needed or (allow_partial and attrs[gid].is_member_default):
         return None
     req = _regraft(
         group_graph,
@@ -565,7 +571,7 @@ def _synthetic_dimension_regraft_parent(
         return None
     # a pinned value is evaluated on the select's rows: a lookup at its reads'
     # own key holds none its anchors pad (`Pin.lookup_drops_padded_anchor`)
-    if sets.pin_anchors.get(gid):
+    if sets.pin_anchors.get(gid) or current.default_lost_in_lookup:
         return None
     key = set(current.grain_components)
     if not key:

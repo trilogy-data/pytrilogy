@@ -96,6 +96,7 @@ class KeyspaceTrace:
     witnessed: dict[str, str]
     unread_spans: list[str]
     value_null_spans: list[str]
+    unnamed_regions: dict[str, str]
     axis_arms: list[list[str]]
     padding_nulls: list[PaddingNullTrace]
     output_demanded_spans: list[str]

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 from trilogy.core.enums import JoinType
+from trilogy.core.models.build.conditions import BoolExpr
 from trilogy.core.models.execute.datasource import SourceJoin
 from trilogy.core.models.execute.joins import Join
 from trilogy.core.models.execute.sources import UnnestJoin
@@ -66,6 +67,8 @@ class JoinProofs:
     key_proofs: set[str] = field(default_factory=set)
     key_sources: Mapping[str, str] = field(default_factory=dict)
     filtered_ids: set[str] = field(default_factory=set)
+    # the atoms the merge tests itself
+    rendered: tuple[BoolExpr, ...] = ()
     # per filtered source, each request atom it applied as the proof sets of
     # its disjuncts (`padding_disjuncts`)
     padding_proofs: Mapping[str, list[list[set[str]]]] = field(default_factory=dict)

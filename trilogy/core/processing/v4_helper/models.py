@@ -2,16 +2,19 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from trilogy.constants import MagicConstants
 from trilogy.core import graph as nx
 from trilogy.core.constants import ALL_ROWS_ADDRESS
 from trilogy.core.enums import (
     AggregateGroupingMode,
+    ComparisonOperator,
     Derivation,
     FunctionType,
     Granularity,
     Purpose,
 )
-from trilogy.core.models.build.conditions import BoolExpr
+from trilogy.core.models.build.concept import BuildConcept
+from trilogy.core.models.build.conditions import BoolExpr, BuildComparison
 from trilogy.core.models.keyspace import Keyspace
 from trilogy.core.processing.nodes import StrategyNode
 
@@ -262,6 +265,12 @@ class GroupAttrs(_HeldKeys, Labelled):
     # genuinely recomputes over rows (a twin-reused value is read through,
     # and the extra WHERE would resurrect the redundant fact-rescan parent).
     conjunction_atoms: list[BoolExpr] = field(default_factory=list)
+    # a BASIC an aggregate reads, taking a default on rows naming no member of
+    # a key; and whether a lookup keyed by the member would lose it
+    is_member_default: bool = False
+    default_lost_in_lookup: bool = False
+    # See `GroupBucket.member_key`.
+    member_key: BuildConcept | None = None
     # A scalar handing FINAL rows a WHERE atom rejects
     # (`ConditionPlacement.carried_by`): its merge keeps them.
     keeps_rejected_rows: bool = False
@@ -343,11 +352,29 @@ class GroupAttrs(_HeldKeys, Labelled):
             null_member_spans=bucket.null_member_spans,
             dim_keys=bucket.dim_keys,
             reason=bucket.reason,
+            member_key=bucket.member_key,
         )
 
     @property
     def members(self) -> tuple[str, ...]:
         return (*self.primary_members, *self.carried_keys)
+
+    @property
+    def applied_atoms(self) -> list[BoolExpr]:
+        """What filters this group's rows: the WHERE's atoms, and its own
+        `member_key` test, which is no atom of the WHERE."""
+        if self.member_key is None:
+            return list(self.condition_atoms)
+        named = BuildComparison(
+            left=self.member_key,
+            right=MagicConstants.NULL,
+            operator=ComparisonOperator.IS_NOT,
+        )
+        return [*self.condition_atoms, named]
+
+    def lacks_unnamed(self, address: str) -> bool:
+        """The group naming no member is missing: `address` is read elsewhere."""
+        return self.member_key is not None and address not in self.primary_members
 
     @property
     def row_columns(self) -> frozenset[str]:
@@ -583,6 +610,9 @@ class GroupBucket(_HeldKeys, Labelled):
     null_member_spans: frozenset[str] = frozenset()
     dim_keys: frozenset[str] = frozenset()
     reason: RootReason | None = None
+    # The key whose members alone this aggregate reads: a row naming none has
+    # no value to default (`member_rows`).
+    member_key: BuildConcept | None = None
 
     def add_member(self, address: str, node_id: str, depth: DepthLabel) -> None:
         self.primary_members.append(address)

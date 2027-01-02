@@ -269,6 +269,9 @@ def keyspace(ks: Keyspace) -> KeyspaceTrace:
         witnessed=dict(sorted(ks.witnessed.items())),
         unread_spans=sorted(ks.unread_spans),
         value_null_spans=sorted(ks.value_null_spans),
+        unnamed_regions={
+            k: r.describe() for k, r in sorted(ks.unnamed_regions.items())
+        },
         axis_arms=[sorted(arm) for arm in ks.axis_arms],
         padding_nulls=[PaddingNullTrace(*p) for p in sorted(padding)],
         output_demanded_spans=sorted(ks.output_demanded_spans),

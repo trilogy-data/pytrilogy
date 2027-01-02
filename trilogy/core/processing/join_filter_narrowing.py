@@ -7,7 +7,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from trilogy.core.enums import JoinType
-from trilogy.core.models.build.concept import BuildConceptArgs
 from trilogy.core.models.build.condition_null_proofs import (
     gather_non_null_proofs,
     gather_or_groups,
@@ -45,7 +44,7 @@ class _PartnerFacts:
     identifiers: frozenset[str] = frozenset()
     # nullable keys of a side that applied the WHERE: its NULL-keyed rows passed
     filtered_nullable: frozenset[str] = frozenset()
-    # filter atoms every source of the side applied
+    # filter atoms every row of the side passes: each source's, and the merge's
     applied: tuple[BoolExpr, ...] = ()
 
 
@@ -85,11 +84,18 @@ def _partner_facts(
     )
 
 
-def _applies_all_of(source: GrainSource, partner: _PartnerFacts) -> bool:
-    """The partner applied every filter `source` did, so its rows passed
-    whatever narrowed `source`'s."""
+def _narrowed_apart_from_the_where(
+    source: GrainSource, keys: set[str], partner: _PartnerFacts
+) -> bool:
+    """Each filter `source` applied is one the partner applied too, or reads
+    only the join `keys`, which the partner holds: none rejects a row of the
+    partner's that its own `keys` do not show."""
     atoms = applied_atoms(source)
-    return bool(atoms) and all(any(a == b for b in partner.applied) for a in atoms)
+    return bool(atoms) and all(
+        {c.address for c in atom.row_arguments} <= keys
+        or any(atom == b for b in partner.applied)
+        for atom in atoms
+    )
 
 
 def _reads_partner(source: GrainSource, partner: _PartnerFacts) -> bool:
@@ -141,8 +147,8 @@ def _is_filter_population(
     # on the trees beside the trees' unnested lists), filters both sides
     # alike, so its narrowness is the `~`, not the WHERE.
     partial = _partial_addresses(source)
-    if (join_addresses & partial) - partner.partial and (
-        _filters_only_keys(source, join_addresses) or _applies_all_of(source, partner)
+    if (join_addresses & partial) - partner.partial and _narrowed_apart_from_the_where(
+        source, join_addresses, partner
     ):
         return False
     held = held_region_spans(source)
@@ -157,17 +163,6 @@ def _rejects_padding(source: GrainSource) -> bool:
     return any(
         gather_non_null_proofs(condition) or gather_or_groups(condition)
         for condition in collect_applied_conditions(source)
-    )
-
-
-def _filters_only_keys(source: GrainSource, keys: set[str]) -> bool:
-    """Whether every condition applied in `source` reads only the join `keys`,
-    which the other side holds too: it rejects none of `source`'s own rows."""
-    conditions = collect_applied_conditions(source)
-    return bool(conditions) and all(
-        isinstance(condition, BuildConceptArgs)
-        and {c.address for c in condition.row_arguments} <= keys
-        for condition in conditions
     )
 
 
@@ -188,6 +183,7 @@ def tighten_join_for_filtered_branch(
     by_id: dict[str, GrainSource],
     stream: frozenset[str] = frozenset(),
     padding_proofs: Mapping[str, list[list[set[str]]]] | None = None,
+    rendered: Sequence[BoolExpr] = (),
 ) -> None:
     """A side that IS the request WHERE's population must match every final
     row, so a join that null-extends it resurrects rows the WHERE rejected.
@@ -199,7 +195,8 @@ def tighten_join_for_filtered_branch(
     (a bucket no order references, beside a total per customer), whichever
     side the keys are read off. A total LEFT-joined on nothing is a lookup
     under a `union join` (`_keyless_type`): the stream holds rows of a side
-    its WHERE never read."""
+    its WHERE never read. `rendered` is what the merge tests itself, on every
+    row either side brings."""
     if not isinstance(join, Join) or not filtered_ids:
         return
     if _keyless_total_lookup(join):
@@ -233,12 +230,14 @@ def tighten_join_for_filtered_branch(
         left,
         regions=left.regions | held.regions,
         filtered_regions=left.filtered_regions | held.filtered_regions,
+        applied=(*left.applied, *rendered),
     )
     right = join.right
     right_filtered = _is_filter_population(
         right.identifier, by_id, filtered_ids, join_addresses, left
     )
     right_facts = _partner_facts([right], filtered_ids)
+    right_facts = replace(right_facts, applied=(*right_facts.applied, *rendered))
     left_filtered = any(
         _is_filter_population(
             identifier, by_id, filtered_ids, join_addresses, right_facts

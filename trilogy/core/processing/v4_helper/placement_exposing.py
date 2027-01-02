@@ -101,6 +101,10 @@ def _branch_outputs(
             continue
         own = set(buckets[gid].primary_members)
         covered_members |= own
+        # an aggregate of a key's members lacks the group naming none
+        if buckets[gid].member_key is not None:
+            held.append(own)
+            continue
         if gid in chosen_groups:
             own |= scope.carried[gid] | set(buckets[gid].grain_components)
             covered_members |= own

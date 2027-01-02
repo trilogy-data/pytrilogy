@@ -340,19 +340,47 @@ def test_a_value_on_a_nullable_binding_counts_once(
     assert sorted(rows) == expected, sql
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a line naming no supplier is read as a NULL supplier, and given a value",
-)
+NULL_LINE_TOTALS = [
+    *(case for case in SUPPLIER_VALUES if "supplier_id" not in case[1]),
+    ("coalesce(weight, 1)", "min({v}) as m", [(10,)]),
+    ("coalesce(weight, 1)", "min({v}) as m, sum(qty) as q", [(10, 25)]),
+    ("coalesce(weight, 1)", "sum({v}) as m, count(line_id) as n", [(30, 5)]),
+]
+
+
 @pytest.mark.parametrize("spelling", SPELLINGS)
 @pytest.mark.parametrize("model", NULL_LINES, ids=["?", "~?"])
-@pytest.mark.parametrize("value, outputs, expected", SUPPLIER_VALUES)
+@pytest.mark.parametrize("value, outputs, expected", NULL_LINE_TOTALS)
 def test_a_line_naming_no_supplier_makes_no_supplier_value(
     value: str, outputs: str, expected: list, model: str, spelling: str
 ):
     select = f"where qty = 5 select {outputs};"
-    _, rows = answer(model, value, spelling, select)
-    assert set(rows) == set(expected)
+    sql, rows = answer(model, value, spelling, select)
+    assert rows == expected, sql
+
+
+@pytest.mark.parametrize("model", NULL_LINES, ids=["?", "~?"])
+def test_a_filtered_value_of_no_supplier_is_no_value(model: str):
+    select = "select sum({v} ? qty = 5) as m;"
+    sql, rows = answer(model, "coalesce(weight, 1)", "named", select)
+    assert rows == [(30,)], sql
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+@pytest.mark.parametrize("model", NULL_LINES, ids=["?", "~?"])
+@pytest.mark.parametrize(
+    "outputs, expected",
+    [
+        ("supplier_id, sum({v}) as m", {(7, 10), (8, 20), (None, None)}),
+        ("supplier_id, count({v}) as n", {(7, 1), (8, 1), (None, 0)}),
+    ],
+)
+def test_the_group_of_no_supplier_has_no_supplier_value(
+    outputs: str, expected: set, model: str, spelling: str
+):
+    select = f"where qty = 5 select {outputs};"
+    _, rows = answer(model, "coalesce(weight, 1)", spelling, select)
+    assert set(rows) == expected
 
 
 @pytest.mark.parametrize("spelling", SPELLINGS)

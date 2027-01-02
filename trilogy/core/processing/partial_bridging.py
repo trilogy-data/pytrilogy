@@ -296,12 +296,7 @@ def _healed_binding(ds: BuildDatasource, healed: set[str]) -> BuildDatasource:
     """``ds`` with the ``~`` dropped from its ``healed`` spellings."""
     new_columns = [
         (
-            BuildColumnAssignment(
-                alias=c.alias,
-                concept=c.concept,
-                modifiers=c.modifiers - {Modifier.PARTIAL},
-                origin_address=c.origin_address,
-            )
+            dataclasses.replace(c, modifiers=c.modifiers - {Modifier.PARTIAL})
             if _partial_spelling(ds, c) in healed
             else c
         )

@@ -115,6 +115,9 @@ class Keyspace:
     # spans some source binds `?`: a NULL key is a member of its own there,
     # one no dimension row holds, so a fact row keyed on it pairs with nothing
     value_null_spans: frozenset[str] = frozenset()
+    # a key some source binds `?` -> the base rows naming no member of it. Rows
+    # of the base region, not a region beside it: `regions` never holds them
+    unnamed_regions: dict[str, Region] = field(default_factory=dict)
     # per merged attribute (`union join a.year = b.year`, `merge`), the key
     # each arm reaches it through: one value on whichever arm a row is of
     axis_arms: tuple[frozenset[str], ...] = ()
