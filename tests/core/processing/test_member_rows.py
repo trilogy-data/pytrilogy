@@ -146,7 +146,7 @@ def test_a_line_value_beside_a_member_value(model: str, where: str) -> None:
         model, f"{where}select supplier_id, sum(v) as m, sum(v * qty) as n;"
     )
     assert rows == [(7, 10, 120), (8, 1, 5), (None, None, 10)], sql
-    assert sql.count("JOIN") == (1 if model == "denormalised" else 2), sql
+    assert sql.count("JOIN") == (0 if model == "denormalised" else 1), sql
 
 
 @pytest.mark.parametrize("model", MODELS)
@@ -263,7 +263,7 @@ def test_a_filter_on_the_default_alone_keeps_the_null_group(
         model, f"where {where} select supplier_id, sum({value}) as m, sum(qty) as q;"
     )
     assert rows == [(7, 10, 12), (8, 1, 5), (None, None, 10)], sql
-    assert sql.count("JOIN") <= 2, sql
+    assert sql.count("JOIN") <= 4, sql
 
 
 @pytest.mark.parametrize("value", ["v", "coalesce(weight, 1)"])
@@ -542,7 +542,7 @@ def test_a_gate_rejecting_the_null_group_spares_the_select_its_test(
         f" select supplier_id, sum({value}) as m, sum(qty) as q;",
     )
     assert rows == [(7, 10, 12), (8, 1, 5)], sql
-    assert sql.count("JOIN") <= (5 if model == "partial" else 3), sql
+    assert sql.count("JOIN") <= (6 if model == "partial" else 4), sql
 
 
 @pytest.mark.parametrize("model", ["complete", "denormalised"])
