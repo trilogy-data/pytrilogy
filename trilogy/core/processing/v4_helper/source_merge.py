@@ -22,6 +22,10 @@ from trilogy.core.processing.v4_helper.network_model import (
     find,
     union,
 )
+from trilogy.core.processing.v4_helper.projection import (
+    concept_satisfiable,
+    inline_scalar,
+)
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,
     _conditional,
@@ -188,7 +192,12 @@ def _merge_component_sources(
             )
         parents = grouped
         inputs = _usable_outputs(parents)
-        outputs = [c for c in outputs if c.address in {i.address for i in inputs}]
+        held = {c.address for c in inputs}
+        outputs = [
+            c
+            for c in outputs
+            if c.address in held or (inline_scalar(c) and concept_satisfiable(c, held))
+        ]
     return MergeNode(
         input_concepts=inputs,
         output_concepts=outputs,

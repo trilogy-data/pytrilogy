@@ -85,6 +85,35 @@ class HideUnusedConcepts(OptimizationRule):
             changed = True
         return changed
 
+    def _read_by(
+        self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
+    ) -> set[str]:
+        used: set[str] = set()
+        for child in inverse_map.get(cte.name, []):
+            used |= self._used_map(child).get(cte.name, set())
+        return used
+
+    def _used_addresses(
+        self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
+    ) -> set[str]:
+        """What is read of `cte`. A union's arm can also be read on its own: the
+        arms project one set of columns, so each keeps what any of them, or the
+        union, is read for."""
+        used = self._read_by(cte, inverse_map)
+        unions = [cte] if isinstance(cte, UnionCTE) else []
+        unions += [
+            child
+            for child in inverse_map.get(cte.name, [])
+            if isinstance(child, UnionCTE)
+            and any(arm.name == cte.name for arm in child.internal_ctes)
+        ]
+        for union in unions:
+            if union.operator != SetOperator.UNION_ALL.value:
+                used |= output_addresses(union)
+            for read in (union, *union.internal_ctes):
+                used |= self._read_by(read, inverse_map)
+        return used
+
     def optimize(
         self, cte: CTE | UnionCTE, inverse_map: dict[str, list[CTE | UnionCTE]]
     ) -> tuple[bool, MergedCTEMap | None]:
@@ -98,11 +127,7 @@ class HideUnusedConcepts(OptimizationRule):
             # would change results. Branch-only extras still hide: arms must
             # project exactly the declared outputs.
             return self._hide_branch_only_outputs(cte), None
-        used: set[str] = set()
-        for v in children:
-            self.debug(f"Analyzing usage of {cte.name} in {v.name}")
-            child_used_map = self._used_map(v)
-            used.update(child_used_map.get(cte.name, set()))
+        used = self._used_addresses(cte, inverse_map)
         # A child's used-map records the canonical address it renders, which may
         # be a pseudonym of the column this CTE physically carries; mark that
         # physical column used too or the child reads a hidden column.

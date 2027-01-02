@@ -142,6 +142,18 @@ class BuildDatasource:
         return self.identifier.replace(".", "_")
 
     @property
+    def unnamed_keys(self) -> frozenset[str]:
+        """Its keys bound `?`: a row of it may name no member. One declared
+        nullable has NULL among its members."""
+        return frozenset(
+            column.concept.address
+            for column in self.columns
+            if column.optional
+            and column.concept.purpose == Purpose.KEY
+            and not column.concept.is_nullable
+        )
+
+    @property
     def concepts(self) -> list[BuildConcept]:
         return [c.concept for c in self.columns]
 
