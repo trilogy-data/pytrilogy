@@ -114,6 +114,16 @@ token to a laptop's path-derived key). The verbs that buy no compute and touch
 no secret stay open to it; ``secret_env``, ``priority``/``deadline_seconds`` and ``vm_class`` still
 need a ``jobs:admin`` token, since a pinned token is a *deploy* key, not an
 operator.
+
+**A GitHub workflow needs no stored token at all.** ``cloud github trust``, run
+from a checkout, tells an org that the repository's workflows may deploy to it,
+from one environment, one branch, or both. A workflow with the ``id-token:
+write`` permission then runs ``cloud`` commands with nothing in its secrets:
+the CLI asks GitHub for a signed token naming the repository, environment and
+branch, and exchanges it for a deploy token that lasts an hour. That is the last
+thing tried, so a ``TRILOGY_CLOUD_TOKEN`` still set wins. The org has to be
+named, by ``--org`` or ``[cloud].org``. ``bootstrap --github-trust`` does the
+first-time setup this way.
 """
 
 from __future__ import annotations
@@ -154,6 +164,8 @@ from trilogy.scripts.click_utils import dry_run_option
 from trilogy.scripts.cloud_models import (
     Environment,
     EnvironmentExt,
+    ExchangedToken,
+    GithubTrust,
     IssuedDeployToken,
     IssuedToken,
     Job,
@@ -192,6 +204,12 @@ DEFAULT_API_URL = "https://api.trilogydata.dev"
 ENV_API_URL = "TRILOGY_CLOUD_API"
 ENV_TOKEN = "TRILOGY_CLOUD_TOKEN"
 ENV_REQUEST_TIMEOUT = "TRILOGY_CLOUD_TIMEOUT"
+#: Set by GitHub Actions on a job holding the ``id-token: write`` permission:
+#: where to ask for an identity token, and the credential for asking.
+ENV_ACTIONS_TOKEN_URL = "ACTIONS_ID_TOKEN_REQUEST_URL"
+ENV_ACTIONS_TOKEN_KEY = "ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+GITHUB_HOST = "github.com"
+GITHUB_API_URL = "https://api.github.com"
 CREDENTIALS_PATH = Path.home() / ".trilogy" / "cloud_credentials.json"
 
 # Seconds one API request may take. Generous because a content write is the
@@ -878,6 +896,7 @@ class CloudClient:
         path: str,
         body: dict | list | bytes | None = None,
         timeout: float | None = None,
+        repeatable: bool = False,
     ) -> Any:
         """The decoded JSON body, or ``None`` when the response is empty.
 
@@ -886,7 +905,8 @@ class CloudClient:
 
         A transient failure (a gateway error, a rate limit, a dropped
         connection, a timeout) is retried with backoff for the methods in
-        ``RETRYABLE_METHODS``. A sync is hundreds of requests against a
+        ``RETRYABLE_METHODS``, or for a POST the caller says is ``repeatable``
+        because sending it twice creates nothing that matters. A sync is hundreds of requests against a
         service that redeploys and scales, and one blip used to fail the run.
         """
         url = f"{self.api_url}{path}"
@@ -905,7 +925,8 @@ class CloudClient:
         if compressed:
             headers["Content-Encoding"] = "gzip"
         timeout = self.timeout if timeout is None else timeout
-        attempts = max(1, self.attempts) if method in RETRYABLE_METHODS else 1
+        retryable = repeatable or method in RETRYABLE_METHODS
+        attempts = max(1, self.attempts) if retryable else 1
         pause = RETRY_BACKOFF_SECONDS
         attempt = 0
         while True:
@@ -971,6 +992,8 @@ class CloudClient:
             # token from the environment.
             if self.token and self.token == os.environ.get(ENV_TOKEN):
                 hint = f" (check ${ENV_TOKEN})"
+            elif _in_github_actions_with_identity():
+                hint = ""
             else:
                 hint = " (run `trilogy cloud login`)"
         tries = f" after {attempt} attempts" if attempt > 1 else ""
@@ -1044,19 +1067,84 @@ class CloudClient:
             ) from exc
 
 
+def _in_github_actions_with_identity() -> bool:
+    return bool(
+        os.environ.get(ENV_ACTIONS_TOKEN_URL) and os.environ.get(ENV_ACTIONS_TOKEN_KEY)
+    )
+
+
+def _github_identity_token(audience: str) -> str:
+    """The token GitHub signs to say which repository, environment and branch
+    this workflow runs for. *audience* is the API it is for, so it is worth
+    nothing anywhere else."""
+    client = CloudClient(
+        api_url=os.environ[ENV_ACTIONS_TOKEN_URL],
+        token=os.environ[ENV_ACTIONS_TOKEN_KEY],
+        timeout=30.0,
+    )
+    # The URL already carries a query string.
+    query = urlencode({"audience": audience})
+    joiner = "&" if "?" in client.api_url else "?"
+    try:
+        answer = client.get(f"{joiner}{query}")
+    except CloudError as exc:
+        # Not chained into the message: it would echo the request path.
+        raise CloudError(
+            "GitHub would not issue this workflow an identity token "
+            f"(HTTP {exc.status or 'connection failure'})."
+        ) from exc
+    value = answer.get("value") if isinstance(answer, dict) else None
+    if not value:
+        raise CloudError("GitHub's identity token response carried no token.")
+    return str(value)
+
+
+def _exchange_github_identity(
+    ctx: click.Context, api_url: str, timeout: float
+) -> str | None:
+    """A deploy token for this workflow, or ``None`` outside GitHub Actions
+    (or in a job without the ``id-token: write`` permission).
+
+    Exchanged once per command. The org has to be named rather than looked up:
+    only a token can list memberships, and the platform will not choose an org
+    from the repository's name, since any org may claim to trust it.
+    """
+    if not _in_github_actions_with_identity():
+        return None
+    cached = ctx.obj.get("CLOUD_GITHUB_TOKEN")
+    if cached:
+        return str(cached)
+    org = ctx.obj.get("CLOUD_ORG") or _project_cloud_config().get("org")
+    if not org:
+        raise CloudError(
+            "Deploying as a GitHub workflow needs the org named: pass --org before "
+            "the subcommand (trilogy cloud --org ORG ...), or set org under [cloud] "
+            "in a trilogy.toml at or above the working directory."
+        )
+    identity = _github_identity_token(api_url)
+    client = CloudClient(api_url=api_url, token=None, timeout=timeout)
+    path = "/auth/github/exchange"
+    body = {"org": str(org), "token": identity}
+    answer = client.request("POST", path, body, repeatable=True)
+    issued = client._validate("POST", path, ExchangedToken, answer)
+    ctx.obj["CLOUD_GITHUB_TOKEN"] = issued.token
+    return issued.token
+
+
 def _client(ctx: click.Context, require_auth: bool = True) -> CloudClient:
+    """--token > $TRILOGY_CLOUD_TOKEN > stored login > this GitHub workflow's
+    own identity."""
     api_url = resolve_api_url(ctx.obj.get("CLOUD_API"))
+    timeout = resolve_request_timeout(ctx.obj.get("CLOUD_REQUEST_TIMEOUT"))
     token = resolve_token(ctx.obj.get("CLOUD_TOKEN"), api_url)
+    if require_auth and not token:
+        token = _exchange_github_identity(ctx, api_url, timeout)
     if require_auth and not token:
         raise CloudError(
             f"Not logged in to {api_url}. Run `trilogy cloud login` "
             f"(or pass --token, or set {ENV_TOKEN})."
         )
-    return CloudClient(
-        api_url=api_url,
-        token=token,
-        timeout=resolve_request_timeout(ctx.obj.get("CLOUD_REQUEST_TIMEOUT")),
-    )
+    return CloudClient(api_url=api_url, token=token, timeout=timeout)
 
 
 def _resolve_org(ctx: click.Context, client: CloudClient) -> str:
@@ -1922,6 +2010,212 @@ def tokens_revoke(ctx: click.Context, token_id: str) -> None:
     client = _client(ctx)
     client.delete(f"/auth/tokens/{token_id}")
     print_success(f"Revoked token {token_id}")
+
+
+@cloud.group("github")
+def github() -> None:
+    """Let a GitHub repository's workflows deploy without a stored token.
+
+    `trust` registers a repository with the org. Its workflows then need the
+    `id-token: write` permission and nothing in their secrets: the CLI proves
+    to the platform which repository, environment and branch it is running for.
+    """
+
+
+def _github_repository(origin: SourceOrigin) -> str:
+    """``owner/name`` for a checkout of a github.com repository."""
+    host, _, repository = origin.location.partition("/")
+    if not origin.is_git or host != GITHUB_HOST or repository.count("/") != 1:
+        raise CloudError(
+            f"This checkout's source is {origin.location}, which is not a "
+            f"{GITHUB_HOST} repository."
+        )
+    return repository
+
+
+def _github_repository_id(repository: str) -> str:
+    """GitHub's numeric id for *repository*, which outlives a rename and is
+    never reused, so nobody can inherit a trust by taking over the name."""
+    client = CloudClient(
+        api_url=GITHUB_API_URL,
+        token=os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"),
+        timeout=30.0,
+    )
+    try:
+        found = client.get(f"/repos/{repository}")
+    except CloudError as exc:
+        if exc.status not in (401, 403, 404):
+            raise
+        raise CloudError(
+            f"Could not look up {repository} on GitHub (HTTP {exc.status}). For a "
+            "private repository set GH_TOKEN, or pass --repository-id with the "
+            f"output of: gh api repos/{repository} --jq .id"
+        ) from exc
+    name = str(found.get("full_name", ""))
+    if name.lower() != repository.lower():
+        raise CloudError(
+            f"{repository} is now {name} on GitHub. Update this checkout's remote "
+            "first: the source its deploys record is named after it."
+        )
+    return str(found["id"])
+
+
+def _trust_repository(
+    client: CloudClient,
+    org: str,
+    origin: SourceOrigin,
+    environment: str | None,
+    branch: str | None,
+    prune: bool,
+    bind_workspace_ids: Sequence[str] | None,
+    repository_id: str | None,
+) -> GithubTrust:
+    """``POST /orgs/{slug}/github-trusts``."""
+    repository = _github_repository(origin)
+    body: dict[str, Any] = {
+        "repository": repository,
+        "repository_id": repository_id or _github_repository_id(repository),
+        "capabilities": _deploy_capabilities((), None, prune),
+        "source_key": _source_prefix(origin),
+    }
+    if environment:
+        body["environment"] = environment
+    if branch:
+        body["branch"] = branch
+    if bind_workspace_ids:
+        body["bind_workspace_ids"] = list(bind_workspace_ids)
+    return client.post_one(f"/orgs/{org}/github-trusts", GithubTrust, body)
+
+
+def _print_trust(trust: GithubTrust, org: str) -> None:
+    print_success(f"Org {org} now trusts {trust.repository} ({trust.id})")
+    print_info(f"Environment:  {trust.environment or 'any'}")
+    print_info(f"Branch:       {trust.branch or 'any'}")
+    print_info(f"Source:       {trust.source_key or '-'}")
+    print_info(f"Capabilities: {', '.join(trust.capabilities) or '-'}")
+
+
+def _fmt_trust(trust: GithubTrust) -> str:
+    return (
+        f"{trust.id}  {trust.repository}  "
+        f"environment: {trust.environment or 'any'}  "
+        f"branch: {trust.branch or 'any'}  source: {trust.source_key or '-'}  "
+        f"added by: {trust.created_by}  "
+        f"last used: {_ts(trust.last_used_at, 'never')}"
+    )
+
+
+@github.command("trust")
+@click.argument(
+    "root",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    default=".",
+)
+@click.option(
+    "--environment",
+    default=None,
+    metavar="NAME",
+    help="Only from a job that names this GitHub environment.",
+)
+@click.option(
+    "--branch",
+    default=None,
+    metavar="NAME",
+    help="Only from this branch. Default: the repository's default branch.",
+)
+@click.option(
+    "--any-branch",
+    is_flag=True,
+    help="From any branch the environment lets deploy. Needs --environment.",
+)
+@click.option(
+    "--prune",
+    is_flag=True,
+    help="Also grant jobs:delete, for a sync that runs with --prune.",
+)
+@click.option(
+    "--bind-workspace",
+    "bind_workspaces",
+    multiple=True,
+    metavar="NAME",
+    help="A workspace the repository may bind jobs into beyond its own tree's; "
+    "repeatable. Resolved by name.",
+)
+@click.option(
+    "--repository-id",
+    default=None,
+    help="GitHub's numeric id for the repository, when it cannot be looked up.",
+)
+@click.pass_context
+def github_trust(
+    ctx: click.Context,
+    root: Path,
+    environment: str | None,
+    branch: str | None,
+    any_branch: bool,
+    prune: bool,
+    bind_workspaces: tuple[str, ...],
+    repository_id: str | None,
+) -> None:
+    """Let this repository's workflows sync ROOT to the org. Owner/admin only.
+
+    Run from a checkout. ROOT is what the workflow syncs (default: the working
+    directory); the repository can reach only the jobs and workspaces deployed
+    from it. Its deploys act as you, and stop if you leave the org::
+
+        trilogy cloud --org acme github trust models --environment prod --prune
+    """
+    if any_branch and (branch or not environment):
+        raise CloudError("--any-branch needs --environment, and no --branch.")
+    client, org = _org_client(ctx)
+    origin = _checkout_origin(root)
+    trust = _trust_repository(
+        client,
+        org,
+        origin,
+        environment,
+        None if any_branch else branch or _workflow_branch(origin),
+        prune,
+        (
+            _resolve_workspace_ids(client, org, bind_workspaces)
+            if bind_workspaces
+            else None
+        ),
+        repository_id,
+    )
+    if is_json_mode():
+        emit_event("github_trust_created", org=org, **trust.model_dump(mode="json"))
+        return
+    _print_trust(trust, org)
+    print_info(
+        "Give the workflow the `id-token: write` permission and remove "
+        f"{ENV_TOKEN} from it."
+    )
+
+
+@github.command("list")
+@click.pass_context
+def github_list(ctx: click.Context) -> None:
+    """List the repositories the org trusts."""
+    client, org = _org_client(ctx)
+    _show_rows(
+        "github_trusts",
+        "trusts",
+        client.get_many(f"/orgs/{org}/github-trusts", GithubTrust),
+        f"Org {org!r} trusts no GitHub repositories.",
+        _fmt_trust,
+        org=org,
+    )
+
+
+@github.command("untrust")
+@click.argument("trust_id")
+@click.pass_context
+def github_untrust(ctx: click.Context, trust_id: str) -> None:
+    """Stop trusting a repository, by the id `list` shows. Owner/admin only."""
+    client, org = _org_client(ctx)
+    client.delete(f"/orgs/{org}/github-trusts/{trust_id}")
+    print_success(f"Removed trust {trust_id}")
 
 
 @cloud.command()
@@ -4777,25 +5071,40 @@ def _workflow_branch(origin: SourceOrigin) -> str:
     return DEFAULT_BRANCHES[0]
 
 
-def _sync_step(org: str, api_url: str, subpath: str, prune: bool) -> str:
+def _sync_step(
+    org: str, api_url: str, subpath: str, prune: bool, trusted: bool = False
+) -> str:
     """The one GitHub Actions step a sync needs, ready to paste into a job.
 
     ``--org`` and ``--api`` sit *before* the subcommand, where the `cloud`
-    group parses them; trailing them reads as an unknown option.
+    group parses them; trailing them reads as an unknown option. *trusted*:
+    the workflow's own identity is the credential, so there is no secret.
     """
     command = f"trilogy cloud --org {org} --api {api_url} sync {subpath}"
     if prune:
         command += " --prune"
-    return (
-        "      - name: Sync to trilogy cloud\n"
-        "        env:\n"
+    env = (
+        ""
+        if trusted
+        else "        env:\n"
         "          TRILOGY_CLOUD_TOKEN: ${{ secrets.TRILOGY_CLOUD_TOKEN }}\n"
-        f"        run: {command}\n"
     )
+    return f"      - name: Sync to trilogy cloud\n{env}        run: {command}\n"
+
+
+#: What a workflow deploying as itself has to be granted. Naming any
+#: permission drops the defaults, so the checkout's is spelled out too.
+_TRUSTED_PERMISSIONS = "permissions:\n  contents: read\n  id-token: write\n"
 
 
 def _sync_workflow(
-    org: str, api_url: str, subpath: str, prune: bool, branch: str
+    org: str,
+    api_url: str,
+    subpath: str,
+    prune: bool,
+    branch: str,
+    trusted: bool = False,
+    environment: str | None = None,
 ) -> str:
     """A complete workflow around `_sync_step`: on push to the default branch,
     filtered to the synced subtree when there is one to filter to."""
@@ -4806,16 +5115,18 @@ def _sync_workflow(
         "  push:\n"
         f"    branches: [{branch}]\n"
         f"{paths}"
+        f"{_TRUSTED_PERMISSIONS if trusted else ''}"
         "jobs:\n"
         "  sync:\n"
         "    runs-on: ubuntu-latest\n"
-        "    steps:\n"
+        + (f"    environment: {environment}\n" if environment else "")
+        + "    steps:\n"
         "      - uses: actions/checkout@v4\n"
         "      - uses: actions/setup-python@v5\n"
         "        with:\n"
         '          python-version: "3.12"\n'
         "      - run: pip install pytrilogy\n"
-        + _sync_step(org, api_url, subpath, prune)
+        + _sync_step(org, api_url, subpath, prune, trusted)
     )
 
 
@@ -4866,6 +5177,18 @@ def _sync_workflow(
 )
 @click.option("--no-expiry", is_flag=True, help="Never expires. Owner/admin only.")
 @click.option(
+    "--github-trust",
+    is_flag=True,
+    help="Trust the repository's workflows, as `github trust` does, instead of "
+    "minting a token: nothing to store in GitHub. Owner/admin only.",
+)
+@click.option(
+    "--github-environment",
+    default=None,
+    metavar="NAME",
+    help="With --github-trust, only from a job that names this GitHub environment.",
+)
+@click.option(
     "--write-workflow",
     is_flag=False,
     flag_value=DEFAULT_WORKFLOW_PATH,
@@ -4888,6 +5211,8 @@ def bootstrap(
     bind_workspaces: tuple[str, ...],
     expires_in_days: int | None,
     no_expiry: bool,
+    github_trust: bool,
+    github_environment: str | None,
     write_workflow: str | None,
     force: bool,
     dry_run: bool,
@@ -4905,12 +5230,23 @@ def bootstrap(
     as a whole workflow, on push to the default branch, filtered to ROOT's
     subtree. Store the token as the repository's TRILOGY_CLOUD_TOKEN secret.
 
+    `--github-trust` leaves out the token and the secret: the org is told to
+    trust the repository's workflows on its default branch, which then deploy
+    with the identity GitHub gives them.
+
     Each half is its own command too: `--no-sync` skips the sync for a tree
     already deployed, and `tokens create-deploy` mints without syncing.
     """
     client, org = _org_client(ctx)
     if expires_in_days is not None and no_expiry:
         raise CloudError("--expires-in-days and --no-expiry contradict; pass one.")
+    if github_trust and (token_name or expires_in_days is not None or no_expiry):
+        raise CloudError(
+            "--github-trust mints no token, so --name, --expires-in-days and "
+            "--no-expiry do not apply."
+        )
+    if github_environment and not github_trust:
+        raise CloudError("--github-environment needs --github-trust.")
     origin = _checkout_origin(root)
     if not origin.is_git and not allow_local:
         raise CloudError(
@@ -4925,6 +5261,11 @@ def bootstrap(
     if workflow_path is not None and workflow_path.exists() and not force:
         raise CloudError(f"{write_workflow} exists; pass --force to overwrite it.")
 
+    # Before the sync, like the checks above: these are what can refuse a trust.
+    repository_id = (
+        _github_repository_id(_github_repository(origin)) if github_trust else None
+    )
+
     source_key = _source_prefix(origin)
     name = token_name or _deploy_token_name(origin)
     capabilities = _deploy_capabilities((), None, prune)
@@ -4937,7 +5278,8 @@ def bootstrap(
         else None
     )
     subpath = origin.subpath or "."
-    step = _sync_step(org, client.api_url, subpath, prune)
+    branch = _workflow_branch(origin)
+    step = _sync_step(org, client.api_url, subpath, prune, github_trust)
 
     report = None if no_sync else _sync_tree(client, org, root, "", dry_run, prune)
     if report is not None and not is_json_mode():
@@ -4967,7 +5309,8 @@ def bootstrap(
                 source_key=source_key,
                 sync=report.event_fields() if report else None,
                 token=None,
-                token_name=name,
+                token_name=None if github_trust else name,
+                github_trust=github_trust,
                 capabilities=capabilities,
                 bind_workspace_ids=bind_ids,
                 workflow_step=step,
@@ -4975,28 +5318,53 @@ def bootstrap(
             )
             return
         print_info(
-            f"Would mint deploy token {name!r} pinned to {source_key} "
-            f"with {', '.join(capabilities)}"
+            (
+                f"Would trust {_github_repository(origin)} (environment: "
+                f"{github_environment or 'any'}, branch: {branch}), "
+                if github_trust
+                else f"Would mint deploy token {name!r} "
+            )
+            + f"pinned to {source_key} with {', '.join(capabilities)}"
         )
         if workflow_path is not None:
             print_info(f"Would write {write_workflow}")
         return
 
-    issued = _mint_deploy_token(
-        client,
-        org,
-        name,
-        capabilities,
-        source_key,
-        bind_ids,
-        expires_in_days,
-        no_expiry,
-    )
+    trust: GithubTrust | None = None
+    issued: IssuedDeployToken | None = None
+    if github_trust:
+        trust = _trust_repository(
+            client,
+            org,
+            origin,
+            github_environment,
+            branch,
+            prune,
+            bind_ids,
+            repository_id,
+        )
+    else:
+        issued = _mint_deploy_token(
+            client,
+            org,
+            name,
+            capabilities,
+            source_key,
+            bind_ids,
+            expires_in_days,
+            no_expiry,
+        )
     if workflow_path is not None:
         workflow_path.parent.mkdir(parents=True, exist_ok=True)
         workflow_path.write_text(
             _sync_workflow(
-                org, client.api_url, subpath, prune, _workflow_branch(origin)
+                org,
+                client.api_url,
+                subpath,
+                prune,
+                branch,
+                github_trust,
+                github_environment,
             ),
             encoding="utf-8",
         )
@@ -5007,16 +5375,29 @@ def bootstrap(
             dry_run=False,
             source_key=source_key,
             sync=report.event_fields() if report else None,
-            token=issued.model_dump(mode="json"),
+            token=issued.model_dump(mode="json") if issued else None,
+            github_trust=trust.model_dump(mode="json") if trust else None,
             workflow_step=step,
             workflow_path=write_workflow,
         )
         return
-    _print_issued_deploy_token(issued, org, bind_workspaces)
-    print_info(
-        "Add it to the repository's Actions secrets as TRILOGY_CLOUD_TOKEN; "
-        "this step then syncs every push:"
-    )
+    if issued is not None:
+        _print_issued_deploy_token(issued, org, bind_workspaces)
+        print_info(
+            "Add it to the repository's Actions secrets as TRILOGY_CLOUD_TOKEN; "
+            "this step then syncs every push:"
+        )
+    elif trust is not None:
+        _print_trust(trust, org)
+        print_info(
+            "This step syncs every push, in a workflow with these permissions"
+            + (
+                f" and a job in environment {github_environment}:"
+                if github_environment
+                else ":"
+            )
+        )
+        click.echo(_TRUSTED_PERMISSIONS)
     click.echo(step)
     if workflow_path is not None:
         print_success(f"Wrote {write_workflow}")

@@ -205,6 +205,22 @@ def _schedule(schedule_id: str = "sched-1", **over: Any) -> dict:
     }
 
 
+def _github_trust() -> dict:
+    return {
+        "id": "trust-1",
+        "repository": "acme/models",
+        "repository_id": "42",
+        "environment": "prod",
+        "branch": "main",
+        "capabilities": ["jobs:write"],
+        "source_key": "github.com/acme/models#etl",
+        "bind_workspace_ids": None,
+        "created_by": "dev@example.com",
+        "created_at": TS,
+        "last_used_at": None,
+    }
+
+
 @dataclass
 class FakeCloudAPI:
     """Route table plus call log for the cloud API.
@@ -269,6 +285,17 @@ class FakeCloudAPI:
                     "source_key": "github.com/acme/models#etl",
                     "bind_workspace_ids": None,
                     "created_at": TS,
+                    "expires_at": TS,
+                },
+                ("POST", f"/orgs/{ORG}/github-trusts"): _github_trust(),
+                ("GET", f"/orgs/{ORG}/github-trusts"): [_github_trust()],
+                ("DELETE", f"/orgs/{ORG}/github-trusts/*"): Raw(b""),
+                ("POST", "/auth/github/exchange"): {
+                    "token": "tri_exchanged",
+                    "org": ORG,
+                    "trust_id": "trust-1",
+                    "capabilities": ["jobs:write"],
+                    "source_key": "github.com/acme/models",
                     "expires_at": TS,
                 },
                 ("GET", "/orgs"): [_org_summary()],
@@ -466,6 +493,9 @@ def cloud_api(tmp_path, monkeypatch) -> FakeCloudAPI:
     monkeypatch.setattr(cloud_mod, "CREDENTIALS_PATH", tmp_path / "creds.json")
     monkeypatch.setenv(cloud_mod.ENV_API_URL, api.url)
     monkeypatch.delenv(cloud_mod.ENV_TOKEN, raising=False)
+    # Set when this suite itself runs in a job holding `id-token: write`.
+    monkeypatch.delenv(cloud_mod.ENV_ACTIONS_TOKEN_URL, raising=False)
+    monkeypatch.delenv(cloud_mod.ENV_ACTIONS_TOKEN_KEY, raising=False)
     workdir = tmp_path / "work"
     workdir.mkdir()
     monkeypatch.chdir(workdir)
