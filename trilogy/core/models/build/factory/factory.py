@@ -454,6 +454,10 @@ class Factory(FactoryEnvironment):
             output=base.address,
         )
 
+    def _names(self, key: str) -> bool:
+        concept = self.environment.concepts.get(key)
+        return concept is not None and concept.address == key
+
     def _shows_a_value_of(self, base: AggregateWrapper, key: str) -> bool:
         """The select shows, beside an aggregate at its grain, a value `key`
         fixes: the aggregate reads what is shown."""
@@ -486,7 +490,9 @@ class Factory(FactoryEnvironment):
 
         parent: BuildFunction = self._build_aggregate_input(base)
         key = member_key(parent, by, unnamed_keys(self.environment))
-        if key is not None and not self._shows_a_value_of(base, key):
+        # a key reached under another name is left as written
+        named = key is not None and self._names(key)
+        if key is not None and named and not self._shows_a_value_of(base, key):
             parent = self._build_aggregate_input(members_only(base, key))
         return BuildAggregateWrapper(
             function=parent,

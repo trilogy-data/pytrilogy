@@ -5,7 +5,10 @@ from pytest import raises
 
 from tests.bigquery_support import offline_bigquery_executor
 from trilogy import Dialects, Executor
-from trilogy.core.exceptions import DisconnectedConceptsException
+from trilogy.core.exceptions import (
+    DisconnectedConceptsException,
+    UndefinedConceptException,
+)
 from trilogy.core.models.build.datasource import BuildUnionDatasource
 from trilogy.core.models.build.factory.factory import Factory
 from trilogy.core.models.environment.environment import Environment
@@ -134,7 +137,8 @@ def test_adhoc06():
 
     engine: Executor = Dialects.DUCK_DB.default_executor(environment=env, hooks=[])
     env, _queries = env.parse(text)
-    with raises(NotImplementedError):
+    # the filter names `is_home` without its namespace
+    with raises(UndefinedConceptException):
         engine.generate_sql(text)[0]
 
 

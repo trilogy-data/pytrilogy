@@ -25,6 +25,7 @@ from trilogy.core.models.build.functions import BuildFilterItem, BuildFunction
 from trilogy.core.models.environment.environment import Environment
 
 _ROW_DERIVATIONS = (Derivation.BASIC, Derivation.CONSTANT)
+from trilogy.core.models.build.null_reads import takes_a_default
 
 
 def unnamed_keys(environment: Environment) -> frozenset[str]:
@@ -111,12 +112,6 @@ def shows_value_of(address: str, key: str, environment: Environment) -> bool:
     return found
 
 
-def _takes_a_default(value: object) -> bool:
-    from trilogy.core.processing.v4_helper.network_nulls import takes_a_default
-
-    return takes_a_default(value)
-
-
 def member_key(
     function: BuildFunction, by: list[BuildConcept], unnamed: frozenset[str]
 ) -> str | None:
@@ -128,7 +123,7 @@ def member_key(
     for argument in function.arguments:
         value = _unfiltered(argument)
         key = _fixed_by(value, unnamed)
-        if key is None or not _takes_a_default(value):
+        if key is None or not takes_a_default(value):
             continue
         grain = {c.address: c for c in by}
         if not grain or (
