@@ -109,12 +109,19 @@ class _ParentMerge:
 
 
 def _consumed(group: GroupAttrs) -> frozenset[str] | None:
-    """What an aggregate reads of its parents: its inputs, its grain and what
-    its own atoms test."""
+    """What an aggregate reads of its parents: its inputs and outputs, its grain
+    and what its own atoms test."""
     if group.derivation != Derivation.AGGREGATE:
         return None
     tested = {c.address for atom in group.condition_atoms for c in atom.row_arguments}
-    return frozenset({*group.input_concepts, *group.grain_components, *tested})
+    return frozenset(
+        {
+            *group.input_concepts,
+            *group.output_concepts,
+            *group.grain_components,
+            *tested,
+        }
+    )
 
 
 def _pre_merge_group_parents(
