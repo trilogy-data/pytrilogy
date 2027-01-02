@@ -16,6 +16,21 @@ Checks read the rows a datasource serves: its `where` applies, as it does in a q
 - Column type bindings
 - Grain
 
+Neither groups a table by all its values on a dialect with a `row_hash` (DuckDB):
+
+- Types are checked on up to 100 distinct values of each column, one per hash
+  bucket over every row, so a sparse or clustered column is sampled like any
+  other. Columns are read 16 to a scan; engine memory follows the number of
+  columns, not rows.
+- Grain is checked on the keys' hash, and only keys whose hash repeats are read
+  back and compared. Memory still follows the number of rows, at a hash each
+  rather than a key each. Keys that are all numbers, dates or booleans are
+  grouped directly, being no wider than a hash. A column whose collation holds different strings equal is
+  grouped by key instead.
+
+Other dialects group by the columns themselves, and may opt in with `row_hash`
+and `hash_finds_equal_keys`.
+
 ## Concepts
 
 Run checks by comma separated list of concept names.

@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -48,6 +48,7 @@ from trilogy.core.models.core import (
     holds_unique_elements,
 )
 from trilogy.core.models.datasource.address import Address
+from trilogy.core.models.execute.cte import CompiledCTE
 from trilogy.core.statements.execute import ProcessedQuery
 from trilogy.execution.validation.common import (
     SAMPLE_LIMIT,
@@ -59,6 +60,29 @@ from trilogy.execution.validation.common import (
     readable,
 )
 from trilogy.utility import unique
+
+# distinct values of each column the type check reads
+TYPE_SAMPLE_BUCKETS = 100
+# columns sampled per scan: fewer scans a table against more engine state a scan
+TYPE_SAMPLE_COLUMNS = 16
+# repeated hashes read back by key before grouping every key
+SUSPECT_LIMIT = 10_000
+# types a hash is no narrower than
+FIXED_WIDTH = {
+    DataType.BOOL,
+    DataType.INTEGER,
+    DataType.BIGINT,
+    DataType.FLOAT,
+    DataType.DOUBLE,
+    DataType.NUMBER,
+    DataType.NUMERIC,
+    DataType.DATE,
+    DataType.DATETIME,
+    DataType.TIMESTAMP,
+    DataType.UNIX_SECONDS,
+}
+SOURCE_ROWS = "source_rows"
+GRAIN_COUNT = "grain_check"
 
 
 def row_to_dict(row: Any, columns: Sequence[str]) -> dict[str, Any]:
@@ -818,31 +842,129 @@ def _type_query(
     )
 
 
-def _sample_types(
-    datasource: BuildDatasource, type_query: ProcessedQuery, exec: Executor
-) -> _TypeSample | ValidationTest:
-    type_sql = exec.generate_sql(type_query)[-1]
-    try:
-        result = exec.execute_raw_sql(type_sql)
-        result_column_types = (
-            exec.generator.get_result_column_types_for_validation(result) or {}
+@dataclass(frozen=True)
+class _SourceRows:
+    """A datasource's rows, undeduplicated, as a relation raw SQL can aggregate."""
+
+    exec: Executor
+    ctes: list[CompiledCTE]
+    name: str
+    columns: list[str]
+
+    @property
+    def qualified(self) -> list[str]:
+        return [f"{self.name}.{column}" for column in self.columns]
+
+    @property
+    def row_hash(self) -> str | None:
+        return self.exec.generator.row_hash(self.qualified)
+
+    def render(self, select: str) -> str:
+        return self.exec.generator.render_sql_template(
+            recursive=False, output=None, full_select=select, ctes=self.ctes
         )
-        type_columns = list(result.keys())
-        rows = result.fetchall()
-    except Exception as e:
-        return ValidationTest(
-            raw_query=type_query,
-            generated_query=type_sql,
-            check_type=ExpectationType.LOGICAL,
-            expected="valid_sql",
-            result=DatasourceModelValidationError(
-                f"Datasource {datasource.name} failed validation. Error executing type query {type_sql}: {e}"
-            ),
-            ran=True,
+
+
+def _source_rows(
+    datasource: BuildDatasource, concepts: list[BuildConcept], exec: Executor
+) -> _SourceRows:
+    generator = exec.generator
+    compiled = generator.generate_ctes(
+        easy_query(
+            concepts=concepts,
+            datasource=datasource,
+            env=exec.environment,
+            limit=None,
+            group=False,
         )
-    return _TypeSample(
-        rows=rows, columns=type_columns, result_types=result_column_types
     )
+    return _SourceRows(
+        exec=exec,
+        ctes=[
+            *compiled[:-1],
+            CompiledCTE(name=SOURCE_ROWS, statement=compiled[-1].statement),
+        ],
+        name=(
+            generator.quote(SOURCE_ROWS) if generator.QUOTE_CTE_NAMES else SOURCE_ROWS
+        ),
+        columns=[generator.quote(c.safe_address) for c in concepts],
+    )
+
+
+def _bucketed_type_sql(
+    datasource: BuildDatasource, concepts: list[BuildConcept], exec: Executor
+) -> str | None:
+    """Up to TYPE_SAMPLE_BUCKETS distinct values of each concept, from every row.
+
+    Values in different hash buckets differ, and ANY_VALUE skips NULLs, so a
+    sparse or clustered column is sampled like any other, and the engine holds
+    a fixed number of groups however many rows it reads."""
+    rows = _source_rows(datasource, concepts, exec)
+    if rows.row_hash is None:
+        return None
+    values = ", ".join(
+        f"ANY_VALUE({qualified}) AS {column}"
+        for qualified, column in zip(rows.qualified, rows.columns)
+    )
+    buckets = ", ".join(
+        f"({exec.generator.row_hash([qualified])} % {TYPE_SAMPLE_BUCKETS})"
+        for qualified in rows.qualified
+    )
+    return rows.render(
+        f"SELECT {values} FROM {rows.name} GROUP BY GROUPING SETS ({buckets})"
+    )
+
+
+def _type_sample_sql(
+    datasource: BuildDatasource,
+    type_query: ProcessedQuery,
+    build_env: BuildEnvironment,
+    exec: Executor,
+) -> list[str]:
+    concepts = unique(
+        [build_env.concepts[col.concept.address] for col in datasource.columns],
+        "address",
+    )
+    bucketed = [
+        _bucketed_type_sql(
+            datasource, concepts[start : start + TYPE_SAMPLE_COLUMNS], exec
+        )
+        for start in range(0, len(concepts), TYPE_SAMPLE_COLUMNS)
+    ]
+    supported = [sql for sql in bucketed if sql is not None]
+    return supported or [exec.generate_sql(type_query)[-1]]
+
+
+def _sample_types(
+    datasource: BuildDatasource,
+    validation_datasource: BuildDatasource,
+    type_query: ProcessedQuery,
+    build_env: BuildEnvironment,
+    exec: Executor,
+) -> list[_TypeSample] | ValidationTest:
+    samples: list[_TypeSample] = []
+    for type_sql in _type_sample_sql(
+        validation_datasource, type_query, build_env, exec
+    ):
+        try:
+            result = exec.execute_raw_sql(type_sql)
+            result_types = (
+                exec.generator.get_result_column_types_for_validation(result) or {}
+            )
+            columns = list(result.keys())
+            samples.append(_TypeSample(result.fetchall(), columns, result_types))
+        except Exception as e:
+            return ValidationTest(
+                raw_query=type_query,
+                generated_query=type_sql,
+                check_type=ExpectationType.LOGICAL,
+                expected="valid_sql",
+                result=DatasourceModelValidationError(
+                    f"Datasource {datasource.name} failed validation. Error executing type query {type_sql}: {e}"
+                ),
+                ran=True,
+            )
+    return samples
 
 
 def _failed_value_type(
@@ -908,7 +1030,7 @@ def _type_failures(
         values = row_to_dict(row, sample.columns)
         for col in datasource.columns:
             actual_address = build_env.concepts[col.concept.address].safe_address
-            if actual_address in cols_with_error:
+            if actual_address in cols_with_error or actual_address not in values:
                 continue
             rval = values[actual_address]
             value_type = _failed_value_type(
@@ -964,6 +1086,55 @@ def _declared_checks(
     )
 
 
+def _is_fixed_width(datatype: CONCRETE_TYPES) -> bool:
+    if isinstance(datatype, (TraitDataType, ValidatedType, EnumType)):
+        return _is_fixed_width(datatype.type)
+    return isinstance(datatype, NumericType) or datatype in FIXED_WIDTH
+
+
+def _grain_queries(
+    datasource: BuildDatasource,
+    keys: list[BuildConcept],
+    grouped_sql: str,
+    exec: Executor,
+) -> Iterator[str]:
+    """Queries whose rows are repeated keys; no rows from any proves the grain.
+
+    Equal keys hash equal, so a table with no repeated hash holds its grain, for
+    a fraction of the memory grouping the keys takes. Two keys can share a hash,
+    so the suspects are read back by key. Only when a full list of suspects
+    turns out innocent are all the keys grouped. Keys of fixed width alone are
+    grouped outright: the engine packs them as tightly as their hash."""
+    rows = _source_rows(datasource, keys, exec)
+    if (
+        rows.row_hash is None
+        or all(_is_fixed_width(key.datatype) for key in keys)
+        or not exec.generator.hash_finds_equal_keys(exec, grouped_sql)
+    ):
+        yield grouped_sql
+        return
+    repeated_sql = rows.render(
+        f"SELECT {rows.row_hash} AS row_hash FROM {rows.name} "
+        f"GROUP BY {rows.row_hash} HAVING COUNT(*) > 1 LIMIT {SUSPECT_LIMIT}"
+    )
+    suspects = [str(row[0]) for row in exec.execute_raw_sql(repeated_sql).fetchall()]
+    if not suspects:
+        return
+    selected = ", ".join(
+        f"{qualified} AS {column}"
+        for qualified, column in zip(rows.qualified, rows.columns)
+    )
+    count = exec.generator.quote(GRAIN_COUNT)
+    yield rows.render(
+        f"SELECT {selected}, COUNT(*) AS {count} FROM {rows.name} "
+        f"WHERE {rows.row_hash} IN ({', '.join(suspects)}) "
+        f"GROUP BY {', '.join(rows.qualified)} "
+        f"HAVING COUNT(*) > 1 LIMIT {SAMPLE_LIMIT}"
+    )
+    if len(suspects) == SUSPECT_LIMIT:
+        yield grouped_sql
+
+
 def _grain_test(
     datasource: BuildDatasource,
     validation_datasource: BuildDatasource,
@@ -971,35 +1142,34 @@ def _grain_test(
     exec: Executor,
 ) -> ValidationTest | None:
     """Rows that repeat the datasource's declared grain, if any."""
+    keys = [build_env.concepts[name] for name in validation_datasource.grain.components]
     query = easy_query(
-        concepts=[
-            build_env.concepts[name] for name in validation_datasource.grain.components
-        ]
-        + [build_env.concepts["grain_check"]],
+        concepts=[*keys, build_env.concepts[GRAIN_COUNT]],
         datasource=validation_datasource,
         env=exec.environment,
         condition=BuildComparison(
-            left=build_env.concepts["grain_check"],
+            left=build_env.concepts[GRAIN_COUNT],
             right=1,
             operator=ComparisonOperator.GT,
         ),
     )
-    sql = exec.generate_sql(query)[-1]
-    grain_result = exec.execute_raw_sql(sql)
-    grain_columns = list(grain_result.keys())
-    rows = grain_result.fetchmany(10)
-    if not rows:
-        return None
-    return ValidationTest(
-        raw_query=query,
-        generated_query=sql,
-        check_type=ExpectationType.ROWCOUNT,
-        expected="0",
-        result=DatasourceModelValidationError(
-            f"Datasource {datasource.name} failed validation. Found rows that do not conform to grain: {[row_to_dict(r, grain_columns) for r in rows]}"
-        ),
-        ran=True,
-    )
+    grouped_sql = exec.generate_sql(query)[-1]
+    for sql in _grain_queries(validation_datasource, keys, grouped_sql, exec):
+        result = exec.execute_raw_sql(sql)
+        columns = list(result.keys())
+        rows = result.fetchmany(SAMPLE_LIMIT)
+        if rows:
+            return ValidationTest(
+                raw_query=query,
+                generated_query=sql,
+                check_type=ExpectationType.ROWCOUNT,
+                expected="0",
+                result=DatasourceModelValidationError(
+                    f"Datasource {datasource.name} failed validation. Found rows that do not conform to grain: {[row_to_dict(r, columns) for r in rows]}"
+                ),
+                ran=True,
+            )
+    return None
 
 
 def validate_datasource(
@@ -1034,12 +1204,20 @@ def validate_datasource(
                 ran=False,
             )
         ]
-    sample = _sample_types(datasource, type_query, exec)
-    if isinstance(sample, ValidationTest):
-        return [sample]
+    samples = _sample_types(
+        datasource, validation_datasource, type_query, build_env, exec
+    )
+    if isinstance(samples, ValidationTest):
+        return [samples]
     results: list[ValidationTest] = []
     cols_with_error: set[str] = set()
-    failures = _type_failures(datasource, build_env, exec, sample, cols_with_error)
+    failures = [
+        failure
+        for sample in samples
+        for failure in _type_failures(
+            datasource, build_env, exec, sample, cols_with_error
+        )
+    ]
     null_addresses = null_columns(validation_datasource, env, build_env, exec)
     failures += _null_failures(datasource, build_env, null_addresses, cols_with_error)
     if failures:

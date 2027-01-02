@@ -6,6 +6,7 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from os import environ
@@ -1058,6 +1059,22 @@ class DuckDBDialect(BaseDialect):
         "bit": DataType.STRING,
         "bitstring": DataType.STRING,
     }
+
+    def row_hash(self, columns: Sequence[str]) -> str | None:
+        return f"hash({', '.join(columns)})"
+
+    def hash_finds_equal_keys(self, executor, sql: str) -> bool:
+        # No catalog column or type names a collation: it comes from the query,
+        # a table or view it may read, or the session default.
+        if "collate" in sql.lower():
+            return False
+        declared = executor.execute_raw_sql(
+            "SELECT current_setting('default_collation') <> '' OR EXISTS ("
+            "SELECT 1 FROM (SELECT sql, internal FROM duckdb_tables() "
+            "UNION ALL SELECT sql, internal FROM duckdb_views()) t "
+            "WHERE NOT internal AND sql ILIKE '%collate%')"
+        ).fetchone()
+        return not declared[0]
 
     def refine_runtime_value_type_for_validation(
         self,
