@@ -115,6 +115,26 @@ def _projects_aggregate_inputs(
     )
 
 
+def _over_grouped_rows(
+    parents: list[StrategyNode], named: frozenset[str], environment: BuildEnvironment
+) -> list[StrategyNode]:
+    """A read above a sole grouped parent, for the `named` arguments the
+    region's rows would default: narrowing the parent itself would group on
+    fewer columns."""
+    if not (named and len(parents) == 1 and parents[0].force_group):
+        return parents
+    grouped = parents[0]
+    return [
+        SelectNode(
+            input_concepts=grouped.output_concepts,
+            output_concepts=grouped.output_concepts,
+            environment=environment,
+            parents=[grouped],
+            partial_concepts=list(grouped.partial_concepts),
+        )
+    ]
+
+
 def _aggregate_parent_available(parent: StrategyNode) -> set[str]:
     available = {output.address for output in parent.output_concepts}
     if isinstance(parent, SelectNode):
@@ -184,6 +204,7 @@ def _project_basic_aggregate_inputs(
     are kept). Its BASIC arguments are computed on the solid rows and the
     domain's rows pad them NULL, instead of being re-derived over the padded
     rows (`count(status)` must not count the customer with no order)."""
+    parents = _over_grouped_rows(parents, named, environment)
     if not _projects_aggregate_inputs(parents, region_spans):
         return parents
     scalar_inputs = _aggregate_scalar_inputs(

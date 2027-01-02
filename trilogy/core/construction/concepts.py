@@ -162,6 +162,7 @@ def filter_item_to_concept(
         (
             FilterItem,
             AggregateWrapper,
+            Comparison,
             FunctionCallWrapper,
             WindowItem,
             Function,

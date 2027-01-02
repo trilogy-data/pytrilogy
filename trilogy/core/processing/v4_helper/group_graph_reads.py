@@ -44,6 +44,7 @@ from .models import (
     RootReason,
     pairing_keys,
 )
+from .network_nulls import takes_a_default
 
 _REGRAFTABLE_DERIVATIONS: set[Derivation] = {
     Derivation.BASIC,
@@ -336,6 +337,13 @@ def _regraft_candidate(
     needed = sets.inputs_of(gid)
     if not needed:
         return None
+    # a sibling's rows hold a default for the members it kept alone
+    if (
+        allow_partial
+        and environment is not None
+        and _defaults_a_null_member(attrs[gid], environment)
+    ):
+        return None
     req = _regraft(
         group_graph,
         group_edges,
@@ -545,6 +553,16 @@ def _key_lookup_inputs(
     return inputs
 
 
+def _defaults_a_null_member(group: GroupAttrs, environment: BuildEnvironment) -> bool:
+    """A lookup at a key some table binds `?` holds no row for the NULL member,
+    where a default still takes its value."""
+    return bool(set(group.grain_components) & environment.unnamed_keys) and any(
+        takes_a_default(environment.concepts[m])
+        for m in group.primary_members
+        if m in environment.concepts
+    )
+
+
 def _synthetic_dimension_regraft_parent(
     group_graph: nx.DiGraph,
     group_edges: EdgeMap,
@@ -553,9 +571,12 @@ def _synthetic_dimension_regraft_parent(
     buckets: dict[str, GroupBucket],
     concept_attrs: dict[str, ConceptAttrs],
     gid: str,
+    environment: BuildEnvironment,
 ) -> RowProvider | None:
     current = attrs[gid]
     if current.derivation != Derivation.BASIC:
+        return None
+    if _defaults_a_null_member(current, environment):
         return None
     # A condition-phase (d1) group's real input demand only lands when atoms
     # are injected AFTER this regraft runs; a synthetic bucket built from its
@@ -866,7 +887,7 @@ def _elect_read(
     if sibling is not None:
         return RowProvider(sibling)
     dimension = _synthetic_dimension_regraft_parent(
-        group_graph, group_edges, attrs, sets, buckets, concept_attrs, gid
+        group_graph, group_edges, attrs, sets, buckets, concept_attrs, gid, environment
     )
     if dimension is not None:
         return dimension

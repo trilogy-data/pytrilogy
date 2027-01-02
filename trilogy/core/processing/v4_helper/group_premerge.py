@@ -29,6 +29,7 @@ from .parent_folds import (
     _fold_constant_parents,
     _fold_into_own_projection,
     _fold_passthrough_parents,
+    _is_row_preserving_filter,
 )
 from .planned_key_lookups import _project_planned_keys
 from .planned_key_sides import (
@@ -47,8 +48,30 @@ from .planned_keys import _carry_planned_keys
 from .strategy_common import _required_final_contract
 
 
+def _read_past(
+    node: StrategyNode, needed: frozenset[str], environment: BuildEnvironment
+) -> set[str]:
+    """What rendering `needed` reads beyond `node`'s outputs: each address and
+    what it is computed from, a column `node` shows standing for its own."""
+    shown = {c.address for c in node.output_concepts}
+    stack = [a for a in needed if a not in shown]
+    found: set[str] = set()
+    while stack:
+        address = stack.pop()
+        if address in found or address in shown:
+            continue
+        found.add(address)
+        concept = environment.concepts.get(address)
+        if concept is not None and concept.lineage is not None:
+            stack.extend(c.address for c in concept.lineage.concept_arguments)
+    return found
+
+
 def _drop_ancestor_parents(
-    parents: list[StrategyNode], reads: Mapping[int, frozenset[str]]
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    consumed: frozenset[str] | None = None,
+    environment: BuildEnvironment | None = None,
 ) -> list[StrategyNode]:
     """Drop a parent that IS the relation another parent derives from.
 
@@ -66,7 +89,10 @@ def _drop_ancestor_parents(
     so dropping it removes a join and nothing else. Never a region's rows: a
     descendant that paired the ancestor on solid keys holds fewer rows.
     `reads` are the regions each parent reads, off its group
-    (`_region_reads_by_side`)."""
+    (`_region_reads_by_side`). Below an aggregate given `consumed`, what it
+    reads and must render, a filter projection's ancestor owes only what
+    rendering those reads past the projection's own columns: not the `weight`
+    under a `coalesce(weight, 1)` the projection already computed."""
     if len(parents) <= 1:
         return parents
     dropped: set[int] = set()
@@ -77,7 +103,16 @@ def _drop_ancestor_parents(
         for descendant in parents:
             if descendant is ancestor or id(descendant) in dropped:
                 continue
-            if not ancestor_outputs <= {c.address for c in descendant.output_concepts}:
+            owed = ancestor_outputs
+            # a filter projection emits its parents' rows, so only what the
+            # consumer reads is owed
+            if (
+                consumed is not None
+                and environment is not None
+                and _is_row_preserving_filter(descendant)
+            ):
+                owed = ancestor_outputs & _read_past(descendant, consumed, environment)
+            if not owed <= {c.address for c in descendant.output_concepts}:
                 continue
             if not reads[id(ancestor)] <= reads[id(descendant)]:
                 continue
@@ -113,6 +148,8 @@ def _pruned_merge_parents(
     reads: Mapping[int, frozenset[str]],
     needed: set[str],
     absorbed: dict[int, list[StrategyNode]],
+    consumed: frozenset[str] | None = None,
+    environment: BuildEnvironment | None = None,
 ) -> list[StrategyNode]:
     """`parents` less the constant, passthrough and ancestor parents another
     covers; a passthrough's folds are recorded in `absorbed`."""
@@ -122,7 +159,7 @@ def _pruned_merge_parents(
     parents = _fold_passthrough_parents(parents, reads, absorbed)
     if len(parents) <= 1:
         return parents
-    return _drop_ancestor_parents(parents, reads)
+    return _drop_ancestor_parents(parents, reads, consumed, environment)
 
 
 def _pre_merge_plan(
@@ -288,6 +325,7 @@ def _pre_merge_parents(
     keying: frozenset[str] = frozenset(),
     rendered: Mapping[str, frozenset[str]] | None = None,
     narrowed: Mapping[int, frozenset[str]] | None = None,
+    consumed: frozenset[str] | None = None,
 ) -> list[StrategyNode]:
     """Collapse a multi-parent set into a single MergeNode that auto-joins
     on shared output concepts. Non-merging generators (GroupNode for
@@ -308,7 +346,9 @@ def _pre_merge_parents(
     if len(parents) <= 1:
         return parents
     absorbed: dict[int, list[StrategyNode]] = {}
-    parents = _pruned_merge_parents(parents, reads, needed or set(), absorbed)
+    parents = _pruned_merge_parents(
+        parents, reads, needed or set(), absorbed, consumed, environment
+    )
     if len(parents) <= 1:
         return parents
     ctx = _PreMerge(

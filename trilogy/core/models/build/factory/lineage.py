@@ -35,6 +35,7 @@ class FactoryLineage(FactoryExpressions):
             local_concepts=materialized,
             select_grouping=base.grouping,
         )
+        factory.select_shown = [ref.address for ref in base.selection]
         for k, v in base.local_concepts.items():
             materialized[k] = factory.build(v)
         where_factory = self._select_scope_factory(
@@ -51,6 +52,7 @@ class FactoryLineage(FactoryExpressions):
             virtual_scope_salt=WHERE_SCOPE_SALT,
             statement_concepts=base.local_concepts,
         )
+        where_factory.select_shown = factory.select_shown
         where_clause = (
             where_factory.build(base.where_clause) if base.where_clause else None
         )
