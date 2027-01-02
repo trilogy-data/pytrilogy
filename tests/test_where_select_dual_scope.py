@@ -711,7 +711,7 @@ def test_a_rejoin_retried_without_its_correlation_keys_without_it(monkeypatch):
     monkeypatch.setattr(root, "search_parent", search)
     node = SimpleNamespace(grain=None, output_concepts=[build.concepts["other"]])
     row_node, keys = root._resolve_row_arg_source(
-        node, [build.concepts["cat"]], build, None, None, None, None
+        node, [build.concepts["cat"]], build, None, None, None, None, None
     )
     assert row_node is found
     assert "local.other" in searches[0] and "local.other" not in searches[1]

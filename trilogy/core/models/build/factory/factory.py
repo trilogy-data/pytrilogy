@@ -83,6 +83,12 @@ from trilogy.core.models.build.constants import (
 )
 from trilogy.core.models.build.datasource import BuildColumnAssignment
 from trilogy.core.models.build.factory.environment import FactoryEnvironment
+from trilogy.core.models.build.factory.member_rows import (
+    member_key,
+    members_only,
+    shows_value_of,
+    unnamed_keys,
+)
 from trilogy.core.models.build.functions import (
     BuildAggregateWrapper,
     BuildCaseElse,
@@ -448,6 +454,14 @@ class Factory(FactoryEnvironment):
             output=base.address,
         )
 
+    def _shows_a_value_of(self, base: AggregateWrapper, key: str) -> bool:
+        """The select shows, beside an aggregate at its grain, a value `key`
+        fixes: the aggregate reads what is shown."""
+        by = {b.address for b in base.by if isinstance(b, ConceptRef)}
+        if by and by != set(self.grain.components):
+            return False
+        return any(shows_value_of(a, key, self.environment) for a in self.select_shown)
+
     @_build_dispatch.register
     def _(self, base: AggregateWrapper) -> BuildAggregateWrapper:
         # A bare aggregate in a select with a grouping spec computes in its one
@@ -471,6 +485,9 @@ class Factory(FactoryEnvironment):
             by = sorted(by, key=lambda x: x.address)
 
         parent: BuildFunction = self._build_aggregate_input(base)
+        key = member_key(parent, by, unnamed_keys(self.environment))
+        if key is not None and not self._shows_a_value_of(base, key):
+            parent = self._build_aggregate_input(members_only(base, key))
         return BuildAggregateWrapper(
             function=parent,
             by=by,

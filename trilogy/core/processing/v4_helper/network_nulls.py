@@ -75,6 +75,11 @@ def null_sensitive(concept: BuildConcept | None, seen: set[str] | None = None) -
     return _expr_null_sensitive(concept.lineage, seen)
 
 
+def takes_a_default(expr: object) -> bool:
+    """`null_sensitive`, of an expression named or written out."""
+    return _expr_null_sensitive(expr, set())
+
+
 def _expr_null_sensitive(expr: object, seen: set[str]) -> bool:
     if isinstance(expr, BuildConcept):
         return expr.derivation is Derivation.BASIC and null_sensitive(expr, seen)

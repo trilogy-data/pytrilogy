@@ -208,6 +208,8 @@ class FactoryPins:
         # the statement's own names, as authored: the WHERE's factory builds
         # those it reads in its own scope
         self.statement_concepts = statement_concepts or {}
+        # the addresses the select being built shows
+        self.select_shown: list[str] = []
         # Grain at which a bare (no explicit `by`) aggregate resolves, when it
         # differs from `self.grain`. Used by the WHERE-clause factory: WHERE runs
         # at row grain (`self.grain = Grain()`) for plain predicates, but an
