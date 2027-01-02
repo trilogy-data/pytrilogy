@@ -317,9 +317,7 @@ def _pre_merge_parents(
     if len(parents) <= 1:
         return parents
     absorbed: dict[int, list[StrategyNode]] = {}
-    parents = _pruned_merge_parents(
-        parents, reads, needed or set(), absorbed, consumed
-    )
+    parents = _pruned_merge_parents(parents, reads, needed or set(), absorbed, consumed)
     if len(parents) <= 1:
         return parents
     ctx = _PreMerge(
