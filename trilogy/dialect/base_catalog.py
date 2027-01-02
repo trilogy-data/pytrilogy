@@ -1,7 +1,7 @@
 """What a dialect reads from its engine outside a query: schemas,
 tables, samples and checksums, and its sources' setup and teardown."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from typing import TYPE_CHECKING, Any
 
 from trilogy.core.models.core import CONCRETE_TYPES, DataType
@@ -175,6 +175,19 @@ class DialectCatalog(DialectSettings):
 
     def hash_column_value(self, column_name: str) -> str:
         return f"md5(CAST({self.safe_quote(column_name)} AS VARCHAR))"
+
+    def row_hash(self, columns: Sequence[str]) -> str | None:
+        """A non-negative integer hash of rendered ``columns``, equal for
+        identical values, NULL included. Validation groups large tables by it
+        rather than by their values; None keeps the plain GROUP BY.
+
+        A dialect providing one must support ANY_VALUE and GROUPING SETS."""
+        return None
+
+    def hash_finds_equal_keys(self, executor, sql: str) -> bool:
+        """Whether every two keys GROUP BY holds equal in ``sql`` share a
+        ``row_hash``: a case-insensitive collation groups 'a' with 'A'."""
+        return False
 
     def aggregate_checksum(self, hash_expr: str) -> str:
         return f"BIT_XOR(hash({hash_expr}))"

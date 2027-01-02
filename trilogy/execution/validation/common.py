@@ -68,6 +68,7 @@ def easy_query(
     limit: int | None = 100,
     grain: BuildGrain | None = None,
     name: str | None = None,
+    group: bool = True,
 ):
     """
     Build basic datasource specific queries, over the rows its `where` serves.
@@ -105,7 +106,7 @@ def easy_query(
             for concept in first_qds_concepts
         },
         grain=query_grain,
-        group_to_grain=True,
+        group_to_grain=group,
         condition=datasource.where.conditional if datasource.where else None,
         base_alias_override=datasource.safe_identifier,
     )
