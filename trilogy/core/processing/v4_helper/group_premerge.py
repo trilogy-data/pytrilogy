@@ -48,7 +48,9 @@ from .strategy_common import _required_final_contract
 
 
 def _drop_ancestor_parents(
-    parents: list[StrategyNode], reads: Mapping[int, frozenset[str]]
+    parents: list[StrategyNode],
+    reads: Mapping[int, frozenset[str]],
+    consumed: frozenset[str] | None = None,
 ) -> list[StrategyNode]:
     """Drop a parent that IS the relation another parent derives from.
 
@@ -66,7 +68,10 @@ def _drop_ancestor_parents(
     so dropping it removes a join and nothing else. Never a region's rows: a
     descendant that paired the ancestor on solid keys holds fewer rows.
     `reads` are the regions each parent reads, off its group
-    (`_region_reads_by_side`)."""
+    (`_region_reads_by_side`). `consumed` is what the consumer itself reads:
+    a column of the ancestor it does not read is none the ancestor
+    contributes (the `weight` under a `coalesce(weight, 1)` the descendant
+    already computed)."""
     if len(parents) <= 1:
         return parents
     dropped: set[int] = set()
@@ -74,6 +79,8 @@ def _drop_ancestor_parents(
         if id(ancestor) in dropped:
             continue
         ancestor_outputs = {c.address for c in ancestor.output_concepts}
+        if consumed is not None:
+            ancestor_outputs &= consumed
         for descendant in parents:
             if descendant is ancestor or id(descendant) in dropped:
                 continue
@@ -113,6 +120,7 @@ def _pruned_merge_parents(
     reads: Mapping[int, frozenset[str]],
     needed: set[str],
     absorbed: dict[int, list[StrategyNode]],
+    consumed: frozenset[str] | None = None,
 ) -> list[StrategyNode]:
     """`parents` less the constant, passthrough and ancestor parents another
     covers; a passthrough's folds are recorded in `absorbed`."""
@@ -122,7 +130,7 @@ def _pruned_merge_parents(
     parents = _fold_passthrough_parents(parents, reads, absorbed)
     if len(parents) <= 1:
         return parents
-    return _drop_ancestor_parents(parents, reads)
+    return _drop_ancestor_parents(parents, reads, consumed)
 
 
 def _pre_merge_plan(
@@ -288,6 +296,7 @@ def _pre_merge_parents(
     keying: frozenset[str] = frozenset(),
     rendered: Mapping[str, frozenset[str]] | None = None,
     narrowed: Mapping[int, frozenset[str]] | None = None,
+    consumed: frozenset[str] | None = None,
 ) -> list[StrategyNode]:
     """Collapse a multi-parent set into a single MergeNode that auto-joins
     on shared output concepts. Non-merging generators (GroupNode for
@@ -308,7 +317,9 @@ def _pre_merge_parents(
     if len(parents) <= 1:
         return parents
     absorbed: dict[int, list[StrategyNode]] = {}
-    parents = _pruned_merge_parents(parents, reads, needed or set(), absorbed)
+    parents = _pruned_merge_parents(
+        parents, reads, needed or set(), absorbed, consumed
+    )
     if len(parents) <= 1:
         return parents
     ctx = _PreMerge(

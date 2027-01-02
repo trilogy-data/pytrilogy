@@ -17,6 +17,7 @@ from .constants import EdgeKind
 from .edges import edge_kind
 from .group_parts import ParentBuild, _GroupBuild, _project_basic_aggregate_inputs
 from .group_premerge import _pre_merge_parents
+from .models import GroupAttrs
 from .planned_key_sides import _origin_group, _region_reads_by_side
 from .region_reads import inline_arguments_taking_a_value, nameable
 
@@ -107,6 +108,15 @@ class _ParentMerge:
     applied: BoolExpr | None
 
 
+def _consumed(group: GroupAttrs) -> frozenset[str] | None:
+    """What an aggregate reads of its parents: its inputs, its grain and what
+    its own atoms test."""
+    if group.derivation != Derivation.AGGREGATE:
+        return None
+    tested = {c.address for atom in group.condition_atoms for c in atom.row_arguments}
+    return frozenset({*group.input_concepts, *group.grain_components, *tested})
+
+
 def _pre_merge_group_parents(
     m: _ParentMerge,
     parents: list[StrategyNode],
@@ -133,6 +143,7 @@ def _pre_merge_group_parents(
         keying=a.keying_bridges,
         rendered=ctx.folds.rendered,
         narrowed=m.narrowed,
+        consumed=_consumed(a),
     )
 
 
