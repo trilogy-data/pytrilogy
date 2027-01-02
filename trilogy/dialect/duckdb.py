@@ -1070,8 +1070,9 @@ class DuckDBDialect(BaseDialect):
             return False
         declared = executor.execute_raw_sql(
             "SELECT current_setting('default_collation') <> '' OR EXISTS ("
-            "SELECT 1 FROM (SELECT sql FROM duckdb_tables() "
-            "UNION ALL SELECT sql FROM duckdb_views()) t WHERE sql ILIKE '%collate%')"
+            "SELECT 1 FROM (SELECT sql, internal FROM duckdb_tables() "
+            "UNION ALL SELECT sql, internal FROM duckdb_views()) t "
+            "WHERE NOT internal AND sql ILIKE '%collate%')"
         ).fetchone()
         return not declared[0]
 

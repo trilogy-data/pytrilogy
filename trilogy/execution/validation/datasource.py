@@ -67,6 +67,20 @@ TYPE_SAMPLE_BUCKETS = 100
 TYPE_SAMPLE_COLUMNS = 16
 # repeated hashes read back by key before grouping every key
 SUSPECT_LIMIT = 10_000
+# types a hash is no narrower than
+FIXED_WIDTH = {
+    DataType.BOOL,
+    DataType.INTEGER,
+    DataType.BIGINT,
+    DataType.FLOAT,
+    DataType.DOUBLE,
+    DataType.NUMBER,
+    DataType.NUMERIC,
+    DataType.DATE,
+    DataType.DATETIME,
+    DataType.TIMESTAMP,
+    DataType.UNIX_SECONDS,
+}
 SOURCE_ROWS = "source_rows"
 GRAIN_COUNT = "grain_check"
 
@@ -1072,6 +1086,12 @@ def _declared_checks(
     )
 
 
+def _is_fixed_width(datatype: CONCRETE_TYPES) -> bool:
+    if isinstance(datatype, (TraitDataType, ValidatedType, EnumType)):
+        return _is_fixed_width(datatype.type)
+    return isinstance(datatype, NumericType) or datatype in FIXED_WIDTH
+
+
 def _grain_queries(
     datasource: BuildDatasource,
     keys: list[BuildConcept],
@@ -1083,10 +1103,13 @@ def _grain_queries(
     Equal keys hash equal, so a table with no repeated hash holds its grain, for
     a fraction of the memory grouping the keys takes. Two keys can share a hash,
     so the suspects are read back by key. Only when a full list of suspects
-    turns out innocent are all the keys grouped."""
+    turns out innocent are all the keys grouped. Keys of fixed width alone are
+    grouped outright: the engine packs them as tightly as their hash."""
     rows = _source_rows(datasource, keys, exec)
-    if rows.row_hash is None or not exec.generator.hash_finds_equal_keys(
-        exec, grouped_sql
+    if (
+        rows.row_hash is None
+        or all(_is_fixed_width(key.datatype) for key in keys)
+        or not exec.generator.hash_finds_equal_keys(exec, grouped_sql)
     ):
         yield grouped_sql
         return

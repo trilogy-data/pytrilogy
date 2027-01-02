@@ -135,3 +135,53 @@ def test_a_dialect_without_a_hash_promises_nothing():
     dialect = BaseDialect()
     assert dialect.row_hash(['"k"']) is None
     assert not dialect.hash_finds_equal_keys(None, "")
+
+
+@pytest.mark.parametrize("modulus,reads", [(1000, 1), (999, 2)])
+def test_the_keys_are_grouped_only_behind_a_repeated_hash(monkeypatch, modulus, reads):
+    exec = _executor(monkeypatch)
+    exec.execute_raw_sql("CREATE TABLE plain (k VARCHAR)")
+    exec.execute_raw_sql("CREATE VIEW plain_view AS SELECT k FROM plain")
+    ran: list[str] = []
+    execute = exec.execute_raw_sql
+
+    def record(sql, *args, **kwargs):
+        ran.append(str(sql))
+        return execute(sql, *args, **kwargs)
+
+    monkeypatch.setattr(exec, "execute_raw_sql", record)
+    _keys(exec, f"SELECT range % {modulus} AS a, 'x' AS b FROM range(1000)")
+    grain = [sql for sql in ran if "COUNT(*) > 1" in sql]
+    assert len(grain) == reads
+    assert "GROUP BY hash(" in grain[0]
+    assert not any("grain_check" in sql and "hash(" not in sql for sql in ran)
+
+
+@pytest.mark.parametrize(
+    "datatype,fixed",
+    [
+        ("int", True),
+        ("date", True),
+        ("numeric(10,2)", True),
+        ("int[0..9]", True),
+        ("enum<int>[1,2]", True),
+        ("string", False),
+        ("enum<string>['a','b']", False),
+        ("list<int>", False),
+    ],
+)
+def test_only_keys_wider_than_a_hash_are_hashed(datatype, fixed):
+    exec = Dialects.DUCK_DB.default_executor()
+    exec.parse_text(f"key k {datatype};")
+    datatype = exec.environment.materialize_for_select().concepts["k"].datatype
+    assert checks._is_fixed_width(datatype) == fixed
+
+
+@pytest.mark.parametrize("modulus,holds", [(1000, True), (999, False)])
+def test_fixed_width_keys_are_checked(monkeypatch, modulus, holds):
+    errors = _errors(
+        _executor(monkeypatch),
+        "key a int; datasource t (a) grain (a)\n"
+        f"query '''SELECT (range % {modulus})::int AS a FROM range(1000)''';",
+    )
+    assert (not errors) == holds, errors

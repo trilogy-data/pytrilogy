@@ -24,7 +24,8 @@ Neither groups a table by all its values on a dialect with a `row_hash` (DuckDB)
   columns, not rows.
 - Grain is checked on the keys' hash, and only keys whose hash repeats are read
   back and compared. Memory still follows the number of rows, at a hash each
-  rather than a key each. A column whose collation holds different strings equal is
+  rather than a key each. Keys that are all numbers, dates or booleans are
+  grouped directly, being no wider than a hash. A column whose collation holds different strings equal is
   grouped by key instead.
 
 Other dialects group by the columns themselves, and may opt in with `row_hash`
