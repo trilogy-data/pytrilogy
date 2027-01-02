@@ -64,3 +64,29 @@ def test_hide_branch_only_keeps_one_visible_projection(test_environment):
 
     assert HideUnusedConcepts()._hide_branch_only_outputs(union) is False
     assert branch.hidden_concepts == set()
+
+
+def test_an_arm_read_alone_projects_what_its_union_does(test_environment):
+    env = test_environment.materialize_for_select()
+    products = env.datasources["products"]
+    columns = [env.concepts["product_id"], env.concepts["category_id"]]
+    shared = _simple_cte("shared", products, columns)
+    other = _simple_cte("other", products, columns)
+    union = _simple_union("unioned", [shared, other], columns)
+    rule = HideUnusedConcepts()
+    read = {"unioned": {c.address for c in columns}, "shared": {columns[0].address}}
+    reader = _simple_cte("reader", products, columns)
+    rule._used_maps = {
+        id(reader): (reader, read),
+        id(union): (union, {}),
+    }
+    inverse_map = {
+        "unioned": [reader],
+        "shared": [reader, union],
+        "other": [union],
+    }
+
+    for cte in (shared, other, union):
+        rule.optimize(cte, inverse_map)
+    assert not shared.hidden_concepts
+    assert not other.hidden_concepts

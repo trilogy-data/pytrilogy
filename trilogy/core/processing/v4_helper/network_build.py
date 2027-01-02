@@ -24,6 +24,7 @@ from trilogy.core.models.build.concept import BuildConcept
 from trilogy.core.models.build.conditions import BuildWhereClause
 from trilogy.core.models.build.datasource import BuildDatasource, BuildUnionDatasource
 from trilogy.core.models.build.environment import BuildEnvironment
+from trilogy.core.processing.discovery_utility import _alias_source
 from trilogy.core.processing.join_key_groups import is_join_key_group
 from trilogy.core.processing.node_generators.common import relevant_authored_join_pairs
 from trilogy.core.processing.node_generators.presence_probe import is_presence_probe
@@ -149,7 +150,8 @@ def _decomposable(
     concept = _concept(address, environment)
     if concept is None or concept.derivation is not Derivation.BASIC:
         return False
-    lineage = concept.lineage
+    # a rename shares its class with what it names
+    lineage = _alias_source(concept).lineage
     if lineage is None:
         return False
     arguments = [

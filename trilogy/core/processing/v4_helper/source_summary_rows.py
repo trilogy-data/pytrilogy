@@ -33,6 +33,7 @@ from trilogy.core.processing.v4_helper.constants import ROW_SHAPE_BARRIER_DERIVA
 from trilogy.core.processing.v4_helper.models import pairing_keys
 from trilogy.core.processing.v4_helper.network_inputs import rollup_concepts_by_node
 from trilogy.core.processing.v4_helper.network_nulls import absorbs_null
+from trilogy.core.processing.v4_helper.projection import default_reads
 from trilogy.core.processing.v4_helper.source_request import (
     SourceRequest,
     _scan,
@@ -114,7 +115,7 @@ def _summary_row_args(
         c.address: roots
         for c in row_args
         if c.canonical_address not in bound
-        and (roots := _scan_computable_roots(c, bound))
+        and (roots := _scan_computable_roots(c, bound) or default_reads(c, environment))
     }
     row_args = unique(
         row_args + [r for roots in computed.values() for r in roots], "address"

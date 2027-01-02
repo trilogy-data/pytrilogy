@@ -264,6 +264,16 @@ class BuildEnvironment:
         default_factory=dict, repr=False, compare=False
     )
 
+    @cached_property
+    def unnamed_keys(self) -> frozenset[str]:
+        return frozenset().union(
+            *(
+                datasource.unnamed_keys
+                for datasource in self.datasources.values()
+                if isinstance(datasource, BuildDatasource)
+            )
+        )
+
     def pass_of(self, concept: BuildConcept) -> BuildGroupingSets | None:
         """The select's grouping pass when `concept` is one of its aggregates."""
         if self.grouping is not None and self.grouping.computes(concept):
